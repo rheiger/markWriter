@@ -180,4 +180,5 @@ pathlib.Path('package-acceptance-results/result.json').write_text(json.dumps(res
 PYTHON
 
 # Capture actual Finder observations from the exact sealed DMG extraction.
-tools/test-finder-dbml-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-dbml
+tools/test-finder-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-dbml dbml
+tools/test-finder-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-plantuml plantuml
