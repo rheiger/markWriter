@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.23.2
+
+- Render flat PlantUML component diagrams with labeled directed dependencies in WYSIWYG, Preview and static HTML export (2.23.1).
+- Render the same component subset in Finder Quick Look on Apple silicon (2.23.2). Unsupported diagrams retain readable source.
+
+[Release notes](docs/releases/2.23.2.md) · [Installation and rollback](docs/install-2.23.2.md)
+
 ## 2.22.2
 
 - Render supported PlantUML sequence and class diagrams offline in WYSIWYG, Preview and static HTML export (2.22.1).

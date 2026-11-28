@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-// PI 2.22 publication is authorized; staging still requires verified release inputs.
-export const releasePolicy = Object.freeze({ version: '2.22.2', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.22.2.md' })
+// PI 2.23 publication is authorized after the release gates pass.
+export const releasePolicy = Object.freeze({ version: '2.23.2', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.23.2.md' })
 
 export function draftReleaseArgs(version, names) {
   assert.equal(releasePolicy.publicationAuthorized, true, 'Candidate publication requires a separate reviewed release instruction')
