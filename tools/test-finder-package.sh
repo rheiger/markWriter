@@ -114,19 +114,39 @@ APPLESCRIPT
       /usr/bin/grep -Fiq 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt" || { echo 'Oversized source sentinel not visible' >&2; exit 1; }
     fi
   fi
-  case "$suite/$name" in
-    dbml/fallback) assert_visible 'missing.id' ;;
-    plantuml/components)
-      for label in Gateway Service Storage Calls Writes; do assert_visible "$label"; done
-      ;;
-    plantuml/reverse)
-      for label in Service Gateway Returns; do assert_visible "$label"; done
-      ;;
-    plantuml/fallback)
-      assert_visible 'UndeclaredEndpoint'
-      assert_visible '@enduml'
-      ;;
-  esac
+  if [[ "$suite/$name" == dbml/fallback ]]; then assert_visible 'missing.id'; fi
+  if [[ "$suite" == plantuml ]]; then
+    node --input-type=module - "$name" "$results/$name-accessibility.json" <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const [, , fixture, path] = process.argv
+const { tree } = JSON.parse(readFileSync(path, 'utf8'))
+function* walk(node) {
+  yield node
+  for (const child of node.children ?? []) yield* walk(child)
+}
+const elements = [...walk(tree)]
+const images = elements.filter(element => element.AXRole === 'AXImage' && element.AXDescription === 'PlantUML diagram')
+assert.equal(images.length, fixture === 'fallback' ? 0 : 1, 'PlantUML images in actual Finder')
+if (fixture === 'fallback') {
+  const text = elements.filter(element => element.AXRole === 'AXStaticText').map(element => element.AXValue ?? element.AXTitle).join('\n')
+  for (const sentinel of ['UndeclaredEndpoint', 'offline-sentinel.puml', 'MixedDiagram']) {
+    assert.ok(text.includes(sentinel), `Readable PlantUML fallback: ${sentinel}`)
+  }
+  assert.equal(text.match(/@enduml/g)?.length, 3, 'All three rejected fences retain their closing lines')
+}
+JS
+    case "$name" in
+      components)
+        for label in Gateway Service Storage Calls Writes; do assert_visible "$label"; done
+        ;;
+      reverse)
+        # OCR is supplementary. Direct packaged assertions check direction and the exact edge label.
+        for label in Service Gateway; do assert_visible "$label"; done
+        ;;
+    esac
+  fi
   /usr/bin/osascript -e 'tell application "System Events" to tell process "Finder" to key code 53'
   preview_created=false
   kill "$log_pid" 2>/dev/null || true
