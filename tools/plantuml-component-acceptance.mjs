@@ -69,9 +69,14 @@ export async function verifyPlantUmlComponent({dir, artifacts, run, click, menu,
     const blocks = [...panel.querySelectorAll('[data-type=plantuml]')];
     const svg = blocks[0]?.querySelector('svg');
     if (!svg?.textContent.includes(arguments[1])) return null;
-    if (arguments[2] && (blocks.length !== 2 ||
-      blocks[1].querySelector('pre')?.textContent.trim() !== arguments[2] ||
-      !(blocks[1].matches('[role=status]') || blocks[1].querySelector('[role=status]')))) return null;
+    if (arguments[2]) {
+      const failed = blocks[1];
+      if (blocks.length !== 2 || failed.querySelector('svg') ||
+        failed.querySelector('pre')?.textContent.trim() !== arguments[2]) return null;
+      const status = failed.matches('[role=status]') ? failed : failed.querySelector('[role=status]');
+      const errorPrefix = arguments[0] === '.tiptap' ? 'PlantUML unavailable:' : 'PlantUML error:';
+      if (!status?.textContent.startsWith(errorPrefix)) return null;
+    }
     return (${inspectSvg.toString()})(svg);
   `, panel, marker, fallback), panel + ' renders ' + marker)
 
