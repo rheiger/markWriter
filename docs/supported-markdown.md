@@ -6,7 +6,7 @@ MarkWriter supports common Markdown and GFM tables, tasks, fenced code, Mermaid 
 
 Find and Replace is scoped to the current document. Source mode searches Markdown, including folded content; rendered mode searches editable text and excludes opaque diagram interiors. See [regular-expression search](regex-search.md) for syntax, limits and replacement behavior. The source and rendered editor fonts are independent display settings.
 
-### Offline PlantUML sequence and class diagrams
+### Offline PlantUML sequence, class and component diagrams
 
 Put one diagram between `@startuml` and `@enduml` in a fenced `plantuml` block. Edit the source in Markdown. WYSIWYG and Preview render supported diagrams locally, and HTML export saves their static SVGs. If a diagram uses unsupported syntax or the renderer cannot validate its output within budget, its source stays readable.
 
@@ -31,9 +31,21 @@ class Order {
 User "1" -- "*" Order: owns
 @enduml
 ```
+
+```plantuml
+@startuml
+component Client
+component Gateway
+component Store
+Client --> Gateway: Requests
+Gateway --> Store: Reads
+@enduml
+```
 ````
 
 A sequence diagram needs at least one labeled message. Use `->` for a solid arrow and `-->` for a dashed arrow between two different declared actors or participants. Class diagrams accept named classes with optional public (`+`) or private (`-`) typed fields. Use a labeled `--` association between two different classes. Each end can have a quoted multiplicity of up to eight characters drawn from digits and `*`, such as `"1"` or `"*"`. A self-message, a self-association or a range such as `"0..*"` leaves the entire fence as readable source.
+
+A component diagram uses flat `component Name` declarations. Declare both components before linking them with a labeled `-->` dependency. The arrow points from the first name to the second, and the two names must differ. Aliases, interfaces, groups, deployment nodes and C4 libraries leave the fence as readable source.
 
 Names and field types start with an ASCII letter or underscore and can contain letters, digits and underscores, up to 32 characters. Labels start with an ASCII letter or digit and can also contain spaces, periods, commas, parentheses, underscores and hyphens, up to 80 characters. Themes, includes, images, macros, other diagram families and mixed diagram types retain their source.
 
