@@ -89,8 +89,10 @@ export async function verifyPlantUmlComponent({dir, artifacts, run, click, menu,
   assert.deepEqual(preview, wysiwyg, 'WYSIWYG and Preview render the same component geometry')
   assert.equal(await run(`
     const active = document.querySelector('[data-active=true]');
-    return !active.querySelector('.markwriter-preview').isContentEditable &&
-      active.querySelector('.cm-content').getBoundingClientRect().height === 0;
+    const preview = active?.querySelector('.markwriter-preview');
+    const visibleEditors = [...active?.querySelectorAll('.cm-content, .tiptap') ?? []]
+      .some(editor => editor.getBoundingClientRect().height > 0);
+    return !!preview && !preview.isContentEditable && !visibleEditors;
   `), true, 'Preview is read-only')
   await saveAs(saved)
   await wait(async () => (await readFile(saved, 'utf8').catch(() => null)) === source, 'view-only modes preserve exact native Save As')
