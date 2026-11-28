@@ -3,12 +3,23 @@ import { PLANTUML_LIMITS, validatePlantUml } from './plantUmlSafety'
 
 const sequence = '@startuml\nactor Alice\nparticipant Bob\nAlice -> Bob: Request\nBob --> Alice: Response\n@enduml'
 const klass = '@startuml\nclass User {\n +id: int\n +name: string\n}\nclass Order {\n +id: int\n}\nUser "1" -- "*" Order : owns\n@enduml'
+const componentChain = '@startuml\ncomponent Client\ncomponent Gateway\ncomponent Store\nClient --> Gateway: Requests\nGateway --> Store: Reads\n@enduml'
+const componentCycle = '@startuml\ncomponent Client\ncomponent Gateway\nGateway --> Client: Returns\nClient --> Gateway: Requests\n@enduml'
 
 describe('PlantUML supported subset', () => {
   it('recognizes and retains complete sequence and class sources', () => {
     expect(validatePlantUml(sequence)).toMatchObject({ kind:'sequence', source:sequence })
     expect(validatePlantUml(sequence + '\n').source).toBe(sequence + '\n')
     expect(validatePlantUml(klass)).toMatchObject({ kind:'class', source:klass })
+  })
+  it('recognizes and retains the flat component grammar with ordered dependencies', () => {
+    expect(validatePlantUml(componentChain)).toMatchObject({
+      kind:'component', source:componentChain, entities:3, relations:2,
+      expectedRelations:[
+        {from:'Client', to:'Gateway', label:'Requests', operator:'-->'},
+        {from:'Gateway', to:'Store', label:'Reads', operator:'-->'},
+      ],
+    })
   })
   it.each([
     '@startuml\n!theme missing\nAlice -> Bob : ok\n@enduml',
@@ -18,6 +29,7 @@ describe('PlantUML supported subset', () => {
     '@startuml\nclass {\n@enduml',
     '@startuml\nactor Alice\nAlice -> Bob: no declaration\n@enduml',
     '@startuml\nactor Alice\nclass Bob\n@enduml',
+    '@startuml\nclass Alice\nclass Bob\nAlice --> Bob: Mixed\n@enduml',
     '@startuml\nclass A {\n+id: int\n@enduml',
     '@startuml\nactor Alice\n@enduml\n!include x',
   ])('rejects unsupported or malformed input without invoking a renderer', source => {
@@ -31,15 +43,71 @@ describe('PlantUML supported subset', () => {
     expect(() => validatePlantUml('@startuml\nclass A\nclass A\n@enduml')).toThrow()
     expect(() => validatePlantUml('@startuml\nclass A\nA -- B: owns\n@enduml')).toThrow()
   })
+  it.each([
+    'component Client\nClient --> Unknown: Missing',
+    'Client --> Store: Forward\ncomponent Client\ncomponent Store',
+    'component Client\ncomponent Client',
+    'component Client\nClient --> Client: Self',
+    'component Client\ncomponent Store\nClient -> Store: Short',
+    'component Client\ncomponent Store\nClient -- Store: Association',
+    'component Client\ncomponent Store\nClient --> Store',
+    'component Client\ncomponent Store\nClient --> Store: [[https://example.com]]',
+    'component Client\ncomponent Store\nClient --> Store: <img:/tmp/canary>',
+    'component Client\ncomponent Store\nClient --> Store: %getenv(HOME)',
+    'component Client\ncomponent Store\n!include <C4/C4_Component>',
+    'component Client\ncomponent Store\n!include /tmp/canary',
+    'component Client\ncomponent Store\n!theme plain',
+    'component [Client label] as Client',
+    'component Client\nclass Store',
+    'component Client\nparticipant Store',
+    'component Client\ninterface Store',
+    'component Client\nnode Store',
+    'package Group {\ncomponent Client\n}',
+  ])('rejects unsupported component features: %j', body => {
+    expect(() => validatePlantUml('@startuml\n' + body + '\n@enduml')).toThrow()
+  })
+  it('applies the shared entity and relationship limits to components', () => {
+    const entities = Array.from({length:PLANTUML_LIMITS.entities + 1}, (_, index) => 'component N' + index).join('\n')
+    const links = 'Client --> Store: Reads\n'.repeat(PLANTUML_LIMITS.relations + 1)
+    expect(() => validatePlantUml('@startuml\n' + entities + '\n@enduml')).toThrow(/entity limit/)
+    expect(() => validatePlantUml('@startuml\ncomponent Client\ncomponent Store\n' + links + '@enduml')).toThrow(/relationship limit/)
+  })
 })
 
 import sequenceSvg from './fixtures/plantuml/sequence.svg?raw'
 import classSvg from './fixtures/plantuml/class.svg?raw'
 import privateSvg from './fixtures/plantuml/private.svg?raw'
 import sequenceReturnSvg from './fixtures/plantuml/sequence-return.svg?raw'
+import componentChainSvg from './fixtures/plantuml/component-chain.svg?raw'
+import componentCycleSvg from './fixtures/plantuml/component-cycle.svg?raw'
 import { checkPlantUmlSvg } from './plantUmlSafety'
 
 describe('PlantUML callback output semantics', () => {
+  it.each([[componentChainSvg, componentChain], [componentCycleSvg, componentCycle]])(
+    'accepts Smetana component glyphs and straight or curved dependencies',
+    (svg, source) => expect(() => checkPlantUmlSvg(svg, validatePlantUml(source))).not.toThrow(),
+  )
+  it.each([
+    ['missing component tab', (svg: string) => svg.replace(/<rect x="76" y="19"[^>]*><\/rect>/, '')],
+    ['displaced component tab', (svg: string) => svg.replace('x="76" y="19"', 'x="22" y="19"')],
+    ['hidden component tab', (svg: string) => svg.replace('<rect x="76" y="19"', '<rect opacity="0" x="76" y="19"')],
+    ['wrong label', (svg: string) => svg.replace('>Requests</text>', '>Wrong</text>')],
+    ['wrong metadata endpoints', (svg: string) => svg.replace('data-entity-2="ent0002"', 'data-entity-2="ent0003"')],
+    ['disconnected connector source', (svg: string) => svg.replace('M54,54.4178', 'M85,67')],
+    ['disconnected connector arrowhead', (svg: string) => svg.replace('54,100.9558', '59,100.9558')],
+    ['reversed arrowhead', (svg: string) => svg
+      .replace('54,105.96 58,96.96 54,100.96 50,96.96 54,105.96', '54,105.96 58,114.96 54,110.96 50,114.96 54,105.96')
+      .replace('54,100.9558', '54,110.96')],
+    ['degenerate arrowhead', (svg: string) => svg.replace('58,96.96', '54,96.96')],
+    ['missing arrowhead', (svg: string) => svg.replace(/<polygon[^>]*><\/polygon>/, '')],
+    ['dashed connector', (svg: string) => svg.replace('<path d="M54,54.4178', '<path stroke-dasharray="2,2" d="M54,54.4178')],
+    ['opaque overlay', (svg: string) => svg.replace('</svg>', '<rect x="0" y="0" width="122" height="252" fill="#FFFFFF"/></svg>')],
+    ['rogue connector in drawing', (svg: string) => svg.replace('<?plantuml-src', '<path d="M20,20 L30,30" stroke="#181818"/><?plantuml-src')],
+  ] as const)('rejects %s in otherwise matching component SVG', (_, mutate) => {
+    const changed = mutate(componentChainSvg)
+    expect(changed).not.toBe(componentChainSvg)
+    expect(() => checkPlantUmlSvg(changed, validatePlantUml(componentChain))).toThrow()
+  })
   it('accepts actual Worker SVG with matching participant and message identity', () => {
     const src = '@startuml\nactor Alice\nparticipant Bob\nAlice -> Bob: Request\n@enduml'
     expect(() => checkPlantUmlSvg(sequenceSvg, validatePlantUml(src))).not.toThrow()

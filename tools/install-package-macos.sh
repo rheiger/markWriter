@@ -75,6 +75,15 @@ plutil -extract NSExtension xml1 -o package-acceptance-results/extension-metadat
 actual_entitlements=$(codesign -d --entitlements :- "$package_extension" 2>/dev/null | plutil -p -)
 test "$actual_entitlements" = "$(plutil -p native/quicklook/Preview.entitlements)"
 
+# Exercise the exact packaged script with the same native WebKit isolation
+# before registration. This is direct WebKit evidence, separate from Finder.
+quicklook_script="$package_extension/Contents/Resources/quicklook-render.js"
+printf '%s\n' "$(shasum -a 256 "$quicklook_script")" >package-acceptance-results/quicklook-plantuml-script.sha256
+xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,QuickLookWebRenderer}.swift \
+  tools/quicklook-plantuml-package-probe.swift -o "$package_work/quicklook-plantuml-probe"
+"$package_work/quicklook-plantuml-probe" "$quicklook_script" native/quicklook/tests/fixtures/components \
+  >package-acceptance-results/quicklook-plantuml-package.json
+
 package_icon=$(plutil -extract CFBundleIconFile raw "$package_app/Contents/Info.plist")
 test "$package_icon" = icon.icns
 cmp src-tauri/icons/icon.icns "$package_app/Contents/Resources/$package_icon"

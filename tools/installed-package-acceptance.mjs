@@ -2,6 +2,7 @@ import { verifyUpdateCheck } from './update-check-acceptance.mjs'
 import { verifyRegex } from './regex-acceptance.mjs'
 // Runs the installed, ordinary release executable. No acceptance bridge/imports.
 import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
+import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
 import { sqlHighlightFixture } from './sql-highlight-fixtures.mjs'
@@ -382,6 +383,11 @@ try{
    saveAs:async path=>{await menu('File','Save As...');await dialog(path)},save:()=>menu('File','Save'),
    exportHtml:async path=>{await menu('File','Export as HTML...');await dialog(path)},wait,request,session,assets:join(root,'frontend/dist/assets')})
  cases.push(...technical.cases)
+ cases.push(...await verifyPlantUmlComponent({
+   dir: fixture, artifacts, run, click, menu, open: openDocument, close: closeCurrentDocument,
+   saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) }, save: () => menu('File', 'Save'),
+   exportHtml: async path => { await menu('File', 'Export as HTML...'); await dialog(path) }, wait,
+ }))
  const longCode=await verifyLongCode({dir:fixture,artifacts,run,click,menu,mode,open:openDocument,close:closeCurrentDocument,
    saveAs:async path=>{await menu('File','Save As...');await dialog(path)},
    exportHtml:async path=>{await menu('File','Export as HTML...');await dialog(path)},wait,syntax:syntaxHighlighting,request,session})

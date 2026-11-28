@@ -3,7 +3,13 @@ vi.mock('@plantuml/core', async () => {
   const sequence = await import('./fixtures/plantuml/sequence.svg?raw')
   const classes = await import('./fixtures/plantuml/class.svg?raw')
   const privateClass = await import('./fixtures/plantuml/private.svg?raw')
-  return { renderToString: vi.fn((lines: string[], success: (svg: string) => void) => success(lines.some(line => line.trim().startsWith('-id:')) ? privateClass.default : lines.some(line => line.startsWith('class ')) ? classes.default : sequence.default)) }
+  const components = await import('./fixtures/plantuml/component-chain.svg?raw')
+  return { renderToString: vi.fn((lines: string[], success: (svg: string) => void) => {
+    if (lines.some(line => line.startsWith('component '))) success(components.default)
+    else if (lines.some(line => line.trim().startsWith('-id:'))) success(privateClass.default)
+    else if (lines.some(line => line.startsWith('class '))) success(classes.default)
+    else success(sequence.default)
+  }) }
 })
 import { quickLookRender } from './quickLookRender'
 import { renderToString } from '@plantuml/core'
@@ -13,6 +19,7 @@ const empty = '<!doctype html><html><head></head><body></body></html>'
 const sequence = '@startuml\nactor Alice\nparticipant Bob\nAlice -> Bob: Request\n@enduml\n'
 const classes = '@startuml\nclass User {\n  +id: int\n}\nclass Order {\n  +id: int\n}\nUser "1" -- "*" Order: owns\n@enduml\n'
 const privateClass = '@startuml\nclass User {\n -id: int\n}\n@enduml\n'
+const components = '@startuml\ncomponent Client\ncomponent Gateway\ncomponent Store\nClient --> Gateway: Requests\nGateway --> Store: Reads\n@enduml\n'
 const fence = (source: string) => '```plantuml\n' + source + '```\n'
 
 function stubRasterizer() {
@@ -25,7 +32,7 @@ function stubRasterizer() {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('Finder PlantUML evidence', () => {
-  it.each([sequence, classes, privateClass])('renders a supported diagram and retains its exact source', async source => {
+  it.each([sequence, classes, privateClass, components])('renders a supported diagram and retains its exact source', async source => {
     stubRasterizer()
     const result = new DOMParser().parseFromString(await quickLookRender(empty, fence(source)), 'text/html')
     expect(result.querySelector('img')?.getAttribute('alt')).toBe('PlantUML diagram')
@@ -37,12 +44,33 @@ describe('Finder PlantUML evidence', () => {
     '@startuml\nAlice -> Bob: <img:http://127.0.0.1:9/synthetic.png>\n@enduml\n',
     '@startuml\n!theme missingtheme\nAlice -> Bob: Message\n@enduml\n',
     '@startuml\nclass {\n@enduml\n',
+    '@startuml\ncomponent Client\nClient --> Missing: Unresolved\n@enduml\n',
+    '@startuml\ncomponent Client\nclass Store\nClient --> Store: Mixed\n@enduml\n',
     '@startuml\n' + 'Alice -> Bob: Message\n'.repeat(500) + '@enduml\n',
   ])('keeps unsupported or over-budget input as readable source', async source => {
     stubRasterizer()
     const result = new DOMParser().parseFromString(await quickLookRender(empty, fence(source)), 'text/html')
     expect(result.querySelector('img')).toBeNull()
     expect(result.querySelector('pre code')?.textContent).toBe(source)
+  })
+
+  it('shares diagram slots with DOT and keeps the last component source expanded', async () => {
+    stubRasterizer()
+    const markdown = '```dot\ndigraph { Queue -> Worker }\n```\n' + fence(components) + fence(sequence) + fence(classes) + fence(components)
+    const result = new DOMParser().parseFromString(await quickLookRender(empty, markdown), 'text/html')
+    expect([...result.querySelectorAll('img')].map(image => image.alt)).toEqual([
+      'DOT diagram', 'PlantUML diagram', 'PlantUML diagram', 'PlantUML diagram',
+    ])
+    expect(result.querySelectorAll('details code')).toHaveLength(4)
+    expect(result.querySelector('details + pre code')?.textContent).toBe(components)
+  })
+
+  it('shares the aggregate source budget before rendering a third component diagram', async () => {
+    stubRasterizer()
+    const long = components.replace('@enduml', (' '.repeat(140) + '\n').repeat(41) + '@enduml')
+    const result = new DOMParser().parseFromString(await quickLookRender(empty, fence(long).repeat(3)), 'text/html')
+    expect(result.querySelectorAll('img[alt="PlantUML diagram"]')).toHaveLength(2)
+    expect(result.querySelector('details + pre code')?.textContent).toBe(long)
   })
 
   it('keeps source when the success callback returns an error SVG', async () => {

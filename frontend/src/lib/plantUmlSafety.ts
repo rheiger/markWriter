@@ -2,15 +2,16 @@
 // must remain source in its caller; this function never rewrites Markdown.
 export const PLANTUML_LIMITS = { inputBytes: 8192, lines: 200, entities: 40, members: 200, relations: 100, outputBytes: 512 * 1024 } as const
 type Member = { visibility: '+' | '-'; name: string; type: string }
-type Entity = { name: string; role: 'actor' | 'participant' | 'class'; members: Member[] }
-type Relation = { from: string; to: string; label: string; dashed: boolean; cardinalities: [string | undefined, string | undefined] | [] }
-export type PlantUmlInput = { kind: 'sequence' | 'class'; source: string; entities: number; relations: number; expectedEntities: Entity[]; expectedRelations: Relation[] }
+type Entity = { name: string; role: 'actor' | 'participant' | 'class' | 'component'; members: Member[] }
+type Relation = { from: string; to: string; label: string; operator: '->' | '-->' | '--'; cardinalities: [string | undefined, string | undefined] | [] }
+export type PlantUmlInput = { kind: 'sequence' | 'class' | 'component'; source: string; entities: number; relations: number; expectedEntities: Entity[]; expectedRelations: Relation[] }
 const ID = '[A-Za-z_][A-Za-z0-9_]{0,31}'
 const LABEL = '[A-Za-z0-9][A-Za-z0-9 .,()_-]{0,79}'
 const reserved = new Set('actor participant class interface enum abstract object component database note end startuml enduml title skinparam'.split(' '))
 const declareSequence = new RegExp(`^(actor|participant)\\s+(${ID})$`)
-const message = new RegExp(`^(${ID})\\s*(->|-->)\\s*(${ID})\\s*:\\s*(${LABEL})$`)
+const directedRelation = new RegExp(`^(${ID})\\s*(->|-->)\\s*(${ID})\\s*:\\s*(${LABEL})$`)
 const declareClass = new RegExp(`^class\\s+(${ID})(?:\\s*(\\{))?$`)
+const declareComponent = new RegExp(`^component\\s+(${ID})$`)
 const member = new RegExp(`^[+-]\\s*(${ID})\\s*:\\s*(${ID})$`)
 const relationship = new RegExp(`^(${ID})(?:\\s+"([0-9*]{1,8})")?\\s+--\\s+(?:"([0-9*]{1,8})"\\s+)?(${ID})\\s*:\\s*(${LABEL})$`)
 const bytes = (text: string) => new TextEncoder().encode(text).length
@@ -24,6 +25,7 @@ export function validatePlantUml(source: string): PlantUmlInput {
   const names = new Set<string>(), references: string[] = []
   const expectedEntities: Entity[] = [], expectedRelations: Relation[] = []
   let kind: PlantUmlInput['kind'] | undefined, inClass = false, members = 0, relations = 0
+  let hasForwardDependency = false
   const setKind = (next: PlantUmlInput['kind']) => { if (kind && kind !== next) throw new Error('Mixed PlantUML diagrams are unsupported'); kind = next }
   const addName = (name: string, role: Entity['role']) => {
     if (reserved.has(name.toLowerCase()) || names.has(name)) throw new Error('Unsupported or duplicate PlantUML name')
@@ -46,16 +48,28 @@ export function validatePlantUml(source: string): PlantUmlInput {
     }
     let match = declareSequence.exec(line)
     if (match) { setKind('sequence'); addName(match[2], match[1] as 'actor' | 'participant'); continue }
-    match = message.exec(line)
-    if (match) { setKind('sequence'); addRelation(match[1], match[3]); expectedRelations.push({from:match[1], to:match[3], label:match[4], dashed:match[2] === '-->', cardinalities:[]}); continue }
+    match = directedRelation.exec(line)
+    if (match) {
+      hasForwardDependency ||= !names.has(match[1]) || !names.has(match[3])
+      addRelation(match[1], match[3])
+      expectedRelations.push({from:match[1], to:match[3], label:match[4], operator:match[2] === '-->' ? '-->' : '->', cardinalities:[]})
+      continue
+    }
     match = declareClass.exec(line)
     if (match) { setKind('class'); addName(match[1], 'class'); inClass = Boolean(match[2]); continue }
+    match = declareComponent.exec(line)
+    if (match) { setKind('component'); addName(match[1], 'component'); continue }
     match = relationship.exec(line)
-    if (match) { setKind('class'); addRelation(match[1], match[4]); expectedRelations.push({from:match[1], to:match[4], label:match[5], dashed:false, cardinalities:[match[2], match[3]]}); continue }
+    if (match) { setKind('class'); addRelation(match[1], match[4]); expectedRelations.push({from:match[1], to:match[4], label:match[5], operator:'--', cardinalities:[match[2], match[3]]}); continue }
     throw new Error('Unsupported PlantUML syntax')
   }
   if (inClass || !kind || !names.size || kind === 'sequence' && !relations) throw new Error('Incomplete PlantUML diagram')
-  if (references.some(name => !names.has(name))) throw new Error('Undeclared PlantUML participant or class')
+  if (references.some(name => !names.has(name))) throw new Error('Undeclared PlantUML participant, class or component')
+  if (kind === 'class' && expectedRelations.some(relation => relation.operator !== '--')) throw new Error('Mixed PlantUML diagrams are unsupported')
+  if (kind === 'component') {
+    if (hasForwardDependency) throw new Error('Declare PlantUML components before their dependencies')
+    if (expectedRelations.some(relation => relation.operator !== '-->' || relation.from === relation.to)) throw new Error('Unsupported PlantUML component dependency')
+  }
   return { kind, source, entities: names.size, relations, expectedEntities, expectedRelations }
 }
 
@@ -116,7 +130,7 @@ function verifyActorBody(path: Element, center: Point, radius: number, canvas: B
   if (!near(head.x,center.x) || !near(head.y,center.y+radius) || !near(waist.x,center.x) || waist.y-head.y < 8 || armLeft.x >= center.x-4 || armRight.x <= center.x+4 || !near(armLeft.y,armRight.y) || armLeft.y < head.y || armLeft.y > waist.y || !near(leftStart.x,waist.x) || !near(rightStart.x,waist.x) || !near(leftStart.y,waist.y) || !near(rightStart.y,waist.y) || leftEnd.x >= center.x-4 || rightEnd.x <= center.x+4 || leftEnd.y <= waist.y+4 || rightEnd.y <= waist.y+4) throw new Error('Disconnected PlantUML actor geometry')
 }
 
-function associationEndpoints(path: Element, canvas: Box): [Point, Point] {
+function connectorEndpoints(path: Element, canvas: Box): [Point, Point] {
   visibleStroke(path)
   if (path.hasAttribute('stroke-dasharray')) throw new Error('Unsupported PlantUML association geometry')
   const d = path.getAttribute('d') ?? '', tokens = d.match(new RegExp(`${SVG_NUMBER}|[A-Za-z]`, 'g')) ?? []
@@ -141,11 +155,69 @@ function associationEndpoints(path: Element, canvas: Box): [Point, Point] {
 function insideCanvas(point: Point, box: Box): boolean {
   return point.x >= box.x - 1 && point.x <= box.x + box.width + 1 && point.y >= box.y - 1 && point.y <= box.y + box.height + 1
 }
-function nearBoxBoundary(point: Point, box: Box): boolean {
+function nearBoxBoundary(point: Point, box: Box, tolerance = 12): boolean {
   const dx = Math.max(box.x - point.x, 0, point.x - box.x - box.width)
   const dy = Math.max(box.y - point.y, 0, point.y - box.y - box.height)
-  if (dx || dy) return Math.hypot(dx, dy) <= 12
-  return Math.min(point.x - box.x, box.x + box.width - point.x, point.y - box.y, box.y + box.height - point.y) <= 12
+  if (dx || dy) return Math.hypot(dx, dy) <= tolerance
+  return Math.min(point.x - box.x, box.x + box.width - point.x, point.y - box.y, box.y + box.height - point.y) <= tolerance
+}
+
+// The pinned default UML2 glyph is a 15×10 rectangle with two tabs
+// near the top right of the component's main rectangle.
+function checkComponentGlyph(node: Element, box: Box): void {
+  const children = Array.from(node.children)
+  if (children.map(child => child.localName).join(' ') !== 'rect rect rect rect text' || children.some(child => child.children.length) || box.width < 23 || box.height < 16) throw new Error('Missing PlantUML component glyph')
+  const glyph = [
+    {x:box.x + box.width - 20, y:box.y + 5, width:15, height:10},
+    {x:box.x + box.width - 22, y:box.y + 7, width:4, height:2},
+    {x:box.x + box.width - 22, y:box.y + 11, width:4, height:2},
+  ]
+  for (const [index, rect] of children.slice(0, 4).entries()) {
+    visibleElement(rect)
+    if ((rect.getAttribute('fill') ?? '').toLowerCase() !== '#f1f1f1' || (rect.getAttribute('stroke') ?? '').toLowerCase() !== '#181818' || svgNumber(rect, 'stroke-width') !== 0.5 || rect.hasAttribute('stroke-dasharray')) throw new Error('Invisible PlantUML component glyph')
+    if (index === 0) {
+      if (svgNumber(rect, 'rx') !== 2.5 || svgNumber(rect, 'ry') !== 2.5) throw new Error('Invalid PlantUML component outline')
+      continue
+    }
+    const expected = glyph[index - 1]
+    const actual = svgBox(rect)
+    if (Math.abs(actual.x - expected.x) > 0.1 || Math.abs(actual.y - expected.y) > 0.1 || actual.width !== expected.width || actual.height !== expected.height) throw new Error('Disconnected PlantUML component glyph')
+  }
+}
+
+function checkComponentDependency(edge: Element, canvas: Box, from: Box, to: Box, label: Point): void {
+  const children = Array.from(edge.children)
+  if (edge.getAttribute('data-link-type') !== 'dependency' || children.map(child => child.localName).join(' ') !== 'polygon path text' || children.some(child => child.children.length)) throw new Error('Missing PlantUML component dependency geometry')
+  const [arrow, path] = children
+  visibleStroke(arrow)
+  if (path.getAttribute('fill') !== 'none' || (arrow.getAttribute('fill') ?? '').toLowerCase() !== '#181818' || arrow.hasAttribute('stroke-dasharray')) throw new Error('Invalid PlantUML component dependency style')
+  const [start, end] = connectorEndpoints(path, canvas)
+
+  const coordinates = (arrow.getAttribute('points') ?? '').trim().split(/[\s,]+/)
+  const number = new RegExp(`^${SVG_NUMBER}$`)
+  if (coordinates.length !== 10 || coordinates.some(value => !number.test(value))) throw new Error('Invalid PlantUML component arrowhead geometry')
+  const points = []
+  for (let index = 0; index < coordinates.length; index += 2) {
+    const point = {x:Number(coordinates[index]), y:Number(coordinates[index + 1])}
+    if (!insideCanvas(point, canvas)) throw new Error('Out-of-bounds PlantUML component arrowhead geometry')
+    points.push(point)
+  }
+  const [tip, firstWing, notch, secondWing, close] = points
+  const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+  if (distance(tip, close) > 0.1 || Math.abs(distance(tip, notch) - 5) > 0.1) throw new Error('Degenerate PlantUML component arrowhead geometry')
+  // Check both wings against the pinned arrow shape in its own coordinate
+  // system. The path joins the notch and the tip must point into the target.
+  const direction = {x:(tip.x - notch.x) / 5, y:(tip.y - notch.y) / 5}
+  const pointAlongArrow = (ahead: number, across: number): Point => ({
+    x:tip.x + ahead * direction.x - across * direction.y,
+    y:tip.y + ahead * direction.y + across * direction.x,
+  })
+  if (Math.min(
+    Math.max(distance(firstWing, pointAlongArrow(-9, 4)), distance(secondWing, pointAlongArrow(-9, -4))),
+    Math.max(distance(firstWing, pointAlongArrow(-9, -4)), distance(secondWing, pointAlongArrow(-9, 4))),
+  ) > 0.15) throw new Error('Degenerate PlantUML component arrowhead geometry')
+  if (!nearBoxBoundary(start, from, 2) || !nearBoxBoundary(tip, to, 2) || distance(end, notch) > 0.15 || insideCanvas(notch, to) || !insideCanvas(pointAlongArrow(3, 0), to)) throw new Error('Disconnected or reversed PlantUML component dependency geometry')
+  if (label.x < Math.min(start.x, tip.x) - 50 || label.x > Math.max(start.x, tip.x) + 50 || label.y < Math.min(start.y, tip.y) - 30 || label.y > Math.max(start.y, tip.y) + 30) throw new Error('Misplaced PlantUML component dependency text')
 }
 
 // A successful engine callback may contain its syntax-error diagram. Verify
@@ -156,6 +228,10 @@ export function checkPlantUmlSvg(svg: string, input: PlantUmlInput): void {
   if (svg.length > PLANTUML_LIMITS.outputBytes || bytes(svg) > PLANTUML_LIMITS.outputBytes || /<!DOCTYPE|<!ENTITY/i.test(svg)) throw new Error('PlantUML SVG limit or declaration rejected')
   const doc = new DOMParser().parseFromString(svg, 'image/svg+xml'), root = doc.documentElement
   if (root.localName !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg' || doc.querySelector('parsererror') || doc.querySelectorAll('*').length > 50000) throw new Error('Invalid PlantUML SVG')
+  if (input.kind === 'component') {
+    const [defs, drawing] = Array.from(root.children)
+    if (root.children.length !== 2 || defs.localName !== 'defs' || defs.childNodes.length || drawing.localName !== 'g' || Array.from(drawing.children).some(child => child.localName !== 'g' || !['entity', 'link'].includes(child.getAttribute('class') ?? ''))) throw new Error('Unexpected PlantUML component drawing contents')
+  }
   const viewBox = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/)
   if (viewBox.length !== 4 || viewBox.some(value => !new RegExp(`^${SVG_NUMBER}$`).test(value) || !Number.isFinite(Number(value)) || Math.abs(Number(value)) > 100000) || Number(viewBox[2]) <= 0 || Number(viewBox[3]) <= 0) throw new Error('Invalid PlantUML viewBox geometry')
   const canvas = {x:Number(viewBox[0]), y:Number(viewBox[1]), width:Number(viewBox[2]), height:Number(viewBox[3])}
@@ -181,6 +257,7 @@ export function checkPlantUmlSvg(svg: string, input: PlantUmlInput): void {
     } else {
       const box = svgBox(shape)
       if (!insideCanvas({x:box.x,y:box.y}, canvas) || !insideCanvas({x:box.x+box.width,y:box.y+box.height}, canvas) || !insideCanvas(namePoint, box)) throw new Error('Invalid PlantUML entity geometry')
+      if (expected.role === 'component') checkComponentGlyph(node, box)
     }
     const uid = node.getAttribute(input.kind === 'sequence' ? 'data-entity-uid' : 'id')
     if (!uid || [...ids.values()].includes(uid)) throw new Error('PlantUML entity identity mismatch')
@@ -210,7 +287,7 @@ export function checkPlantUmlSvg(svg: string, input: PlantUmlInput): void {
       }
     }
   }
-  const edges = Array.from(doc.querySelectorAll('g')).filter(g => g.getAttribute('class') === (input.kind === 'sequence' ? 'message' : 'link') && (input.kind === 'class' || g.querySelector('text')))
+  const edges = Array.from(doc.querySelectorAll('g')).filter(g => g.getAttribute('class') === (input.kind === 'sequence' ? 'message' : 'link') && (input.kind !== 'sequence' || g.querySelector('text')))
   if (edges.length !== input.expectedRelations.length) throw new Error('PlantUML relationship output mismatch')
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], expected = input.expectedRelations[i]
@@ -222,11 +299,16 @@ export function checkPlantUmlSvg(svg: string, input: PlantUmlInput): void {
     if (input.kind === 'class') {
       const paths = edge.querySelectorAll('path')
       if (paths.length !== 1 || expected.from === expected.to) throw new Error('Missing or unsupported PlantUML association geometry')
-      const [start, end] = associationEndpoints(paths[0], canvas)
+      const [start, end] = connectorEndpoints(paths[0], canvas)
       const fromBox = svgBox(nodeByName.get(expected.from)?.querySelector('rect') ?? null)
       const toBox = svgBox(nodeByName.get(expected.to)?.querySelector('rect') ?? null)
       if (!nearBoxBoundary(start, fromBox) || !nearBoxBoundary(end, toBox)) throw new Error('Disconnected PlantUML association geometry')
       if (labelPoint.x < Math.min(start.x, end.x) - 50 || labelPoint.x > Math.max(start.x, end.x) + 50 || labelPoint.y < Math.min(start.y, end.y) - 30 || labelPoint.y > Math.max(start.y, end.y) + 30) throw new Error('Misplaced PlantUML association text')
+    }
+    if (input.kind === 'component') {
+      const fromBox = svgBox(nodeByName.get(expected.from)?.querySelector('rect') ?? null)
+      const toBox = svgBox(nodeByName.get(expected.to)?.querySelector('rect') ?? null)
+      checkComponentDependency(edge, canvas, fromBox, toBox, labelPoint)
     }
     if (input.kind === 'class' && expected.cardinalities.some(Boolean)) {
       if (expected.from === expected.to) throw new Error('PlantUML self-association multiplicity is unsupported')
@@ -254,7 +336,7 @@ export function checkPlantUmlSvg(svg: string, input: PlantUmlInput): void {
     }
     if (input.kind === 'sequence') {
       const line = edge.querySelector('line'), arrow = edge.querySelector('polygon')
-      if (!line || !arrow || (line.getAttribute('stroke-dasharray') ?? '') !== (expected.dashed ? '2,2' : '')) throw new Error('PlantUML arrow style mismatch')
+      if (!line || !arrow || (line.getAttribute('stroke-dasharray') ?? '') !== (expected.operator === '-->' ? '2,2' : '')) throw new Error('PlantUML arrow style mismatch')
       visibleStroke(line); visibleStroke(arrow)
       if ((arrow.getAttribute('fill') ?? '').toLowerCase() !== '#181818' || arrow.hasAttribute('fill-opacity') && svgNumber(arrow, 'fill-opacity') !== 1) throw new Error('Invisible PlantUML arrow geometry')
       const lifelineBox = (name: string) => {

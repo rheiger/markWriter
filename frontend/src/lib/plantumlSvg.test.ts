@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
 import sequence from './fixtures/plantuml-sequence.svg?raw'
 import klass from './fixtures/plantuml-class.svg?raw'
+import component from './fixtures/plantuml/component-chain.svg?raw'
 import { sanitizePlantUmlSvg } from './plantumlSvg'
 
-it.each([sequence, klass])('preserves bounded geometry and text from a real runtime SVG', raw => {
+it.each([sequence, klass, component])('preserves bounded geometry and text from a real runtime SVG', raw => {
   const clean = sanitizePlantUmlSvg(raw)
   const original = new DOMParser().parseFromString(raw, 'image/svg+xml')
   const doc = new DOMParser().parseFromString(clean, 'image/svg+xml')
