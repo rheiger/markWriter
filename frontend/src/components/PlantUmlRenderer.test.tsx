@@ -21,3 +21,22 @@ it('cancels stale owners and shows failed input as literal source', async () => 
     expect(view.container.querySelector('[role=status]')?.textContent).toContain('Unsupported syntax')
   } finally { spy.mockRestore() }
 })
+
+it('keeps a revised component diagram when an earlier render finishes late', async () => {
+  const original = '@startuml\ncomponent Client\ncomponent Gateway\nClient --> Gateway: Calls\n@enduml'
+  const revised = original.replace('Client --> Gateway: Calls', 'Gateway --> Client: Replies')
+  let finishOriginal!: (svg: string) => void
+  const spy = vi.spyOn(plantumlRenderer, 'render')
+    .mockImplementationOnce(() => new Promise(resolve => { finishOriginal = resolve }))
+    .mockResolvedValueOnce('<svg><text>Replies</text></svg>')
+  try {
+    const view = render(<PlantUmlRenderer chart={original} owner="component-tab:1" />)
+    const previousSignal = spy.mock.calls[0][2]
+    await act(async () => view.rerender(<PlantUmlRenderer chart={revised} owner="component-tab:2" />))
+    expect(previousSignal?.aborted).toBe(true)
+    expect(spy).toHaveBeenLastCalledWith(revised, 'component-tab:2', expect.any(AbortSignal))
+    expect(view.container.querySelector('svg text')?.textContent).toBe('Replies')
+    await act(async () => finishOriginal('<svg><text>Calls</text></svg>'))
+    expect(view.container.querySelector('svg text')?.textContent).toBe('Replies')
+  } finally { spy.mockRestore() }
+})

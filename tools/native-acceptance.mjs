@@ -6,6 +6,7 @@ import { verifyMultiWindow } from './window-acceptance.mjs'
 // Driver: https://v2.tauri.app/develop/tests/webdriver/manual-setup/
 import { verifyExternalFiles } from './external-file-acceptance.mjs'
 import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
+import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
 import { tomlEditorFixture } from './toml-fixtures.mjs'
 import assert from 'node:assert/strict'
@@ -738,6 +739,12 @@ try {
     saveAs: path => action('saveAs',path),save: () => action('save'),
     exportHtml: path => action('exportHtml',path),wait:waitFor,request,session,assets:join(root,'frontend/dist-acceptance/assets')})
   alpha3Cases.push(...technical.cases)
+  alpha3Cases.push(...await verifyPlantUmlComponent({
+    dir: fixtureDir, artifacts, run, click, menu, open: path => action('open', path),
+    close: async () => { const id = (await snapshot()).document.id; await action('close', id) },
+    saveAs: path => action('saveAs', path), save: () => action('save'),
+    exportHtml: path => action('exportHtml', path), wait: waitFor,
+  }))
   const longCode = await verifyLongCode({dir:fixtureDir,artifacts,run,click,menu,
     mode: markdown => mode(markdown ? 'Markdown' : 'WYSIWYG'),open: path => action('open',path),
     close: async () => { const id=(await snapshot()).document.id; await action('close',id) },
