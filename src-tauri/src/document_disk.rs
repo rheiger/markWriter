@@ -1,7 +1,11 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
+
+mod backup;
+pub use backup::{check_destination, reconcile, write_explicit, SaveOutcome};
 
 const MONITOR_BYTE_LIMIT: usize = 1024 * 1024;
 
@@ -165,7 +169,7 @@ pub fn read_current(path: &Path) -> Result<String, DiskState> {
     Ok(content)
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct FileStamp {
     volume: u64,
     index: u64,
@@ -247,7 +251,9 @@ fn stage_write(
     content: &str,
     preserve_permissions: bool,
 ) -> io::Result<tempfile::NamedTempFile> {
-    let mut temporary = tempfile::NamedTempFile::new_in(parent(path))?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".markwriter-save-")
+        .tempfile_in(parent(path))?;
     if preserve_permissions {
         if let Ok(metadata) = fs::symlink_metadata(path) {
             if metadata.is_file() {
@@ -271,65 +277,177 @@ fn verify_baseline(path: &Path, expected: &str) -> Result<FileStamp, SaveError> 
     Err(SaveError::Conflict { disk_state })
 }
 
+fn persist_checked(
+    mut temporary: tempfile::NamedTempFile,
+    path: &Path,
+    mut verify: impl FnMut() -> Result<(), SaveError>,
+    mut wait: impl FnMut(std::time::Duration),
+    retry: bool,
+) -> Result<(), (SaveError, tempfile::NamedTempFile)> {
+    const DELAYS_MS: [u64; 4] = [20, 40, 80, 160];
+    for attempt in 1..=DELAYS_MS.len() + 1 {
+        if let Err(error) = verify() {
+            return Err((error, temporary));
+        }
+        let failure = match temporary.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(failure) => failure,
+        };
+        let delay = DELAYS_MS
+            .get(attempt - 1)
+            .filter(|_| retry && retryable_replacement(&failure.error));
+        let Some(delay) = delay else {
+            let error = SaveError::Io(format!(
+                "Failed to save file: document replacement failed on attempt {attempt}: {}",
+                failure.error
+            ));
+            return Err((error, failure.file));
+        };
+        temporary = failure.file;
+        wait(std::time::Duration::from_millis(*delay));
+    }
+    unreachable!("the final failed replacement returns its error")
+}
+
+fn retryable_replacement(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+        };
+        [
+            ERROR_ACCESS_DENIED,
+            ERROR_SHARING_VIOLATION,
+            ERROR_LOCK_VIOLATION,
+        ]
+        .iter()
+        .any(|code| error.raw_os_error() == Some(code.0 as i32))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn changed() -> SaveError {
+    SaveError::Conflict {
+        disk_state: DiskState::Changed,
+    }
+}
+
 fn commit_write(
     temporary: tempfile::NamedTempFile,
     path: &Path,
     expected: Option<&str>,
 ) -> Result<(), SaveError> {
     if let Some(expected) = expected {
-        #[cfg(windows)]
-        return commit_owned_write_with_wait(temporary, path, expected, std::thread::sleep);
-        #[cfg(not(windows))]
-        verify_baseline(path, expected)?;
+        commit_owned_write_with_wait(temporary, path, expected, std::thread::sleep)
+    } else {
+        temporary.persist(path).map_err(|error| error.error)?;
+        Ok(())
     }
-    temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
 }
 
-#[cfg(windows)]
 fn commit_owned_write_with_wait(
-    mut temporary: tempfile::NamedTempFile,
+    temporary: tempfile::NamedTempFile,
     path: &Path,
     expected: &str,
-    mut wait: impl FnMut(std::time::Duration),
+    wait: impl FnMut(std::time::Duration),
 ) -> Result<(), SaveError> {
-    use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
-    };
+    let mut initial_stamp = None;
+    persist_checked(
+        temporary,
+        path,
+        || {
+            let stamp = verify_baseline(path, expected)?;
+            if initial_stamp
+                .as_ref()
+                .is_some_and(|initial| initial != &stamp)
+            {
+                return Err(changed());
+            }
+            initial_stamp = Some(stamp);
+            Ok(())
+        },
+        wait,
+        cfg!(windows),
+    )
+    .map_err(|(error, _)| error)
+}
 
-    // Match the bounded replacement delays used by native workspace persistence.
-    const DELAYS_MS: [u64; 4] = [20, 40, 80, 160];
-    let initial_stamp = verify_baseline(path, expected)?;
-    for attempt in 1..=DELAYS_MS.len() + 1 {
-        let failure = match temporary.persist(path) {
-            Ok(_) => return Ok(()),
-            Err(failure) => failure,
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct FileObservation {
+    stamp: FileStamp,
+    sha256: String,
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Stream raw bytes, optionally producing a staged copy. Check the original
+/// handle and pathname after the read so a replaced file cannot furnish a token.
+fn read_observation(path: &Path, mut copy: impl Write) -> io::Result<FileObservation> {
+    let mut file = regular_file(path)?;
+    let stamp = file_stamp(&file)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 16 * 1024];
+    let mut reader = (&mut file).take(stamp.length.saturating_add(1));
+    let mut total = 0;
+    loop {
+        let size = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
         };
-        let may_retry = [
-            ERROR_ACCESS_DENIED,
-            ERROR_SHARING_VIOLATION,
-            ERROR_LOCK_VIOLATION,
-        ]
-        .iter()
-        .any(|code| failure.error.raw_os_error() == Some(code.0 as i32));
-        let delay = DELAYS_MS.get(attempt - 1).filter(|_| may_retry);
-        let Some(delay) = delay else {
-            return Err(SaveError::Io(format!(
-                "Failed to save file: document replacement failed on attempt {attempt}: {}",
-                failure.error
-            )));
-        };
-        // Retain the same staged bytes. The file or its permissions may have
-        // changed while Windows blocked replacement, even if its bytes match.
-        temporary = failure.file;
-        wait(std::time::Duration::from_millis(*delay));
-        if verify_baseline(path, expected)? != initial_stamp {
-            return Err(SaveError::Conflict {
-                disk_state: DiskState::Changed,
-            });
+        if size == 0 {
+            break;
         }
+        total += size as u64;
+        if total > stamp.length {
+            return Err(io::Error::other("The file grew while it was being read."));
+        }
+        digest.update(&buffer[..size]);
+        copy.write_all(&buffer[..size])?;
     }
-    unreachable!("the final failed replacement returns its error")
+    if total != stamp.length || file_stamp(&file)? != stamp || !still_current(path, &stamp)? {
+        return Err(io::Error::other(
+            "The file changed while it was being read.",
+        ));
+    }
+    Ok(FileObservation {
+        stamp,
+        sha256: format!("{:x}", digest.finalize()),
+    })
+}
+
+#[derive(Clone)]
+pub struct DestinationObservation {
+    path: std::path::PathBuf,
+    file: Option<FileObservation>,
+}
+
+impl DestinationObservation {
+    pub fn capture(path: &Path) -> io::Result<Self> {
+        let file = match fs::symlink_metadata(path) {
+            Ok(_) => Some(read_observation(path, io::sink())?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            file,
+        })
+    }
+
+    pub fn exists(&self) -> bool {
+        self.file.is_some()
+    }
+}
+
+pub enum SaveDestination<'a> {
+    Owned(&'a str),
+    SaveAs(DestinationObservation),
 }
 
 pub fn write(path: &Path, content: &str, expected: Option<&str>) -> Result<(), SaveError> {

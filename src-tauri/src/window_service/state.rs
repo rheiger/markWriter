@@ -1,5 +1,5 @@
 //! Serialized editor ownership and recovery transactions.
-use crate::persistence;
+use crate::{document_disk::DestinationObservation, persistence};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -87,6 +87,13 @@ pub struct Owner {
 pub(super) struct DocumentClaim {
     pub(super) owner: Owner,
     pub(super) path: Option<String>,
+    pub(super) save_as: Option<SaveAsAuthorization>,
+}
+
+#[derive(Clone)]
+pub(super) struct SaveAsAuthorization {
+    pub(super) token: String,
+    pub(super) observation: DestinationObservation,
 }
 
 #[derive(Clone, Serialize)]
@@ -117,6 +124,7 @@ pub(super) struct Windows {
     pub(super) quitting: Option<Quit>,
     pub(super) exiting: bool,
     pub(super) startup_error: Option<String>,
+    pub(super) backup_warning: Option<String>,
     completed: VecDeque<CompletedMove>,
 }
 
@@ -129,6 +137,7 @@ impl Default for Windows {
             quitting: None,
             exiting: false,
             startup_error: None,
+            backup_warning: None,
             completed: VecDeque::new(),
         }
     }
@@ -309,6 +318,7 @@ impl Windows {
                                 id,
                             },
                             path,
+                            save_as: None,
                         },
                     );
                 }
@@ -469,7 +479,9 @@ impl Windows {
     }
 
     pub(super) fn finish_save_as(&mut self, label: &str, id: &str, path: &str, content: &str) {
-        self.claims.get_mut(id).unwrap().path = Some(path.into());
+        let claim = self.claims.get_mut(id).unwrap();
+        claim.path = Some(path.into());
+        claim.save_as = None;
         self.reconcile_saved_path(label, id, Some(path));
         if let Some(document) = self.saved_document_mut(label, id) {
             // An older clean checkpoint has no unsaved edits to preserve. An
@@ -615,6 +627,7 @@ impl Windows {
                     id: id.into(),
                 },
                 path,
+                save_as: None,
             },
         );
         Ok(None)
@@ -770,7 +783,9 @@ impl Windows {
         self.commit(path, snapshots)?;
 
         // All mutation that escapes this transaction happens after disk commit.
-        self.claims.get_mut(id).unwrap().owner.label = destination.into();
+        let claim = self.claims.get_mut(id).unwrap();
+        claim.owner.label = destination.into();
+        claim.save_as = None;
         self.windows.get_mut(label).unwrap().epoch += 1;
         let destination_window = self.windows.get_mut(destination).unwrap();
         destination_window.epoch += 1;

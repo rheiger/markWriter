@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
+import { message } from '@tauri-apps/plugin-dialog'
 import App from '../App'
 import { useAppStore } from '../store/useAppStore'
 import { installNativeBridge } from '../test/nativeBridge'
@@ -13,7 +14,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn(), open: vi.fn() }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn(), open: vi.fn(), message: vi.fn() }))
 it('holds document controls until delayed native recovery is complete', async () => {
   let restore!: (value: unknown) => void
   vi.mocked(invoke).mockImplementation(async command => command === 'load_workspace' ? new Promise(resolve => { restore = resolve }) : null)
@@ -76,4 +77,16 @@ it('defers cross-window focus until the received tab exists and the workspace un
   act(() => useAppStore.setState({ windowBusy: false }))
   expect(useAppStore.getState().currentDocument?.id).toBe(received.id)
   expect(screen.getByRole('tab', { name: 'Received tab' })).toHaveAttribute('aria-selected', 'true')
+})
+
+it('shows the native backup reconciliation warning before enabling editor controls', async () => {
+  const warning = 'Backup recovery requires attention for an external change.'
+  const dismissed = Promise.withResolvers<void>()
+  vi.mocked(message).mockReturnValueOnce(dismissed.promise)
+  vi.mocked(invoke).mockReset().mockImplementation(async command => command === 'load_document_backup_warning' ? warning : null)
+  render(<App />)
+  await waitFor(() => expect(message).toHaveBeenCalledWith(warning, { title: 'Document backups', kind: 'warning' }))
+  expect(screen.queryByRole('button', { name: 'File', exact: true })).toBeNull()
+  await act(async () => dismissed.resolve())
+  expect(await screen.findByRole('button', { name: 'File', exact: true })).toBeVisible()
 })

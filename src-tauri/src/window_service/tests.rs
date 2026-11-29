@@ -144,8 +144,8 @@ fn claims_exclude_other_windows_and_failed_write_keeps_the_previous_destination(
     let canonical = save_document(&service, MAIN, "first", "owned", &path, None).unwrap();
     assert!(save_document(&service, SECOND, "second", "wrong", &path, None).is_err());
     assert!(save_document(&service, SECOND, "first", "wrong", &path, Some("owned")).is_err());
-    assert!(write_unowned(&service, SECOND, &path, "export", false).is_err());
-    assert!(write_unowned(&service, SECOND, &path, "copy", true).is_err());
+    assert!(write_unowned(&service, SECOND, &path, "export", false, None).is_err());
+    assert!(write_unowned(&service, SECOND, &path, "copy", true, None).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "owned");
 
     let impossible = dir
@@ -369,4 +369,68 @@ fn quit_is_retryable_while_a_window_has_not_registered_its_listener() {
     let request = state.quitting.unwrap();
     assert_eq!(request.token, token);
     assert_eq!(request.pending, [SECOND, MAIN]);
+}
+
+#[test]
+fn save_as_authorization_is_one_use_and_belongs_to_its_preparing_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("document-backups");
+    let file = dir.path().join("existing.md");
+    std::fs::write(&file, "approved target").unwrap();
+    let path = file.to_str().unwrap();
+    let service = WindowService(Mutex::new(with_two_windows()));
+    register_document(MAIN, &service, "first").unwrap();
+    register_document(SECOND, &service, "second").unwrap();
+    let preview = prepare_save_as(&service, MAIN, "first", path, &root).unwrap();
+    assert!(preview.exists);
+
+    let write = |window, id, token| {
+        write_document(
+            &service,
+            window,
+            id,
+            SaveRequest {
+                content: "captured bytes",
+                path,
+                expected: None,
+                destination_token: token,
+                generations: 2,
+                root: &root,
+            },
+        )
+    };
+    assert!(write(SECOND, "second", Some(&preview.token)).is_err());
+    assert!(write(MAIN, "first", None).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "approved target");
+
+    // Even a failed approved attempt consumes the token and leaves the owner unchanged.
+    std::fs::write(&file, "external bytes").unwrap();
+    assert!(write(MAIN, "first", Some(&preview.token)).is_err());
+    assert_eq!(
+        service.lock().unwrap().owned(MAIN, "first").unwrap().path,
+        None
+    );
+    assert!(write(MAIN, "first", Some(&preview.token)).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "external bytes");
+
+    let confirmed = prepare_save_as(&service, MAIN, "first", path, &root).unwrap();
+    let outcome = write(MAIN, "first", Some(&confirmed.token)).unwrap();
+    assert_eq!(
+        service
+            .lock()
+            .unwrap()
+            .path_owner(&outcome.path)
+            .unwrap()
+            .id,
+        "first"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "captured bytes");
+    let history = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("history.json"))
+        .find(|entry| entry.is_file())
+        .unwrap();
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&history).unwrap()).unwrap();
+    let previous = history.with_file_name(manifest["generations"][0]["file"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(previous).unwrap(), "external bytes");
 }

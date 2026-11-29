@@ -96,6 +96,7 @@ describe('native Mac menu dispatch', () => {
     let finish!: () => void
     vi.mocked(invoke).mockImplementation(async command => {
       if (command === 'canonical_document_path') return '/copy.md'
+      if (command === 'prepare_document_save_as') return { exists: false, token: 'prepared' }
       if (command === 'save_document_as') return new Promise(resolve => { finish = () => resolve({ path: '/copy.md' }) })
       return null
     })

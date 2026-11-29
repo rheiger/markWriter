@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useAppStore, useTheme, watchOpenDocuments, withDocumentDialog } from './store/useAppStore'
+import { showBackupWarning, useAppStore, useTheme, watchOpenDocuments, withDocumentDialog } from './store/useAppStore'
 import { EditorView, EditorViewRef, EditorMode } from './components/EditorView'
 import { MenuBar } from './components/MenuBar'
 import { Toolbar } from './components/Toolbar'
@@ -51,8 +51,15 @@ const App: React.FC = () => {
     didInitRef.current = true
     void loadPreferences().then(loadWorkspace).then(async () => {
       if (isTauri()) await prepareInitialTransfers()
-      if (!useAppStore.getState().currentDocument && (!isTauri() || (getCurrentWindow().label ?? 'main') === 'main')) {
-        await createNewDocument()
+      const isMainWindow = !isTauri() || (getCurrentWindow().label ?? 'main') === 'main'
+      if (!useAppStore.getState().currentDocument && isMainWindow) await createNewDocument()
+      if (isTauri() && isMainWindow) {
+        try {
+          const warning = await invoke<string | null>('load_document_backup_warning')
+          if (typeof warning === 'string' && warning) await showBackupWarning(warning)
+        } catch (error) {
+          useAppStore.getState().setError(`Could not read document backup recovery status: ${String(error)}`)
+        }
       }
       setReady(true)
     })

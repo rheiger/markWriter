@@ -49,6 +49,10 @@ fn storage_file(app: &tauri::AppHandle, kind: &str) -> Result<std::path::PathBuf
     Ok(root.map_err(|e| e.to_string())?.join(filename))
 }
 
+fn backup_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(storage_file(app, "workspace")?.with_file_name("document-backups"))
+}
+
 // Native path resolver is scoped to the current app identity.
 // https://docs.rs/tauri/2/tauri/path/struct.PathResolver.html
 #[tauri::command]
@@ -163,20 +167,60 @@ fn read_document_from_path(file_path: String) -> Result<Document, String> {
 
 // Save to an owned path only if the on-disk bytes still match its saved baseline.
 #[tauri::command]
-async fn save_document(window: tauri::WebviewWindow, service: tauri::State<'_, window_service::WindowService>, id: String, content: String, path: String, expected: String) -> Result<HashMap<String, String>, SaveError> {
-    let path = window_service::save_document(&service, window.label(), &id, &content, &path, Some(&expected))?;
-    Ok(HashMap::from([("path".into(), path)]))
+async fn save_document(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, window_service::WindowService>,
+    id: String,
+    content: String,
+    path: String,
+    expected: String,
+    backup_generations: Option<u8>,
+) -> Result<document_disk::SaveOutcome, SaveError> {
+    let root = backup_root(window.app_handle()).map_err(SaveError::Io)?;
+    window_service::write_document(
+        &service, window.label(), &id,
+        window_service::SaveRequest {
+            content: &content, path: &path, expected: Some(&expected),
+            destination_token: None, generations: backup_generations.unwrap_or(0), root: &root,
+        },
+    )
 }
 
 #[tauri::command]
-async fn save_document_as(window: tauri::WebviewWindow, service: tauri::State<'_, window_service::WindowService>, id: String, content: String, path: String) -> Result<HashMap<String, String>, SaveError> {
-    let path = window_service::save_document(&service, window.label(), &id, &content, &path, None)?;
-    Ok(HashMap::from([("path".into(), path)]))
+async fn prepare_document_save_as(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, window_service::WindowService>,
+    id: String,
+    path: String,
+) -> Result<window_service::SaveAsPreview, SaveError> {
+    let root = backup_root(window.app_handle()).map_err(SaveError::Io)?;
+    window_service::prepare_save_as(&service, window.label(), &id, &path, &root)
+}
+
+#[tauri::command]
+async fn save_document_as(
+    window: tauri::WebviewWindow,
+    service: tauri::State<'_, window_service::WindowService>,
+    id: String,
+    content: String,
+    path: String,
+    backup_generations: Option<u8>,
+    destination_token: Option<String>,
+) -> Result<document_disk::SaveOutcome, SaveError> {
+    let root = backup_root(window.app_handle()).map_err(SaveError::Io)?;
+    window_service::write_document(
+        &service, window.label(), &id,
+        window_service::SaveRequest {
+            content: &content, path: &path, expected: None,
+            destination_token: destination_token.as_deref(), generations: backup_generations.unwrap_or(0), root: &root,
+        },
+    )
 }
 
 #[tauri::command]
 async fn save_document_copy(window: tauri::WebviewWindow, service: tauri::State<'_, window_service::WindowService>, content: String, path: String) -> Result<(), String> {
-    window_service::write_unowned(&service, window.label(), &path, &content, true)
+    let root = backup_root(window.app_handle())?;
+    window_service::write_unowned(&service, window.label(), &path, &content, true, Some(&root))
 }
 
 // HTML is rendered by the same frontend parser as Preview, with inline diagram SVG.
@@ -185,7 +229,8 @@ async fn export_document(window: tauri::WebviewWindow, service: tauri::State<'_,
     if format != "html" {
         return Err(format!("Unsupported export format: {format}"));
     }
-    window_service::write_unowned(&service, window.label(), &path, &html, false)
+    let root = backup_root(window.app_handle())?;
+    window_service::write_unowned(&service, window.label(), &path, &html, false, Some(&root))
 }
 
 // Show about dialog
@@ -321,7 +366,9 @@ fn main() {
             create_document,
             open_document,
             save_document,
+            prepare_document_save_as,
             save_document_as,
+            window_service::load_document_backup_warning,
             save_document_copy,
             monitor_document_disk,
             read_document_disk,
@@ -421,9 +468,9 @@ mod tests {
         let path = dir.path().join("export.html").to_string_lossy().into_owned();
         let html = "<!DOCTYPE html><html><body><table></table><svg></svg></body></html>";
         let service = window_service::WindowService::default();
-        window_service::write_unowned(&service, "main", &path, html, false).unwrap();
+        window_service::write_unowned(&service, "main", &path, html, false, None).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), html);
-        assert!(window_service::write_unowned(&service, "main", &dir.path().to_string_lossy(), html, false).is_err());
+        assert!(window_service::write_unowned(&service, "main", &dir.path().to_string_lossy(), html, false, None).is_err());
         assert!(open_document(Some(dir.path().join("missing.md").to_string_lossy().into_owned())).await.is_err());
     }
 }
