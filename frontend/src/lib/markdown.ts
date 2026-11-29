@@ -115,7 +115,18 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
       }
     } else if (!child.nesting && child.type !== 'html_inline') return undefined
   }
-  return offset === renderedText.length ? { positions, collapsedSpaces } : undefined
+  if (offset < renderedText.length) {
+    // A live editor can retain just-typed trailing whitespace that the parser
+    // omits. Match it at the end of the source line so the next keystroke
+    // advances past those bytes instead of leaving them behind as padding.
+    const trailing = renderedText.slice(offset)
+    const end = positions.at(-1)?.to
+    if (end === undefined || end < 0 || !/^[ \t]+$/.test(trailing)) return undefined
+    const rawTrailing = /^[ \t]*(?=[\r\n]|$)/.exec(source.slice(end))?.[0]
+    if (!rawTrailing?.startsWith(trailing)) return undefined
+    for (let i = 0; i < trailing.length; i++) positions.push({ from: end + i, to: end + i + 1 })
+  }
+  return { positions, collapsedSpaces }
 }
 
 function enclosingContainer(tokens: MarkdownToken[], index: number) {

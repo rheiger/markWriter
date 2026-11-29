@@ -131,6 +131,29 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe(leading + '\r\n\r\n' + middle)
   })
 
+  it('keeps the literal bytes of the installed Ubuntu dirty-owner edit as each character is typed', async () => {
+    const source = 'AssociationOwnerSentinel\n'
+    const { ref, editor } = await mount(source)
+    for (const character of ' dirty-draft') {
+      act(() => editor.view.dispatch(editor.state.tr.insertText(character, editor.state.doc.child(0).content.size + 1)))
+    }
+    expect(editor.getText()).toBe('AssociationOwnerSentinel dirty-draft')
+    expect(ref.current!.getMarkdown()).toBe('AssociationOwnerSentinel dirty-draft\n')
+    expect(useAppStore.getState().currentDocument?.isDirty).toBe(true)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('escapes a literal edit when its raw Markdown would create formatting', async () => {
+    const source = 'Intro.\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.insertText(' **literal**', 7)))
+    expect(editor.getText()).toBe('Intro. **literal**')
+    const canonical = ref.current!.getMarkdown()
+    expect(canonical).toBe('Intro. \\*\\*literal\\*\\*\n')
+    expect(toWysiwygHtml(canonical)).toBe('<p>Intro. **literal**</p>\n')
+  })
+
   it('places an edit in the selected occurrence of wrapped repeated text', async () => {
     const source = 'repeat\r\nrepeat\r\n'
     const { ref, editor } = await mount(source)
