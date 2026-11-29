@@ -337,7 +337,8 @@ struct SupportOSQualification {
             let appEvidence = evidence.appendingPathComponent("app-export", isDirectory: true)
             try fm.createDirectory(at: appEvidence, withIntermediateDirectories: false)
             try runMacOSAppAcceptance(app: installed.app, package: installed.package, results: appEvidence,
-                                      fixtures: fixtures.appendingPathComponent("editor", isDirectory: true))
+                                      fixtures: fixtures.appendingPathComponent("editor", isDirectory: true),
+                                      workRoot: installed.root)
             cases.append(["name": "ordinary-installed-app-and-native-export", "passed": true, "artifact": "app-export/result.json"])
             stage = "offline-after"
             report["offlineAfter"] = try offlineEvidence(evidence.appendingPathComponent("offline-after.json"))
