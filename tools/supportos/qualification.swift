@@ -270,7 +270,15 @@ struct SupportOSInstall {
                 // during unregister. Remove the bundle first and keep its owner
                 // token so an interrupted cleanup can retry these exact paths.
                 for bundle in [app, retiredApp] {
-                    _ = try supportOSRun(supportOSRegistration, ["-u", bundle.path], seconds: 15)
+                    let removal = try supportOSCommand(supportOSRegistration, ["-u", bundle.path], seconds: 15)
+                    // Launch Services returns kLSApplicationNotFoundErr if this
+                    // exact path was never registered. The registry checks below
+                    // still have to confirm both app and extension are absent.
+                    let noRecord = "failed to scan \(bundle.path): -10814"
+                    try supportOSRequire(removal.status == 0 ||
+                                         (removal.status == 1 && removal.output.split(separator: "\n")
+                                             .contains(where: { $0 == noRecord })),
+                                         "Could not unregister \(bundle.path): " + removal.output.prefix(500))
                 }
                 // An in-memory unregister alone can leave records that reappear
                 // on boot. Compact the disposable guest registry before checking.
