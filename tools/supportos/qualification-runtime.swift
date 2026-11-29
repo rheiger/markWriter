@@ -92,6 +92,11 @@ func supportOSLocalDirectory(_ url: URL) throws {
 struct SupportOSCommandResult {
     let status: Int32
     let output: String
+
+    // macOS route can report this error while returning exit status zero.
+    var reportsNoRoute: Bool {
+        output.trimmingCharacters(in: .whitespacesAndNewlines) == "route: writing to routing socket: not in table"
+    }
 }
 
 func supportOSCommand(_ binary: String, _ arguments: [String], seconds: Double = 10) throws -> SupportOSCommandResult {
