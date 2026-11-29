@@ -537,10 +537,21 @@ struct SupportOSQualification {
             try supportOSRequire(opened &&
                                  (try supportOSPids(executable: installed.appExecutable)) == [application.pid],
                                  "The verified installed app did not open the isolated Launch Services fixture")
-            try supportOSStop(application)
-            try supportOSRequire(try supportOSPids(executable: installed.appExecutable).isEmpty,
-                                 "The installed editor remained running before the cold Finder case")
-            cases.append(["name": "installed-app-activated-and-closed", "passed": true, "pid": application.pid])
+            try supportOSVerifyProcess(application, executable: installed.appExecutable, codeHash: appHash)
+            guard let running = NSRunningApplication(processIdentifier: application.pid),
+                  running.bundleIdentifier == identifier,
+                  running.executableURL?.resolvingSymlinksInPath() == installed.appExecutable.resolvingSymlinksInPath(),
+                  running.terminate() else {
+                throw SupportOSError("Could not request normal Quit from the verified installed editor")
+            }
+            let quitDeadline = ProcessInfo.processInfo.systemUptime + 10
+            while !running.isTerminated && ProcessInfo.processInfo.systemUptime < quitDeadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            try supportOSRequire(running.isTerminated && (try supportOSPids(executable: installed.appExecutable)).isEmpty,
+                                 "The installed editor did not quit normally before the cold Finder case")
+            cases.append(["name": "installed-app-activated-and-closed", "passed": true,
+                          "pid": application.pid, "quit": "normal"])
             stage = "finder"
             try await runSupportOSFinder(installed: installed, fixtures: fixtures, evidence: evidence,
                                          appHash: appHash, providerHash: providerHash, imageUUID: imageUUID,
