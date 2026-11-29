@@ -327,10 +327,11 @@ struct SupportOSQualification {
                 throw SupportOSError("Missing sealed qualification identity")
             }
             if job.mode == .failAfterInstall {
-                stage = "synthetic-failure"
+                stage = "synthetic-setup"
                 let process = try installed.launch(profile: installed.root.appendingPathComponent("failure-profile"))
                 try supportOSVerifyProcess(process, executable: installed.appExecutable, codeHash: appHash)
                 cases.append(["name": "app-running-before-synthetic-failure", "passed": true, "pid": process.pid])
+                stage = "synthetic-failure"
                 throw SupportOSError("Deliberately failed after installing, registering and launching the isolated package")
             }
             stage = "finder"
