@@ -191,6 +191,24 @@ private struct MacOSAppMenuProbe: Encodable {
     let hits: [MacOSAppMenuHit]
 }
 
+private struct MacOSAppMenuItemState: Encodable, Equatable {
+    let role: String
+    let enabled: Bool?
+    let frame: CGRect?
+}
+
+private struct MacOSAppMenuState: Encodable, Equatable {
+    let menuFound: Bool
+    let selected: Bool?
+    let accessibleElements: Int
+    let titleMatches: [MacOSAppMenuItemState]
+}
+
+private struct MacOSAppMenuAvailability: Encodable {
+    let target: String
+    let observations: [MacOSAppMenuState]
+}
+
 private final class MacOSAppDriver {
     let app: URL
     let work: URL
@@ -326,6 +344,11 @@ private final class MacOSAppDriver {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == process.processIdentifier
     }
 
+    private func nativeMenu(_ name: String) -> AXUIElement? {
+        guard let bar: AXUIElement = MacOSAppAX.value(application, kAXMenuBarAttribute) else { return nil }
+        return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
+    }
+
     func menu(_ name: String, _ title: String) throws {
         if !ownsForeground {
             _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
@@ -334,32 +357,66 @@ private final class MacOSAppDriver {
             }
         }
         let top: AXUIElement = try wait("native \(name) menu") {
-            guard let bar: AXUIElement = MacOSAppAX.value(self.application, kAXMenuBarAttribute) else { return nil }
-            return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
+            self.nativeMenu(name)
         }
         if pointerMenus {
             try clickMenu(top, "native \(name) menu")
-        } else {
-            try action(top, kAXPressAction, "native \(name) menu")
+            let item = try waitForPointerMenuItem(name, title)
+            try clickMenu(item, "native \(name) → \(title)", requiresEnabled: true)
+            return
         }
+        try action(top, kAXPressAction, "native \(name) menu")
         let item = try wait("enabled native \(name) → \(title)") {
             MacOSAppAX.elements(top).first {
-                guard MacOSAppAX.role($0) == "AXMenuItem", Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title,
-                      MacOSAppAX.value($0, kAXEnabledAttribute) as Bool? == true else { return false }
-                if !self.pointerMenus { return true }
-                guard let barItem = MacOSAppAX.frame(top), let candidate = MacOSAppAX.frame($0) else { return false }
-                return candidate.minY >= barItem.maxY - 2
+                MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title &&
+                MacOSAppAX.value($0, kAXEnabledAttribute) as Bool? == true
             }
         }
         try macOSAppRequire(ownsForeground, "Verified MarkWriter PID lost the foreground before \(name) → \(title)")
-        if pointerMenus {
-            try clickMenu(item, "native \(name) → \(title)")
-        } else {
-            try action(item, kAXPressAction, "native \(name) → \(title)")
+        try action(item, kAXPressAction, "native \(name) → \(title)")
+    }
+
+    private func waitForPointerMenuItem(_ name: String, _ title: String) throws -> AXUIElement {
+        let target = "native \(name) → \(title)"
+        var observations: [MacOSAppMenuState] = []
+        do {
+            return try wait("an enabled, on-screen AX item for \(target)") {
+                try macOSAppRequire(self.ownsForeground, "Verified MarkWriter PID lost the foreground before \(target)")
+                // Resolve the current menu each time. AppKit can expose an
+                // older row while the menu is opening or being refreshed.
+                let menu = self.nativeMenu(name)
+                let elements = menu.map { MacOSAppAX.elements($0, maximum: 128) } ?? []
+                let matches = elements.filter { Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title }
+                let states = matches.prefix(8).map {
+                    MacOSAppMenuItemState(role: MacOSAppAX.role($0), enabled: MacOSAppAX.value($0, kAXEnabledAttribute),
+                                        frame: MacOSAppAX.frame($0))
+                }
+                let state = MacOSAppMenuState(menuFound: menu != nil,
+                                             selected: menu.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
+                                             accessibleElements: elements.count, titleMatches: states)
+                if state != observations.last {
+                    if observations.count == 12 { observations.remove(at: 1) }
+                    observations.append(state)
+                }
+                let display = CGDisplayBounds(CGMainDisplayID())
+                let eligible = states.indices.filter {
+                    let state = states[$0]
+                    return state.role == "AXMenuItem" && state.enabled == true &&
+                        state.frame.map { display.contains($0) } == true
+                }
+                guard eligible.count == 1, matches.count <= 8 else { return nil }
+                // AX geometry locates the row. The system-wide hit test just
+                // before posting decides whether it is actually topmost.
+                return matches[eligible[0]]
+            }
+        } catch {
+            let trace = results.appendingPathComponent("native-menu-item-availability.json")
+            try? writeMacOSAppJSON(MacOSAppMenuAvailability(target: target, observations: observations), to: trace)
+            throw error
         }
     }
 
-    private func clickMenu(_ element: AXUIElement, _ description: String) throws {
+    private func clickMenu(_ element: AXUIElement, _ description: String, requiresEnabled: Bool = false) throws {
         var elementPID: pid_t = 0
         guard ownsForeground, process.isRunning, window != nil,
               AXUIElementGetPid(element, &elementPID) == .success, elementPID == process.processIdentifier,
@@ -382,6 +439,10 @@ private final class MacOSAppDriver {
             for widthFraction in [0.5, 0.25, 0.75] {
                 try macOSAppRequire(ownsForeground && process.isRunning,
                                     "Verified MarkWriter PID lost the foreground before \(description)")
+                if requiresEnabled {
+                    try macOSAppRequire(MacOSAppAX.value(element, kAXEnabledAttribute) as Bool? == true,
+                                        "The verified app's \(description) is no longer enabled")
+                }
                 let point = CGPoint(x: bounds.minX + bounds.width * widthFraction, y: bounds.midY)
                 let hit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
                 hits.append(hit)
