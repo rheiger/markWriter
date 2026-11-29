@@ -271,6 +271,7 @@ describe('document fidelity with real editors', () => {
       }
       if (command === 'plugin:dialog|save') return copy
       if (command === 'canonical_document_path') return args.path
+      if (command === 'prepare_document_save_as') return { exists: false, token: 'prepared' }
       if (command === 'save_document_as') {
         disk.set(args.path, args.content)
         return { path: args.path }

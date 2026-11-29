@@ -159,3 +159,31 @@ it('applies the new document mode without reverting another window’s change du
   expect(useAppStore.getState().currentDocument).toMatchObject({ id: 'new-tab', mode: 'markdown' })
   expect(useAppStore.getState().documents.find(doc => doc.id === existing.id)?.mode).toBe('wysiwyg')
 })
+
+it('applies backup retention explicitly and resets it to off without changing the live count on Cancel', async () => {
+  const view = render(<SettingsDialog onClose={vi.fn()} />)
+  const count = screen.getByRole('combobox', { name: 'Backup generations' })
+  expect(count).toHaveValue('0')
+  fireEvent.change(count, { target: { value: '11' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('backupGenerations')
+  expect(invoke).not.toHaveBeenCalled()
+
+  fireEvent.change(count, { target: { value: '2' } })
+  expect(useAppStore.getState().config.backupGenerations).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(useAppStore.getState().config.backupGenerations).toBe(2))
+  expect(invoke).toHaveBeenCalledWith('save_preferences', expect.objectContaining({
+    value: { version: 1, config: expect.objectContaining({ backupGenerations: 2 }) },
+  }))
+
+  view.unmount()
+  const close = vi.fn()
+  render(<SettingsDialog onClose={close} />)
+  expect(screen.getByRole('combobox', { name: 'Backup generations' })).toHaveValue('2')
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to Defaults' }))
+  expect(screen.getByRole('combobox', { name: 'Backup generations' })).toHaveValue('0')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(close).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().config.backupGenerations).toBe(2)
+})

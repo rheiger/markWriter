@@ -105,7 +105,7 @@ describe('File Operations', () => {
     })
     
     await waitFor(() => {
-      expect(mockStore.saveDocumentAs).toHaveBeenCalledWith('/test/new-file.md', 'test-id', expect.objectContaining({ id: 'test-id' }))
+      expect(mockStore.saveDocumentAs).toHaveBeenCalledWith('/test/new-file.md', 'test-id', expect.objectContaining({ id: 'test-id' }), 0)
     })
   })
 
@@ -133,7 +133,7 @@ describe('File Operations', () => {
     })
     
     await waitFor(() => {
-      expect(mockStore.saveDocumentAs).toHaveBeenCalledWith('/test/new-file.md', 'test-id', expect.objectContaining({ id: 'test-id' }))
+      expect(mockStore.saveDocumentAs).toHaveBeenCalledWith('/test/new-file.md', 'test-id', expect.objectContaining({ id: 'test-id' }), 0)
     })
   })
 

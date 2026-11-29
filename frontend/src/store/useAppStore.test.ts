@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
-import { save } from '@tauri-apps/plugin-dialog'
+import { confirm, message, save } from '@tauri-apps/plugin-dialog'
+import { defaultConfig } from '../lib/preferences'
 import { flushWorkspace, watchWorkspace } from '../lib/persistence'
 import { useAppStore, confirmDiscardChanges, registerActiveViewCapture, saveCopyWithDialog, watchOpenDocuments } from './useAppStore'
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(), message: vi.fn(), save: vi.fn() }))
 const desktop = vi.hoisted(() => ({ active: false }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => desktop.active }))
 const call = vi.mocked(invoke)
@@ -14,9 +15,11 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 beforeEach(() => {
   desktop.active = false
   call.mockReset()
+  vi.mocked(confirm).mockReset()
+  vi.mocked(message).mockReset()
   vi.mocked(save).mockReset()
   call.mockImplementation(async (command, args: any) => command === 'canonical_document_path' ? args.path : {})
-  useAppStore.setState({ documents: [], fileViews: [], currentDocument: null, isLoading: false, error: null, pendingClose: null, pendingDiskReload: null })
+  useAppStore.setState({ config: defaultConfig, documents: [], fileViews: [], currentDocument: null, isLoading: false, error: null, pendingClose: null, pendingDiskReload: null })
   state().setCurrentDocument({ ...initial })
 })
 describe('document ownership and file races', () => {
@@ -72,14 +75,25 @@ describe('document ownership and file races', () => {
     expect(state().currentDocument?.unknownSavedBaseline).toBeUndefined()
     expect(state().currentDocument?.savedContent).toBe(initial.content)
   })
-  it('captures text before an asynchronous Save As dialog', async () => {
+  it('captures text and backup retention before an asynchronous Save As dialog', async () => {
     let choose!: (value: string) => void
     vi.mocked(save).mockImplementation(() => new Promise(resolve => { choose = resolve }))
+    desktop.active = true
+    call.mockImplementation(async (command, args) => {
+      if (command === 'canonical_document_path') return args?.path
+      if (command === 'prepare_document_save_as') return { exists: false, token: 'absent' }
+      return {}
+    })
     state().setCurrentDocument({ ...initial, path: undefined })
+    state().updateConfig({ backupGenerations: 2 })
     const saving = state().saveDocument()
     state().updateDocumentContent('Newer')
+    state().updateConfig({ backupGenerations: 6 })
     choose('/new.md'); await saving
-    expect(call).toHaveBeenCalledWith('save_document_as', expect.objectContaining({ content: '# Before', id: 'one' }))
+    expect(call).toHaveBeenCalledWith('save_document_as', {
+      content: '# Before', id: 'one', path: '/new.md', backupGenerations: 2, destinationToken: 'absent',
+    })
+    expect(confirm).not.toHaveBeenCalled()
     expect(state().currentDocument?.isDirty).toBe(true)
   })
   it('Open waits for a reserved Save As destination and activates its single owner', async () => {
@@ -149,7 +163,7 @@ describe('document ownership and file races', () => {
     expect(state().documents.map(d => d.id)).toEqual(['one', 'new'])
     expect(state().currentDocument?.id).toBe('new')
     expect(call).toHaveBeenCalledWith('save_document', {
-      id: 'save', path: '/save.md', expected: '# Before', content: 'Keep this edit',
+      id: 'save', path: '/save.md', expected: '# Before', content: 'Keep this edit', backupGenerations: 0,
     })
   })
   it.each([
@@ -260,7 +274,7 @@ describe('external file changes', () => {
       return {}
     })
     expect(await state().saveDocumentAs('/alias/one.md')).toBe(false)
-    expect(call).toHaveBeenCalledWith('save_document', { id: 'one', path: '/one.md', expected: '# Before', content: 'Draft' })
+    expect(call).toHaveBeenCalledWith('save_document', { id: 'one', path: '/one.md', expected: '# Before', content: 'Draft', backupGenerations: 0 })
     expect(call).not.toHaveBeenCalledWith('save_document_as', expect.anything())
     expect(state().currentDocument).toMatchObject({ diskIssue: 'changed', isDirty: true, content: 'Draft', savedContent: '# Before' })
   })
@@ -421,17 +435,23 @@ describe('external file changes', () => {
     expect(state().currentDocument?.diskIssue).toBeUndefined()
   })
 
-  it('uses the latest saved baseline for queued same-path writes', async () => {
+  it('uses the latest saved baseline and captures the applied policy for each queued same-path write', async () => {
     let finish!: (result: unknown) => void
     call.mockImplementationOnce(async () => new Promise(resolve => { finish = resolve }))
+    state().updateConfig({ backupGenerations: 2 })
     state().updateDocumentContent('First edit')
     const first = state().saveDocument()
+    state().updateConfig({ backupGenerations: 3 })
     state().updateDocumentContent('Second edit')
     const second = state().saveDocument()
+    state().updateConfig({ backupGenerations: 0 })
     finish({ path: '/one.md' })
     expect(await first).toBe(true)
     expect(await second).toBe(true)
-    expect(call).toHaveBeenLastCalledWith('save_document', { id: 'one', path: '/one.md', expected: 'First edit', content: 'Second edit' })
+    expect(call.mock.calls).toEqual([
+      ['save_document', { id: 'one', path: '/one.md', expected: '# Before', content: 'First edit', backupGenerations: 2 }],
+      ['save_document', { id: 'one', path: '/one.md', expected: 'First edit', content: 'Second edit', backupGenerations: 3 }],
+    ])
     expect(state().currentDocument).toMatchObject({ savedContent: 'Second edit', isDirty: false })
   })
 
@@ -447,4 +467,118 @@ describe('external file changes', () => {
     expect(call).toHaveBeenCalledWith('save_document_copy', { path: '/copy.md', content: 'Draft' })
     expect(state().currentDocument).toMatchObject({ id: 'one', path: '/one.md', content: 'Draft', isDirty: true })
   })
+})
+
+it('requires a fresh overwrite confirmation for an existing unowned Save As target', async () => {
+  desktop.active = true
+  state().updateConfig({ backupGenerations: 2 })
+  state().updateDocumentContent('Draft')
+  call.mockImplementation(async (command, args) => {
+    if (command === 'canonical_document_path') return args?.path
+    if (command === 'prepare_document_save_as') return { exists: true, token: 'existing' }
+    if (command === 'save_document_as') throw 'The destination changed after confirmation.'
+    return {}
+  })
+  vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  expect(await state().saveDocumentAs('/existing.md')).toBe(false)
+  expect(call).not.toHaveBeenCalledWith('save_document_as', expect.anything())
+  expect(await state().saveDocumentAs('/existing.md')).toBe(false)
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(call).toHaveBeenCalledWith('save_document_as', {
+    id: 'one', path: '/existing.md', content: 'Draft', backupGenerations: 2, destinationToken: 'existing',
+  })
+  expect(state().documents[0]).toMatchObject({
+    path: '/one.md', savedContent: '# Before', content: 'Draft', isDirty: true,
+  })
+  expect(state().error).toContain('changed after confirmation')
+})
+
+it('checkpoints the captured baseline and newer draft while a committed backup warning is visible', async () => {
+  const saved = Promise.withResolvers<{ path: string, backupWarning: string }>()
+  const dismissed = Promise.withResolvers<void>()
+  call.mockImplementationOnce(() => saved.promise)
+  vi.mocked(message).mockImplementationOnce(() => dismissed.promise)
+  desktop.active = true
+  const stop = watchWorkspace()
+  state().updateDocumentContent('Saved revision')
+  const saving = state().saveDocument()
+  try {
+    state().updateDocumentContent('Newer draft')
+    saved.resolve({ path: '/one.md', backupWarning: 'File saved. Backup cleanup is pending.' })
+    await vi.waitFor(() => expect(message).toHaveBeenCalledWith('File saved. Backup cleanup is pending.', {
+      title: 'Document backups', kind: 'warning',
+    }))
+    const document = { path: '/one.md', content: 'Newer draft', savedContent: 'Saved revision', isDirty: true }
+    expect(state().currentDocument).toMatchObject(document)
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('save_workspace', expect.objectContaining({
+      value: expect.objectContaining({ documents: [expect.objectContaining(document)] }),
+    })))
+  } finally {
+    dismissed.resolve()
+    stop()
+  }
+  expect(await saving).toBe(true)
+})
+
+it.each(['Close', 'Quit'])('presents a committed backup warning before completing %s Save', async action => {
+  state().updateConfig({ backupGenerations: 2 })
+  state().updateDocumentContent('Saved on close')
+  const dismissed = Promise.withResolvers<void>()
+  call.mockResolvedValueOnce({ path: '/one.md', backupWarning: 'File saved. Backup cleanup is pending.' })
+  vi.mocked(message).mockReturnValueOnce(dismissed.promise)
+  const closing = action === 'Close' ? state().closeDocument('one') : confirmDiscardChanges()
+  state().pendingClose!.resolve('save')
+  try {
+    await vi.waitFor(() => expect(message).toHaveBeenCalledOnce())
+    expect(call).toHaveBeenCalledWith('save_document', expect.objectContaining({ backupGenerations: 2 }))
+    expect(state().currentDocument).toMatchObject({ savedContent: 'Saved on close', isDirty: false })
+  } finally {
+    dismissed.resolve()
+  }
+  expect(await closing).toBe(true)
+  if (action === 'Close') expect(state().documents).toEqual([])
+})
+
+it('still guards an identical queued Save using the newly committed baseline', async () => {
+  const written = Promise.withResolvers<{ path: string }>()
+  call.mockImplementationOnce(() => written.promise)
+  state().updateConfig({ backupGenerations: 2 })
+  state().updateDocumentContent('Captured revision')
+  const first = state().saveDocument()
+  const repeated = state().saveDocument()
+  written.resolve({ path: '/one.md' })
+  expect(await first).toBe(true)
+  expect(await repeated).toBe(true)
+  expect(call).toHaveBeenLastCalledWith('save_document', {
+    id: 'one', path: '/one.md', expected: 'Captured revision', content: 'Captured revision', backupGenerations: 2,
+  })
+  expect(state().currentDocument).toMatchObject({ savedContent: 'Captured revision', isDirty: false })
+})
+
+it.each(['preflight', 'confirmation'])('does not use a Save As token when ownership changes during %s', async stage => {
+  desktop.active = true
+  const prepared = Promise.withResolvers<{ exists: boolean, token: string }>()
+  const confirmed = Promise.withResolvers<boolean>()
+  call.mockImplementation(async (command, args) => {
+    if (command === 'canonical_document_path') return args?.path
+    if (command === 'prepare_document_save_as') return prepared.promise
+    return {}
+  })
+  vi.mocked(confirm).mockReturnValueOnce(confirmed.promise)
+  const saving = state().saveDocumentAs('/existing.md')
+  try {
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('prepare_document_save_as', { id: 'one', path: '/existing.md' }))
+    if (stage === 'confirmation') {
+      prepared.resolve({ exists: true, token: 'existing' })
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+    }
+    state().setCurrentDocument({ ...initial, path: '/moved.md' })
+  } finally {
+    prepared.resolve({ exists: true, token: 'existing' })
+    confirmed.resolve(true)
+  }
+  expect(await saving).toBe(false)
+  expect(call).not.toHaveBeenCalledWith('save_document_as', expect.anything())
+  if (stage === 'preflight') expect(confirm).not.toHaveBeenCalled()
+  expect(state().currentDocument?.path).toBe('/moved.md')
 })
