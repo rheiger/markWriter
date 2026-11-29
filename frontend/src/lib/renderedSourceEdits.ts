@@ -207,7 +207,7 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
   for (const anchor of unchangedNodes(represented, after)) {
     const removed = represented.slice(old, anchor.old)
     const inserted = after.slice(next, anchor.next)
-    const removingEnd = old > 0 && anchor.old === represented.length && anchor.next === after.length &&
+    const removingEnd = anchor.old === represented.length && anchor.next === after.length &&
       inserted.every(node => node.type.name === 'paragraph' && node.content.size === 0)
     const sourceRange = (index: number) => {
       const range = blocks[index]
@@ -215,7 +215,7 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
       // The separator before a deleted terminal block no longer separates
       // rendered content. Preserve the original trailing bytes and any source
       // definitions in that gap, dropping only its terminal separator.
-      const previousEnd = blocks[index - 1].to
+      const previousEnd = blocks[index - 1]?.to ?? 0
       let separator = range.from
       for (let offset = range.from - 1; offset >= previousEnd; offset--) {
         const byte = source[offset]
