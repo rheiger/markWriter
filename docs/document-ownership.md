@@ -15,6 +15,19 @@ Open local files are checked for outside changes one tab at a time, including in
 
 Every save to an owned path compares the current disk bytes to the last saved baseline after staging the new file. The comparison also rechecks the file identity and metadata before atomic replacement. Saves through MarkWriter's own document queue are serialized. Local filesystem APIs do not provide a portable atomic compare-and-replace for an uncooperative external writer. An external write or rename between the last check and replacement can still race. Remote filesystems and cloud placeholders are outside this qualification.
 
+Explicit Save captures the applied backup generation count with the document.
+When a modified Save replaces existing bytes with backups enabled, native
+storage secures the preimage before the original is replaced. Save As validates
+the confirmed existing destination or creates a new file exclusively. The
+backup belongs to the destination path. Save a Copy, export and workspace
+snapshots use their own write paths.
+
+Original replacement commits the document Save. A later backup maintenance
+error reports that the capture was saved and leaves the recovery record for
+reconciliation. A failure before replacement leaves the draft and the saved
+baseline in place. The [backup restoration guide](install-2.27.3.md#restore-an-earlier-saved-version)
+describes how to identify and copy a retained generation.
+
 Settings and workspace snapshots use separate versioned JSON schemas in native config/data directories, atomic replacement, validation/migration and visible recoverable errors. Corrupt originals are retained. Recovery snapshots are debounced local copies, never writes to original documents; disk-source comparison at restart detects conflicts. Explicit discard removes recovery ownership before closing. Both editor histories survive tab switches and successful moves between windows. A move transfers the histories in memory. A process restart restores document recovery data with fresh histories. Final unflushed keystrokes cannot be guaranteed after abrupt termination.
 
 Keep settings authoritative in the store. Dialog drafts apply only through Apply; Reset changes the draft and Cancel commits nothing. No unimplemented preferences are exposed.
