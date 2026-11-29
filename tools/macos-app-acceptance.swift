@@ -1,0 +1,610 @@
+// Drives the ordinary desktop app from outside its process. The only input
+// channels are Launch Services, accessibility actions and targeted key events.
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import CoreGraphics
+import CryptoKit
+import Foundation
+
+private enum MacOSAppAX {
+    static func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
+        return result as? T
+    }
+
+    static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        value(element, attribute)
+    }
+
+    static func role(_ element: AXUIElement) -> String { string(element, kAXRoleAttribute) ?? "" }
+    static func title(_ element: AXUIElement) -> String { string(element, kAXTitleAttribute) ?? "" }
+    static func children(_ element: AXUIElement) -> [AXUIElement] { value(element, kAXChildrenAttribute) ?? [] }
+
+    static func text(_ element: AXUIElement) -> [String] {
+        [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+            .compactMap { string(element, $0) }.filter { !$0.isEmpty }
+    }
+
+    static func elements(_ root: AXUIElement, maximum: Int = 1_200) -> [AXUIElement] {
+        var pending: [(AXUIElement, Int)] = [(root, 0)]
+        var result: [AXUIElement] = []
+        while let (element, depth) = pending.popLast(), result.count < maximum {
+            result.append(element)
+            if depth < 30 { pending.append(contentsOf: children(element).reversed().map { ($0, depth + 1) }) }
+        }
+        return result
+    }
+
+    static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
+}
+
+private struct MacOSAppAXRecord: Encodable {
+    let role: String
+    let name: [String]
+    let children: [Self]
+
+    init(_ element: AXUIElement, depth: Int, budget: inout Int) {
+        budget -= 1
+        role = MacOSAppAX.role(element)
+        name = MacOSAppAX.text(element).map { String($0.prefix(1_000)) }
+        var descendants: [Self] = []
+        if depth < 30 {
+            for child in MacOSAppAX.children(element) where budget > 0 {
+                descendants.append(Self(child, depth: depth + 1, budget: &budget))
+            }
+        }
+        children = descendants
+    }
+}
+
+private struct MacOSAppCase: Encodable {
+    let name: String
+    let passed: Bool
+    let assertions: [String]
+    let artifacts: [String]
+    let durationMs: Int
+    let failureReason: String?
+}
+
+private struct MacOSAppReceipt: Encodable {
+    let schemaVersion = 1
+    let surface = "installed-macos-app-and-export"
+    let macOS = ProcessInfo.processInfo.operatingSystemVersionString
+    let executablePath: String
+    var packageSha256: String?
+    var executableSha256: String?
+    var originalSha256: String?
+    var expectedEditedSha256: String?
+    var savedSha256: String?
+    var exportSha256: String?
+    var guiSession = false
+    var accessibilityTrusted = false
+    var eventPostingAllowed = false
+    var passed = false
+    var failureCategory: String?
+    var failureReason: String?
+    var cases: [MacOSAppCase] = []
+}
+
+private func macOSAppHash(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+}
+
+private func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    var bytes = try encoder.encode(value)
+    bytes.append(0x0a)
+    try bytes.write(to: path, options: .atomic)
+}
+
+private final class MacOSAppDriver {
+    let app: URL
+    let work: URL
+    let results: URL
+    let process = Process()
+    private var log: FileHandle?
+    private var application: AXUIElement { AXUIElementCreateApplication(process.processIdentifier) }
+    private var window: AXUIElement? {
+        MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
+    }
+    private var windows: [AXUIElement] { MacOSAppAX.value(application, kAXWindowsAttribute) ?? [] }
+    private var elements: [AXUIElement] { window.map { MacOSAppAX.elements($0) } ?? [] }
+
+    init(app: URL, work: URL, results: URL) {
+        self.app = app
+        self.work = work
+        self.results = results
+    }
+
+    func wait<T>(_ description: String, timeout: TimeInterval = 12, _ check: () throws -> T?) throws -> T {
+        let start = ProcessInfo.processInfo.systemUptime
+        repeat {
+            if let result = try check() { return result }
+            if !process.isRunning {
+                throw MacOSAppAcceptanceError("Packaged app exited while waiting for \(description)")
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        } while ProcessInfo.processInfo.systemUptime < start + timeout
+        throw MacOSAppAcceptanceError("Timed out waiting for \(description)")
+    }
+
+    func launch(_ executable: URL) throws {
+        let profile = work.appendingPathComponent("profile", isDirectory: true)
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
+        let path = results.appendingPathComponent("app.log")
+        try Data().write(to: path)
+        let output = try FileHandle(forWritingTo: path)
+        log = output
+        process.executableURL = executable
+        process.currentDirectoryURL = work
+        var environment = ProcessInfo.processInfo.environment
+        environment["MARKWRITER_PROFILE_DIR"] = profile.path
+        process.environment = environment
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        _ = AXUIElementSetMessagingTimeout(application, 1)
+        let running: NSRunningApplication = try wait("packaged app registration") {
+            NSRunningApplication(processIdentifier: self.process.processIdentifier)
+        }
+        try macOSAppRequire(running.bundleIdentifier == "com.markwriter.app" &&
+                            running.executableURL?.resolvingSymlinksInPath() == executable.resolvingSymlinksInPath(),
+                            "Running app identity differs from the verified package")
+        _ = running.activate()
+        _ = try wait("ordinary editor window and native menu") {
+            self.window != nil && MacOSAppAX.value(self.application, kAXMenuBarAttribute) as AXUIElement? != nil ? true : nil
+        }
+    }
+
+    func stop() {
+        if process.isRunning {
+            _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.terminate()
+            let start = ProcessInfo.processInfo.systemUptime
+            while process.isRunning && ProcessInfo.processInfo.systemUptime < start + 3 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            if process.isRunning { process.terminate() }
+            let signalTime = ProcessInfo.processInfo.systemUptime
+            while process.isRunning && ProcessInfo.processInfo.systemUptime < signalTime + 2 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+        }
+        try? log?.close()
+    }
+
+    func open(_ file: URL) throws {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        var outcome: Result<NSRunningApplication, Error>?
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration) { running, error in
+            DispatchQueue.main.async {
+                if let running { outcome = .success(running) }
+                else { outcome = .failure(error ?? MacOSAppAcceptanceError("Launch Services returned no app")) }
+            }
+        }
+        let completed = try wait("Launch Services document open") { outcome }
+        try macOSAppRequire(completed.get().processIdentifier == process.processIdentifier,
+                            "Launch Services selected a different app process")
+        _ = try wait("tab for \(file.lastPathComponent)") { self.tab(file.lastPathComponent) }
+    }
+
+    private func tab(_ name: String) -> AXUIElement? {
+        elements.first { element in
+            let role = MacOSAppAX.role(element)
+            guard ["AXTab", "AXRadioButton", "AXButton"].contains(role) else { return false }
+            return MacOSAppAX.elements(element, maximum: 20).flatMap(MacOSAppAX.text).contains { value in
+                value == name || value.hasSuffix("/" + name)
+            }
+        }
+    }
+
+    func selectTab(_ name: String) throws {
+        let tab = try wait("tab button \(name)") { self.tab(name) }
+        try pressButton(tab, "tab \(name)")
+    }
+
+    func closeTab(_ name: String) throws {
+        try menu("File", "Close Tab")
+        _ = try wait("close tab \(name)") { self.tab(name) == nil ? true : nil }
+    }
+
+    func menu(_ name: String, _ title: String) throws {
+        let top: AXUIElement = try wait("native \(name) menu") {
+            guard let bar: AXUIElement = MacOSAppAX.value(self.application, kAXMenuBarAttribute) else { return nil }
+            return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
+        }
+        try action(top, kAXPressAction, "native \(name) menu")
+        let item = try wait("native \(name) → \(title)") {
+            MacOSAppAX.elements(top).first {
+                MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title
+            }
+        }
+        try action(item, kAXPressAction, "native \(name) → \(title)")
+    }
+
+    private static func normalizedMenuTitle(_ title: String) -> String {
+        if title.hasSuffix("…") { return String(title.dropLast()) }
+        if title.hasSuffix("...") { return String(title.dropLast(3)) }
+        return title
+    }
+
+    private func action(_ element: AXUIElement, _ name: String, _ description: String) throws {
+        let status = AXUIElementPerformAction(element, name as CFString)
+        try macOSAppRequire(status == .success, "\(description): \(name) failed with AX status \(status.rawValue)")
+    }
+
+    private func pressButton(_ element: AXUIElement, _ name: String) throws {
+        let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        if status == .success { return }
+        guard let position: AXValue = MacOSAppAX.value(element, kAXPositionAttribute),
+              let size: AXValue = MacOSAppAX.value(element, kAXSizeAttribute) else {
+            throw MacOSAppAcceptanceError("\(name) cannot be pressed and has no clickable bounds")
+        }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        try macOSAppRequire(AXValueGetValue(position, .cgPoint, &origin) && AXValueGetValue(size, .cgSize, &extent) &&
+                            extent.width > 0 && extent.height > 0, "\(name) has invalid clickable bounds")
+        let center = CGPoint(x: origin.x + extent.width / 2, y: origin.y + extent.height / 2)
+        for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: center, mouseButton: .left) else {
+                throw MacOSAppAcceptanceError("Could not create targeted click for \(name)")
+            }
+            event.postToPid(process.processIdentifier)
+        }
+    }
+
+    private func keyboard(_ code: Int, flags: CGEventFlags = [], text: String? = nil) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) else {
+                throw MacOSAppAcceptanceError("Could not create targeted keyboard event")
+            }
+            event.flags = flags
+            if let text {
+                let ascii = Array(text.utf16)
+                ascii.withUnsafeBufferPointer { event.keyboardSetUnicodeString(stringLength: ascii.count, unicodeString: $0.baseAddress) }
+            }
+            event.postToPid(process.processIdentifier)
+        }
+    }
+
+    private func type(_ text: String) throws {
+        // Short batches stay within CGEvent's Unicode payload. Native events
+        // avoid the clipboard and trigger WebKit input/change handlers.
+        var offset = text.startIndex
+        while offset < text.endIndex {
+            let end = text.index(offset, offsetBy: 12, limitedBy: text.endIndex) ?? text.endIndex
+            try keyboard(kVK_ANSI_A, text: String(text[offset..<end]))
+            offset = end
+        }
+    }
+
+    private func focus(_ element: AXUIElement) throws {
+        let status = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if status != .success { try pressButton(element, "text field") }
+        _ = try wait("targeted keyboard focus") { () -> Bool? in
+            guard let active: AXUIElement = MacOSAppAX.value(self.application, kAXFocusedUIElementAttribute) else { return nil }
+            return MacOSAppAX.same(active, element) ? true : nil
+        }
+    }
+
+    private func fill(_ element: AXUIElement, _ text: String) throws {
+        try focus(element)
+        try keyboard(kVK_ANSI_A, flags: .maskCommand)
+        try type(text)
+        _ = try wait("text input to match the synthetic value") {
+            MacOSAppAX.string(element, kAXValueAttribute) == text ? true : nil
+        }
+    }
+
+    private func textField(_ name: String, in elements: [AXUIElement]) -> AXUIElement? {
+        elements.first {
+            ["AXTextArea", "AXTextField", "AXComboBox"].contains(MacOSAppAX.role($0)) &&
+            MacOSAppAX.text($0).contains(name)
+        }
+    }
+
+    private func button(_ name: String, in elements: [AXUIElement]) -> AXUIElement? {
+        elements.first { MacOSAppAX.role($0) == "AXButton" && MacOSAppAX.text($0).contains(name) }
+    }
+
+    func replaceSourceLine(_ before: String, with after: String) throws {
+        try menu("Edit", "Replace")
+        let query = try wait("Find text area") { self.textField("Find", in: self.elements) }
+        let replacement = try wait("Replace with text area") { self.textField("Replace with", in: self.elements) }
+        try fill(query, before)
+        try fill(replacement, after)
+        let all = try wait("one exact source match and enabled Replace All") {
+            let elements = self.elements
+            guard self.containsText("1 matches", in: elements, prefix: true),
+                  let button = self.button("Replace All", in: elements),
+                  MacOSAppAX.value(button, kAXEnabledAttribute) as Bool? == true else { return nil as AXUIElement? }
+            return button
+        }
+        try pressButton(all, "Replace All")
+        let close = try wait("Close Find button") { self.button("Close Find", in: self.elements) }
+        try pressButton(close, "Close Find")
+    }
+
+    private func containsText(_ wanted: String, in elements: [AXUIElement], prefix: Bool = false) -> Bool {
+        elements.contains { element in
+            MacOSAppAX.text(element).contains { prefix ? $0.hasPrefix(wanted) : $0 == wanted }
+        }
+    }
+
+    func verifyView(_ mode: String, diagram: [String], rejected: Bool) throws {
+        _ = try wait("\(mode) accessibly exposes \(diagram.joined(separator: ", "))") {
+            let elements = self.elements
+            let preview = elements.first { MacOSAppAX.text($0).contains("Read-only Markdown preview") }
+            let selectedElements: [AXUIElement]
+            switch mode {
+            case "WYSIWYG":
+                guard self.containsText("WYSIWYG Editor", in: elements), preview == nil else { return nil as Bool? }
+                selectedElements = elements
+            case "Preview", "Split":
+                guard let preview else { return nil as Bool? }
+                if mode == "Preview" {
+                    guard !self.containsText("WYSIWYG Editor", in: elements),
+                          !elements.contains(where: { ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role($0)) }) else {
+                        return nil as Bool?
+                    }
+                }
+                selectedElements = MacOSAppAX.elements(preview)
+            default:
+                throw MacOSAppAcceptanceError("Unknown view \(mode)")
+            }
+            let names = selectedElements.flatMap(MacOSAppAX.text)
+            guard diagram.allSatisfy({ names.contains($0) }) else { return nil as Bool? }
+            if rejected {
+                let prefix = mode == "WYSIWYG" ? "PlantUML unavailable:" : "PlantUML error:"
+                let fallback = names.flatMap { $0.components(separatedBy: .newlines) }.filter { !$0.isEmpty }
+                guard names.contains(where: { $0.hasPrefix(prefix) }),
+                      fallback.windowsContain(macOSAppRejectedSource.components(separatedBy: .newlines)) else {
+                    return nil as Bool?
+                }
+            }
+            return true
+        }
+    }
+
+    func saveAndVerify(_ path: URL, equals expected: Data) throws {
+        try menu("File", "Save")
+        _ = try wait("native Save writes exact \(path.lastPathComponent) bytes") {
+            (try? Data(contentsOf: path)) == expected ? true : nil
+        }
+    }
+
+    // NSSavePanel is run by the app or as its remote view. Read the exact
+    // app's AXSheet/AXDialog and use the native Go to Folder control.
+    func exportHTML() throws -> URL {
+        try menu("File", "Export as HTML")
+        let panel = try wait("native NSSavePanel after File → Export as HTML") { self.savePanel() }
+        try snapshot(panel, named: "native-save-panel.json")
+        try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
+        let location: AXUIElement = try wait("native Go to Folder field") {
+            let dialogs = self.windows.flatMap { MacOSAppAX.elements($0) }
+            return dialogs.first { element in
+                let role = MacOSAppAX.role(element)
+                guard ["AXTextField", "AXComboBox", "AXTextArea"].contains(role),
+                      MacOSAppAX.value(element, kAXFocusedAttribute) as Bool? == true else { return false }
+                return !MacOSAppAX.text(element).contains("Save As:")
+            }
+        }
+        try fill(location, work.path)
+        try keyboard(kVK_Return)
+        _ = try wait("native Go to Folder closes") {
+            guard let panel = self.savePanel(),
+                  let field = self.saveNameField(in: panel),
+                  MacOSAppAX.elements(panel).contains(where: {
+                      MacOSAppAX.text($0).contains(self.work.lastPathComponent)
+                  }) else { return nil as Bool? }
+            // Query the active filename field after the nested sheet closes.
+            return MacOSAppAX.role(field) == "AXTextField" ? true : nil
+        }
+        let activePanel = try wait("native Save As filename controls") { self.savePanel() }
+        guard let filename = saveNameField(in: activePanel),
+              let save = button("Save", in: MacOSAppAX.elements(activePanel)) else {
+            throw MacOSAppAcceptanceError("Native save panel lost the filename or Save controls")
+        }
+        try fill(filename, "export.html")
+        try pressButton(save, "native Save in the HTML export panel")
+        let path = work.appendingPathComponent("export.html")
+        return try wait("native HTML export file", timeout: 20) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path.path),
+                  let size = attributes[.size] as? Int, size > 0 else { return nil }
+            return path
+        }
+    }
+
+    private func savePanel() -> AXUIElement? {
+        windows.lazy.flatMap { MacOSAppAX.elements($0) }.first { element in
+            let role = MacOSAppAX.role(element)
+            guard ["AXSheet", "AXWindow", "AXDialog"].contains(role) else { return false }
+            if role == "AXWindow" && MacOSAppAX.value(element, kAXModalAttribute) as Bool? != true { return false }
+            return self.saveNameField(in: element) != nil && self.button("Save", in: MacOSAppAX.elements(element)) != nil
+        }
+    }
+
+    private func saveNameField(in panel: AXUIElement) -> AXUIElement? {
+        let children = MacOSAppAX.elements(panel)
+        return textField("Save As:", in: children) ?? textField("Save As", in: children) ??
+            children.first { MacOSAppAX.role($0) == "AXTextField" && MacOSAppAX.string($0, kAXSubroleAttribute) != "AXSearchField" }
+    }
+
+    func snapshot(_ name: String) throws {
+        guard let window else { return }
+        try snapshot(window, named: name)
+    }
+
+    private func snapshot(_ element: AXUIElement, named: String) throws {
+        var budget = 650
+        let record = MacOSAppAXRecord(element, depth: 0, budget: &budget)
+        try writeMacOSAppJSON(record, to: results.appendingPathComponent(named))
+    }
+}
+
+private extension Array where Element == String {
+    func windowsContain(_ target: [String]) -> Bool {
+        guard count >= target.count else { return false }
+        return (0...(count - target.count)).contains { index in self[index..<(index + target.count)].elementsEqual(target) }
+    }
+}
+
+// Call from the GUI login's main thread with an exact app extracted by the
+// calling package lane. All mutable input and the profile stay in local scratch.
+func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL) throws {
+    let fs = FileManager.default
+    try fs.createDirectory(at: results, withIntermediateDirectories: true)
+    let app = app.resolvingSymlinksInPath()
+    let executable = app.appendingPathComponent("Contents/MacOS/markwriter")
+    let resultPath = results.appendingPathComponent("result.json")
+    var receipt = MacOSAppReceipt(executablePath: executable.path)
+    var driver: MacOSAppDriver?
+    let work = fs.temporaryDirectory.appendingPathComponent("markwriter-app-acceptance-\(UUID().uuidString)", isDirectory: true)
+    defer {
+        driver?.stop()
+        try? fs.removeItem(at: work)
+    }
+
+    func step(_ name: String, _ assertions: [String], _ artifacts: [String] = [],
+              run: () throws -> Void) throws {
+        let started = ProcessInfo.processInfo.systemUptime
+        do {
+            try run()
+            receipt.cases.append(MacOSAppCase(name: name, passed: true, assertions: assertions, artifacts: artifacts,
+                                              durationMs: elapsed(since: started), failureReason: nil))
+        } catch {
+            receipt.cases.append(MacOSAppCase(name: name, passed: false, assertions: [],
+                                              artifacts: artifacts.filter { fs.fileExists(atPath: results.appendingPathComponent($0).path) },
+                                              durationMs: elapsed(since: started), failureReason: error.localizedDescription))
+            throw error
+        }
+    }
+
+    do {
+        try step("desktop-preflight", ["Exact DMG and executable SHA-256 recorded", "GUI session and Accessibility/event posting available"]) {
+            receipt.packageSha256 = try macOSAppHash(Data(contentsOf: package, options: .mappedIfSafe))
+            receipt.executableSha256 = try macOSAppHash(Data(contentsOf: executable, options: .mappedIfSafe))
+            receipt.guiSession = CGSessionCopyCurrentDictionary() != nil
+            receipt.accessibilityTrusted = AXIsProcessTrusted()
+            receipt.eventPostingAllowed = CGPreflightPostEventAccess()
+            guard receipt.guiSession && receipt.accessibilityTrusted && receipt.eventPostingAllowed else {
+                throw MacOSAppAcceptanceError("GUI session=\(receipt.guiSession), Accessibility trust=\(receipt.accessibilityTrusted), event posting=\(receipt.eventPostingAllowed)",
+                                               category: "desktop-permission")
+            }
+            try macOSAppRequire(Thread.isMainThread, "Desktop driver requires the GUI helper's main thread")
+            try macOSAppRequire(NSRunningApplication.runningApplications(withBundleIdentifier: "com.markwriter.app").isEmpty,
+                                "A MarkWriter process already exists. Stop the package lane's app before starting the isolated journey.")
+        }
+        try fs.createDirectory(at: work, withIntermediateDirectories: false)
+        let originalPath = fixtures.appendingPathComponent("plantuml-component.md")
+        let editedPath = fixtures.appendingPathComponent("plantuml-component-edited.md")
+        let otherFixture = fixtures.appendingPathComponent("plantuml-component-tab.md")
+        let file = work.appendingPathComponent(originalPath.lastPathComponent)
+        let other = work.appendingPathComponent(otherFixture.lastPathComponent)
+        let original = try Data(contentsOf: originalPath)
+        let edited = try Data(contentsOf: editedPath)
+        let otherBytes = try Data(contentsOf: otherFixture)
+        let before = "Client --> Gateway: Calls"
+        let after = "Gateway --> Client: Returns"
+        let source = String(decoding: original, as: UTF8.self)
+        try macOSAppRequire(source.components(separatedBy: before).count == 2 &&
+                            Data(source.replacingOccurrences(of: before, with: after).utf8) == edited,
+                            "Fixtures must differ by exactly one dependency edit")
+        receipt.originalSha256 = macOSAppHash(original)
+        receipt.expectedEditedSha256 = macOSAppHash(edited)
+        try fs.copyItem(at: originalPath, to: file)
+        try fs.copyItem(at: otherFixture, to: other)
+        let forwardDiagram = ["Client", "Gateway", "Store", "Calls", "Writes"]
+        let editedDiagram = ["Client", "Gateway", "Store", "Returns", "Writes"]
+        let otherDiagram = ["Producer", "Consumer", "Publishes"]
+
+        let running = MacOSAppDriver(app: app, work: work, results: results)
+        driver = running
+        try step("launch-and-open", ["Started ordinary packaged executable with a fresh isolated profile",
+                                     "Opened the synthetic file in that process through Launch Services"], ["app.log"]) {
+            try running.launch(executable)
+            try running.open(file)
+        }
+        try step("wysiwyg", ["WYSIWYG shows component and dependency labels plus complete rejected PlantUML source"], ["wysiwyg.json"]) {
+            try running.menu("View", "WYSIWYG")
+            try running.verifyView("WYSIWYG", diagram: forwardDiagram, rejected: true)
+            try running.snapshot("wysiwyg.json")
+        }
+        try step("read-only-preview", ["Preview exposes the named read-only region, no edit field, the diagram labels and complete rejected source",
+                                       "Switching views preserves exact Markdown bytes on native Save"], ["preview.json"]) {
+            try running.menu("View", "Preview")
+            try running.verifyView("Preview", diagram: forwardDiagram, rejected: true)
+            try running.snapshot("preview.json")
+            try running.saveAndVerify(file, equals: original)
+        }
+        try step("dependency-edit-and-tabs", ["Reversed Client to Gateway and changed Calls to Returns in one exact source replacement",
+                                             "Switched between both document tabs and checked distinct rendered diagram labels",
+                                             "Native Save persisted exactly the expected edited Markdown"]) {
+            try running.open(other)
+            try running.menu("View", "Split")
+            try running.verifyView("Split", diagram: otherDiagram, rejected: false)
+            try running.selectTab(file.lastPathComponent)
+            try running.menu("View", "Split")
+            try running.verifyView("Split", diagram: forwardDiagram, rejected: true)
+            try running.replaceSourceLine(before, with: after)
+            try running.selectTab(other.lastPathComponent)
+            try running.verifyView("Split", diagram: otherDiagram, rejected: false)
+            try running.selectTab(file.lastPathComponent)
+            try running.verifyView("Split", diagram: editedDiagram, rejected: true)
+            try running.saveAndVerify(file, equals: edited)
+        }
+        try step("undo-redo", ["One native Undo restored the original rendered dependency and exact saved bytes",
+                               "One native Redo restored the edited rendered dependency and exact saved bytes"]) {
+            try running.menu("Edit", "Undo")
+            try running.verifyView("Split", diagram: forwardDiagram, rejected: true)
+            try running.saveAndVerify(file, equals: original)
+            try running.menu("Edit", "Redo")
+            try running.verifyView("Split", diagram: editedDiagram, rejected: true)
+            try running.saveAndVerify(file, equals: edited)
+        }
+        try step("close-and-reopen", ["Closed the edited tab, reopened the saved file and observed the edited WYSIWYG diagram",
+                                      "Reopened Markdown and the other tab's source matched expected bytes"], ["reopened.json", "saved.md"]) {
+            try running.closeTab(file.lastPathComponent)
+            try running.open(file)
+            try running.menu("View", "WYSIWYG")
+            try running.verifyView("WYSIWYG", diagram: editedDiagram, rejected: true)
+            let bytes = try Data(contentsOf: file)
+            let untouched = try Data(contentsOf: other)
+            try macOSAppRequire(bytes == edited && untouched == otherBytes, "Source changed through tab switching or reopen")
+            receipt.savedSha256 = macOSAppHash(bytes)
+            try bytes.write(to: results.appendingPathComponent("saved.md"), options: .atomic)
+            try running.snapshot("reopened.json")
+        }
+        try step("native-html-export", ["Used native File → Export as HTML and confirmed its save panel",
+                                        "Parsed exported bytes with no script execution and checked component glyphs and directed paths",
+                                        "Verified complete rejected source and the original hyperlink; no scripts or external resources"],
+                 ["native-save-panel.json", "export.html", "export-verification.json"]) {
+            let output = try running.exportHTML()
+            let artifact = results.appendingPathComponent("export.html")
+            let exported = try Data(contentsOf: output)
+            try exported.write(to: artifact, options: .atomic)
+            receipt.exportSha256 = macOSAppHash(exported)
+            let evidence = try verifyMacOSAppExport(artifact)
+            try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("export-verification.json"))
+        }
+        receipt.passed = true
+        try writeMacOSAppJSON(receipt, to: resultPath)
+    } catch {
+        receipt.failureCategory = (error as? MacOSAppAcceptanceError)?.category ?? "runtime"
+        receipt.failureReason = error.localizedDescription
+        if driver?.process.isRunning == true { try? driver?.snapshot("failure-accessibility.json") }
+        try writeMacOSAppJSON(receipt, to: resultPath)
+        throw error
+    }
+}
+
+private func elapsed(since start: TimeInterval) -> Int {
+    Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+}
