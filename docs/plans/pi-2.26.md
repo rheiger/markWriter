@@ -1,0 +1,42 @@
+# MarkWriter PI 2.26 plan
+
+## Outcome and starting point
+
+Ship a read-only, colorized comparison of a document's current raw Markdown with its saved baseline. Make the existing examples that exercise this workflow discoverable and keep the exact installed macOS 27 package gate in place. [#224](https://github.com/rheiger/markWriter/issues/224) · [#197](https://github.com/rheiger/markWriter/issues/197)
+
+Start from the published **v2.25.4** release at `6e183a8bb9e24a60edaa54d5c38709b4eb4eba27`. Check current main and the published assets before assigning work. The plan proposes #224 as the lead story and leaves final scope and patch allocation to the next orchestrator. [Release](https://github.com/rheiger/markWriter/releases/tag/v2.25.4) · [PI 2.25](https://github.com/rheiger/markWriter/issues/216)
+
+## Proposed committed work
+
+### #224 — Compare current Markdown with the saved baseline
+
+- Use the View menu to open a dedicated read-only comparison dialog or window. Offer side-by-side and unified single-column views. Offer the full document or changes with surrounding context. Expose both choices in the comparison and as persistent application defaults. Use insertion/deletion cues that work with color, text and keyboard navigation. Verify light and dark themes.
+- Proposed meaning of **original** is the document owner's current saved baseline. Use the existing `savedContent` and clean-document fallback according to the ownership contract. Confirm this meaning before implementing, since the initial bytes at document open would behave differently after Save or Reload. Define visible states for a clean document, a new unsaved document, and a recovered draft with no known saved baseline. Treat an external disk change as a separate condition and preserve the saved baseline until the existing save or reload flow updates it. [Document ownership](https://github.com/rheiger/markWriter/blob/main/docs/document-ownership.md)
+- Capture both raw strings and the source document ID/revision when the comparison opens. Keep the captured comparison tied to that tab even if selection or the window changes. Make the snapshot behavior clear and let a reopened comparison pick up a newer revision. Preserve canonical bytes, revision/history, dirty state and save/recovery ownership. Keep staged ambiguous WYSIWYG edits subject to the existing resolution flow.
+- Show text and whitespace changes accurately. Exercise LF/CRLF, missing final newline, wraps, hard breaks, unchanged context and repeated lines. Use an explicit bounded behavior for large inputs and release or ignore late work when a comparison closes. Document any boundary. Verify native menu wiring, preferences persistence, no-op behavior, crossing view modes, Save/Save As and asynchronous captured save, recovery without a baseline, external edits, and independent tabs/windows with synthetic documents.
+- Keep editor UI, comparison computation and the settings/native menu contract in one coordinated PR, with separate file ownership if agents are used inside the story. Review the exact final revision independently.
+
+### Focused #197 companion story — Document and exercise the comparison fixtures
+
+- Open or use a narrow child story for the comparison and source-fidelity fixtures. Inventory useful existing files before adding assets. Reuse the LF input and expected edit from #214 where possible. Add minimal synthetic comparison cases for grouped changes, LF/CRLF/final-newline differences and an unavailable saved baseline.
+- Link the fixtures from one maintained index with purpose, expected output, automated invocation and a short isolated native walkthrough. Verify that fixture bytes survive differing Git checkout settings. Keep the rest of the supported-feature examples inventory in #197. [#197](https://github.com/rheiger/markWriter/issues/197) · [Source-fidelity fixtures](https://github.com/rheiger/markWriter/tree/main/tools/fixtures/source-fidelity)
+
+## Read-only decision work
+
+[Draft PR #212](https://github.com/rheiger/markWriter/pull/212) remains open, with head `eb197af2754587470e53df56106e8c7246b9bd2b`. It is the PI 2.24 SupportOS proposal. [Merged integration #213](https://github.com/rheiger/markWriter/pull/213) incorporated the SupportOS work and later PI 2.25 changes extended the same paths. At handoff `git cherry origin/main eb197af2754587470e53df56106e8c7246b9bd2b` marked the three post-merge-base draft patches as equivalent to patches on main. This suggests the draft is superseded. Compare the current PR head, its merge base and patch equivalents, the integrated code, and any meaningful wording or receipts left only in the draft. Record a recommendation with exact links, including a follow-up issue for any concrete gap. Leave the PR and branch intact while the maintainer considers the recommendation. Closing or dropping #212 requires a subsequent explicit decision.
+
+## Stretch and deferred work
+
+Triage the live open features and bugs before committing scope. Check whether #166 has a small comparison-specific preferences dependency and whether #163 reveals a real cross-window ownership or focus requirement. Cite evidence for any added bug and give it independent acceptance criteria and a patch allocation. Keep broader shortcut, workspace layout, window positioning and tab changes in their existing issues unless they directly block the comparison. [#166](https://github.com/rheiger/markWriter/issues/166) · [#163](https://github.com/rheiger/markWriter/issues/163)
+
+- **#198** is a stretch candidate after #224 is reviewed and the committed candidate package gates pass. Promote only with time for a separate disk-safety review and fresh qualification. Cover explicit Save, retention, colliding names, first save, Save As, external changes, permissions and interrupted writes. If time is insufficient, leave it open and unallocated. [#198](https://github.com/rheiger/markWriter/issues/198)
+- Keep the remaining #197 inventory, original-file autosave, shadow-file recovery and collaboration in their existing backlog items. [#197](https://github.com/rheiger/markWriter/issues/197) · [#167](https://github.com/rheiger/markWriter/issues/167) · [#199](https://github.com/rheiger/markWriter/issues/199) · [#200](https://github.com/rheiger/markWriter/issues/200)
+
+## Verification and release
+
+- Reserve **2.26.0** for planning and progress. Allocate the next unused patch at delegation, record the story, version and branch in the PI ledger and issue, and preserve the allocation on retry. Keep shared release metadata with the orchestrator. Use separate `codex/` worktrees and an independent reviewer on each final PR revision.
+- Verify the exact final integration revision with frontend tests, lint, build, locked Rust tests as applicable, workflow lint, and the actual hosted **V2 quality and native builds**, **Tauri production packages**, and **Native shell previews** workflows. Dispatch a relevant path-filtered workflow on the exact revision when needed. Verify asset names, source metadata, architectures and checksums for Apple silicon macOS, Windows x64 and Ubuntu 26.04 x64. Record the ordinary Windows and Ubuntu installed checks separately from macOS.
+- Keep the installed **macOS 27** gate on the dedicated offline Apple-silicon SupportOS guest. Qualify the exact reviewed candidate DMG, including the two cold boots with distinct fixture variants, the full Finder/editor/export and exact saved-byte assertions, recovery and a later-boot retirement check. Keep the reviewed helper identity pinned unless a separately reviewed change needs one-time setup. Exercise the comparison entry point in a real installed desktop session and state which platform and package were actually checked. [SupportOS runbook](https://github.com/rheiger/markWriter/blob/main/docs/supportos-qualification.md)
+- Prepare the cumulative version from the highest included allocation, release notes and installation/rollback guide. Request fresh authorization for the precise tag and target commit and for publication after tagged gates pass. Verify the actual tag workflows and repeat the installed macOS 27 gate against the exact tagged DMG. Verify downloadable release bytes, manifest, `SHA256SUMS` and notes before closing completed issues and the milestone. Retain useful receipts and clean only merged, clean task worktrees and artifacts within scope.
+
+[Copy-paste orchestrator prompt](pi-2.26-orchestrator-prompt.md)
