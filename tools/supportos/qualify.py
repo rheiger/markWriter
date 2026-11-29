@@ -32,10 +32,10 @@ HEX = re.compile(r"[a-f0-9]{64}")
 REVISION = re.compile(r"[a-f0-9]{40}")
 VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
 RUN_ID = re.compile(r"[0-9]{1,20}")
-FINDER_CASES = {
+FINDER_CASES = (
     "closed-cold", "closed-warm-reverse", "rejected-source", "mixed-and-four-slots",
     "aggregate-limit", "app-open", "controlled-timeout", "next-request",
-}
+)
 FIXTURE_HASHES = {
     "installed.input.md": "20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e",
     "installed.expected.md": "fe57f096853824ce40ea42ac1883bfa2371e6b8ed26e3a175278d0a615db594e",
@@ -200,7 +200,10 @@ def package_manifest(path, source, dmg):
                 type(asset["size"]) is int and 0 < asset["size"] <= PACKAGE_LIMIT and
                 HEX.fullmatch(asset["sha256"]) and binary["format"] == "Mach-O" and
                 binary["architecture"] == "arm64" and HEX.fullmatch(binary["sha256"]) and
-                signing["status"] == "ad-hoc" and signing["strictVerified"] is True,
+                signing["status"] == "ad-hoc" and signing["strictVerified"] is True and signing["sealed"] is True and
+                signing["trusted"] is False and signing["notarized"] is False and
+                manifest["acceptance"]["passed"] is True and
+                manifest["acceptance"]["packageSha256"] == asset["sha256"],
                 "Manifest does not identify the exact reviewed hosted macOS package")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Invalid hosted package manifest") from error
@@ -279,7 +282,8 @@ def serve_capture(guest, claimed, evidence, served):
     filename = request.get("filename")
     require(set(request) == {"schemaVersion", "jobId", "captureId", "filename"} and
             request.get("jobId") == job_id and canonical_uuid(capture_id) and isinstance(filename, str) and
-            filename in {f"mw-{job_id[:8]}-{case}.md" for case in FINDER_CASES}, "Invalid UTM capture request")
+            filename in {f"mw-{index}-{job_id[:8]}-{case}.md"
+                         for index, case in enumerate(FINDER_CASES, 1)}, "Invalid UTM capture request")
     if capture_id in served:
         return
     require(len(served) < len(FINDER_CASES) + 1, "Guest exceeded the bounded UTM capture count")
@@ -332,7 +336,7 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
     finder = read_json(finder_root / "result.json")
     cases = finder.get("cases", [])
     require(finder.get("passed") is True and finder.get("packageSha256") == request["packageSha256"] and
-            len(cases) == len(FINDER_CASES) and {case["name"] for case in cases} == FINDER_CASES,
+            len(cases) == len(FINDER_CASES) and tuple(case["name"] for case in cases) == FINDER_CASES,
             "Missing complete Finder qualification evidence")
     used_captures = set()
     for case in cases:
@@ -345,7 +349,7 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
             capture = json.loads(read_bytes(finder_root / name / "preview.capture.json", RECEIPT_LIMIT))
             capture_id = capture.get("captureId")
             require(capture.get("jobId") == request["jobId"] and
-                    capture.get("fixture") == case["fixture"] and capture.get("matchedRunMarker") is True and
+                    capture.get("fixture") == case["fixture"] and capture.get("matchedCaseMarker") is True and
                     capture_id in served and capture_id not in used_captures and
                     served[capture_id] == capture.get("frameSha256"), f"Uncorrelated UTM capture for {name}")
             used_captures.add(capture_id)

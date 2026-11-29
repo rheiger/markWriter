@@ -59,15 +59,15 @@ func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path
     textRequest.recognitionLanguages = ["en-US"]
     try VNImageRequestHandler(cgImage: preview).perform([textRequest])
     let observed = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-    let token = "mw-" + jobID.prefix(8)
+    let token = filename.split(separator: "-", maxSplits: 3).prefix(3).joined(separator: "-")
     func lettersAndNumbers(_ value: String) -> String {
         value.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
-    // The window title may be elided, so the unique run marker leads the filename.
-    let tiedToJob = observed.contains { lettersAndNumbers($0).contains(lettersAndNumbers(token)) }
+    // The window title may be elided, so the unique case and run marker leads the filename.
+    let tiedToCase = observed.contains { lettersAndNumbers($0).contains(lettersAndNumbers(token)) }
     try supportOSJSON(["source": "utm-primary-display", "jobId": jobID, "captureId": captureID,
-                       "frameSha256": hash, "fixture": filename, "matchedRunMarker": tiedToJob,
+                       "frameSha256": hash, "fixture": filename, "matchedCaseMarker": tiedToCase,
                        "cropPixels": [crop.minX, crop.minY, crop.width, crop.height], "recognizedText": observed],
                       to: path.deletingPathExtension().appendingPathExtension("capture.json"))
-    try supportOSRequire(tiedToJob, "The captured Quick Look frame does not show the current job marker")
+    try supportOSRequire(tiedToCase, "The captured Quick Look frame does not show the current case marker")
 }

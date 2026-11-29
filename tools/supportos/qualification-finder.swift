@@ -608,7 +608,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
         let ownedWindow = try await openFinderFolder(work, application: application, finder: finder)
         finderWindow = ownedWindow
         try await configureFinderFolder(ownedWindow, application: application, finder: finder)
-        for fixture in cases {
+        for (index, fixture) in cases.enumerated() {
             if fixture.name == "app-open" {
                 let opener = work.appendingPathComponent("open-in-editor.md")
                 try "# Finder while the installed editor is running\n".write(to: opener, atomically: true, encoding: .utf8)
@@ -622,7 +622,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
                 let pids = try supportOSPids(executable: installed.appExecutable)
                 try supportOSRequire(pids.isEmpty, "Installed app was running during a closed-app Finder case")
             }
-            let filename = "mw-" + installed.root.lastPathComponent.prefix(8) + "-" + fixture.name + ".md"
+            let filename = "mw-\(index + 1)-" + installed.root.lastPathComponent.prefix(8) + "-" + fixture.name + ".md"
             let file = work.appendingPathComponent(filename)
             try Data(fixture.markdown.utf8).write(to: file, options: .withoutOverwriting)
             let caseEvidence = results.appendingPathComponent(fixture.name, isDirectory: true)
