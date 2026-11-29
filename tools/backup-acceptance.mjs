@@ -120,6 +120,7 @@ export function createInstalledBackupExercise({ profile, dir, artifacts, binary,
     await wait(() => run(`return !!document.querySelector('dialog[open][aria-label="Discard unsaved edits?"]')`),
       'dirty Reload asks for confirmation')
     await click('//dialog//button[normalize-space(.)="Discard and Reload"]')
+    await wait(() => run('return !document.querySelector("dialog[open]")'), 'reloaded original dialog closes')
     await verifyBaseline(basenameOfOriginal, states.B)
     await check('deliberate-reload', 'B', ['C', 'B'])
     await close()
