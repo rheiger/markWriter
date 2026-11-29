@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.27.3
+
+- Keep up to ten byte-exact backup generations on modified explicit Saves. Backups are off by default. [#198](https://github.com/rheiger/markWriter/issues/198)
+
+[Release notes](docs/releases/2.27.3.md) · [Installation, restoration and rollback](docs/install-2.27.3.md)
+
 ## 2.26.2
 
 - Compare the current raw Markdown with the most recently saved or reloaded version. Choose side-by-side or unified layout and show the entire document or the changes with surrounding lines. [#224](https://github.com/rheiger/markWriter/issues/224)

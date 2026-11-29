@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { includesBackupQualification } from './backup-acceptance.mjs'
+
 export async function verifyReleaseAssets(directory, manifests, expected) {
  const targets={'macos-arm64':['arm64','dmg'],'windows-x64':['x64','exe'],'ubuntu-26.04-x64':['x64','deb']}
  assert.equal(manifests.length,3,'Three qualified target manifests required')
@@ -17,6 +19,17 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
   } else {
    assert.equal(m.signing?.status,'unsigned','Non-macOS packages must be unsigned')
    if(m.platform==='windows-x64')assert.equal(m.signing.authenticode,'NotSigned','Windows Authenticode inspection required')
+  }
+  if (includesBackupQualification(expected.version)) {
+   const macOS = m.platform === 'macos-arm64'
+   const backup = m.acceptance.backupGenerations
+   assert.equal(backup?.path, (macOS ? 'editor-export/' : '') + 'backup-generations.json', 'Installed backup qualification required')
+   assert.match(backup.sha256, /^[0-9a-f]{64}$/, 'Installed backup receipt digest required')
+   if (macOS && expected.version.startsWith('2.27.')) {
+    const rollback = m.acceptance.backupProfileRollback
+    assert.equal(rollback?.path, 'editor-export/backup-profile-rollback.json', 'Installed profile rollback qualification required')
+    assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
+   }
   }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)

@@ -11,10 +11,18 @@ helper continues to run its separate release qualification.
 The original begins at A with CRLF, Unicode, two trailing spaces and no final
 newline. Three real edits and Saves assert the entire ordered history after
 each operation. The expected histories are [A], [B,A] and [C,B]. A repeat Save
-of D retains [C,B]. The driver copies the older B to a new file, compares the
-bytes, restarts the application, and reopens the restored file. The persisted
-clean document and saved baseline must both equal B. The original must still
-contain D and keep its own history.
+of D retains [C,B]. The driver copies the older B to a new file and compares
+the bytes. It opens the restored file in a new application process. The
+persisted clean document and saved baseline must both equal B. The original
+must still contain D and keep its own history.
+
+Windows and Ubuntu first leave an unsaved edit to the owned backup document
+with D recorded as its saved baseline. The first abrupt process restart
+recovers the same owner and opens its saved/current Markdown comparison to
+verify D. The driver closes the recovered tab and chooses Discard. A second
+abrupt process restart must leave the retired tab absent. Opening the original
+again establishes a different clean owner at D, with [C,B] unchanged. After this
+check the driver copies and opens B.
 
 Windows and Ubuntu also exercise deliberate replacement with a dirty tab. The
 driver preserves D, replaces the original with B, observes the external-change

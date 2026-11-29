@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
-async function fixture(){const dir=await mkdtemp(join(tmpdir(),'markwriter-manifest-')),version='2.1.0-alpha3',source='a'.repeat(40),manifests=[];for(const [platform,architecture,ext] of [['macos-arm64','arm64','dmg'],['windows-x64','x64','exe'],['ubuntu-26.04-x64','x64','deb']]){const data=Buffer.from(platform),name=`MarkWriter-${version}-${platform}.${ext}`;await writeFile(join(dir,name),data);manifests.push({version,source,platform,architecture,acceptance:{passed:true},signing:platform==='macos-arm64'?{status:'ad-hoc',sealed:true,strictVerified:true}:{status:'unsigned',...(platform==='windows-x64'?{authenticode:'NotSigned'}:{})},iconInspection:{verified:true},asset:{name,size:data.length,sha256:createHash('sha256').update(data).digest('hex')}})}return {dir,manifests,expected:{version,source}}}
+async function fixture(version='2.1.0-alpha3'){const dir=await mkdtemp(join(tmpdir(),'markwriter-manifest-')),source='a'.repeat(40),manifests=[];for(const [platform,architecture,ext] of [['macos-arm64','arm64','dmg'],['windows-x64','x64','exe'],['ubuntu-26.04-x64','x64','deb']]){const data=Buffer.from(platform),name=`MarkWriter-${version}-${platform}.${ext}`;await writeFile(join(dir,name),data);manifests.push({version,source,platform,architecture,acceptance:{passed:true},signing:platform==='macos-arm64'?{status:'ad-hoc',sealed:true,strictVerified:true}:{status:'unsigned',...(platform==='windows-x64'?{authenticode:'NotSigned'}:{})},iconInspection:{verified:true},asset:{name,size:data.length,sha256:createHash('sha256').update(data).digest('hex')}})}return {dir,manifests,expected:{version,source}}}
 test('accepts exact qualified bytes and rejects tampering before publication',async()=>{const f=await fixture();await verifyReleaseAssets(f.dir,f.manifests,f.expected);await writeFile(join(f.dir,f.manifests[0].asset.name),'tampered');await assert.rejects(verifyReleaseAssets(f.dir,f.manifests,f.expected))})
 test('rejects mixed source, failed acceptance, wrong architectures and target substitution',async()=>{for(const change of [m=>m[0].source='b'.repeat(40),m=>m[0].acceptance.passed=false,m=>m[0].architecture='x64',m=>m[0].platform='windows-x64',m=>m[0].asset.name='../outside.dmg']){const f=await fixture();change(f.manifests);await assert.rejects(verifyReleaseAssets(f.dir,f.manifests,f.expected))}})
 
@@ -21,4 +21,18 @@ test('rejects signed Windows and Ubuntu packages', async () => {
   const ubuntu = await fixture()
   ubuntu.manifests[2].signing.status = 'signed'
   await assert.rejects(verifyReleaseAssets(ubuntu.dir, ubuntu.manifests, ubuntu.expected), /must be unsigned/)
+})
+
+test('requires installed backup evidence on every target and a macOS profile rollback receipt', async () => {
+  const {dir, manifests, expected} = await fixture('2.27.3')
+  await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
+  for (const manifest of manifests) {
+    const prefix = manifest.platform === 'macos-arm64' ? 'editor-export/' : ''
+    manifest.acceptance.backupGenerations = {path: prefix + 'backup-generations.json', sha256: 'a'.repeat(64)}
+  }
+  await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /profile rollback qualification/)
+  manifests[0].acceptance.backupProfileRollback = {path: 'editor-export/backup-profile-rollback.json', sha256: 'b'.repeat(64)}
+  await verifyReleaseAssets(dir, manifests, expected)
+  delete manifests[2].acceptance.backupGenerations
+  await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })

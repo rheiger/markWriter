@@ -9,6 +9,7 @@ import { verifyMathAssets } from './math-assets.mjs'
 import { releasePolicy, draftReleaseArgs } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
+import { includesBackupQualification } from './backup-acceptance.mjs'
 const root=resolve(import.meta.dirname,'..'), assets=join(root,'release-assets'), args=process.argv.slice(2)
 const sha=data=>createHash('sha256').update(data).digest('hex')
 const json=async path=>JSON.parse(await readFile(join(root,path),'utf8'))
@@ -37,6 +38,99 @@ async function checkFrontend(){
  const mathWorkers=paths.filter(path=>/^mathWorker-[^/]+\.js$/.test(basename(path)));assert.equal(mathWorkers.length,1,'One local math worker bundle')
  console.log('Production frontend contains one bundled math worker, one bundled DOT worker and no acceptance bridge/Python assets')
 }
+async function collectBackupReceipt(executableSha256, packageSha256) {
+ const macOS = process.platform === 'darwin'
+ const path = macOS ? 'editor-export/backup-generations.json' : 'backup-generations.json'
+ const bytes = await readFile(join(root, 'package-acceptance-results', path))
+ const receipt = JSON.parse(bytes)
+ assert.equal(receipt.passed, true)
+ assert.equal(receipt.platform, process.platform)
+ assert.equal(receipt.arch, process.arch)
+ assert.equal(receipt.source, process.env.GITHUB_SHA)
+ assert.equal(receipt.executableSha256, executableSha256)
+ if (macOS) assert.equal(receipt.packageSha256, packageSha256)
+
+ const observations = new Map(receipt.observations.map(observation => [observation.phase, observation]))
+ assert.equal(observations.size, receipt.observations.length, 'Unique backup acceptance phases')
+ const expected = [
+  ['opened', 'A', []],
+  ['save-B', 'B', ['A']],
+  ['save-C', 'C', ['B', 'A']],
+  ['save-D', 'D', ['C', 'B']],
+  ['repeat-D', 'D', ['C', 'B']],
+  ['restarted', 'D', ['C', 'B']],
+ ]
+ if (!macOS) {
+  expected.push(
+   ['crash-recovered', 'D', ['C', 'B']],
+   ['crash-discarded', 'D', ['C', 'B']],
+   ['discard-restarted', 'D', ['C', 'B']],
+  )
+ }
+ expected.push(['restored-copy-opened', 'D', ['C', 'B']])
+ if (!macOS) {
+  expected.push(
+   ['dirty-owner-save-stopped', 'B', ['C', 'B']],
+   ['deliberate-reload', 'B', ['C', 'B']],
+   ['disabled', 'B', ['C', 'B']],
+  )
+ }
+ assert.deepEqual(receipt.observations.map(({phase}) => phase), expected.map(([phase]) => phase), 'Installed backup acceptance order')
+ const initial = 'Backup A.\r\n\r\nGrüße  \r\nNo final newline'
+ const digests = new Map([
+  ['A', sha(initial)],
+  ['B', sha('B ' + initial)],
+  ['C', sha('C B ' + initial)],
+  ['D', sha('D C B ' + initial)],
+ ])
+ for (const [phase, state, prior] of expected) {
+  const observed = observations.get(phase)
+  assert.equal(observed?.current, state, phase)
+  assert.equal(observed.sha256, digests.get(state), phase)
+  assert.deepEqual(observed.generations, prior.map(state => ({state, sha256: digests.get(state)})), phase)
+ }
+ if (!macOS) {
+  const recovered = observations.get('crash-recovered').recovery
+  const discarded = observations.get('crash-discarded').recovery
+  const restarted = observations.get('discard-restarted').recovery
+  assert.ok(typeof recovered.documentId === 'string' && recovered.documentId)
+  assert.equal(recovered.draftSha256, sha('Crash probe D C B ' + initial))
+  assert.equal(recovered.savedBaselineSha256, digests.get('D'))
+  assert.ok(Number.isInteger(recovered.terminatedPid) && recovered.terminatedPid > 0)
+  assert.equal(discarded.retiredDocumentId, recovered.documentId)
+  assert.equal(restarted.retiredDocumentId, recovered.documentId)
+  assert.ok(typeof restarted.reopenedDocumentId === 'string' && restarted.reopenedDocumentId)
+  assert.notEqual(restarted.reopenedDocumentId, recovered.documentId)
+  assert.equal(restarted.savedBaselineSha256, digests.get('D'))
+  assert.ok(Number.isInteger(restarted.terminatedPid) && restarted.terminatedPid > 0)
+ }
+ assert.equal(receipt.restoredSha256, digests.get('B'), 'Restored generation matches B')
+ const verified = { backupGenerations: {path, sha256: sha(bytes)} }
+ if (macOS && version.startsWith('2.27.')) {
+  const rollbackPath = 'editor-export/backup-profile-rollback.json'
+  const rollbackBytes = await readFile(join(root, 'package-acceptance-results', rollbackPath))
+  const rollback = JSON.parse(rollbackBytes)
+  assert.equal(rollback.passed, true)
+  assert.equal(rollback.platform, process.platform)
+  assert.equal(rollback.arch, process.arch)
+  assert.equal(rollback.source, process.env.GITHUB_SHA)
+  assert.equal(rollback.baselineVersion, '2.26.2')
+  assert.equal(rollback.baselinePackageSha256, '19a973faf02977851a18340c1deb14c8ed27aa9960af15d042159fb326032f80')
+  assert.equal(rollback.baselineExecutableSha256, '07834c9689e27cca4d29035f6861d1d0067f92987e573b955da00afb82389653')
+  assert.equal(rollback.candidatePackageSha256, packageSha256)
+  assert.equal(rollback.candidateExecutableSha256, executableSha256)
+  assert.equal(rollback.originalSha256, digests.get('D'))
+  assert.equal(rollback.restoredSha256, digests.get('B'))
+  assert.deepEqual(rollback.retainedGenerationSha256, ['C', 'B'].map(state => digests.get(state)))
+  assert.equal(rollback.olderAppOpenedBothWithExactBaselines, true)
+  assert.equal(rollback.olderAppPreservedTrialGenerationBytes, true)
+  assert.equal(rollback.candidateRediscoveredOriginalProfile, true)
+  assert.equal(rollback.replacementAfterQuitSha256, digests.get('B'))
+  verified.backupProfileRollback = {path: rollbackPath, sha256: sha(rollbackBytes)}
+ }
+ return verified
+}
+
 if(args.includes('--check'))await check()
 if(args.includes('--check-frontend'))await checkFrontend()
 if(args.includes('--collect')){
@@ -123,6 +217,9 @@ if(args.includes('--collect')){
   const nativeIcon=JSON.parse(command('pwsh',['-NoProfile','-File',join(root,'tools/verify-installed-icon-windows.ps1'),'-Binary',process.env.MARKWRITER_BINARY,'-Reference',join(root,'src-tauri/icons/32x32.png'),'-Output',join(root,'package-acceptance-results/native-associated-icon.png')]))
   assert.equal(nativeIcon.verified,true)
   iconInspection={...nativeIcon,sources:iconSources,sha256:sha(await readFile(nativeIcon.preview))}
+ }
+ if (includesBackupQualification(version)) {
+  Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, sha(data)))
  }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
  const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source:process.env.GITHUB_SHA??command('git',['rev-parse','HEAD']),buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:sha(data)},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}

@@ -612,23 +612,34 @@ private final class MacOSAppDriver {
 
     func reverseDependency() throws {
         try menu("Edit", "Replace")
+        try setSourceSearchRegex(true)
+        // Preserve the existing ASCII arrow as a capture. Consecutive typed
+        // hyphens in the replacement can be changed to an em dash on macOS.
+        try replaceOneSourceMatch("Client ([-]{2}>) Gateway: Calls", with: "Gateway $1 Client: Returns")
+    }
+
+    private func setSourceSearchRegex(_ enabled: Bool) throws {
         let regex = try wait("Regex checkbox") {
             self.elements.first { MacOSAppAX.role($0) == "AXCheckBox" && MacOSAppAX.text($0).contains("Regex") }
         }
-        try pressButton(regex, "Regex")
-        _ = try wait("Regex enabled in source Find and Replace") {
-            MacOSAppAX.value(regex, kAXValueAttribute) as Bool? == true ? true : nil
+        if MacOSAppAX.value(regex, kAXValueAttribute) as Bool? != enabled {
+            try pressButton(regex, "Regex")
         }
+        _ = try wait("Regex mode in source Find and Replace") {
+            MacOSAppAX.value(regex, kAXValueAttribute) as Bool? == enabled ? true : nil
+        }
+    }
+
+    private func replaceOneSourceMatch(_ find: String, with replacementText: String) throws {
         let query = try wait("Find text area") { self.textField("Find", in: self.elements) }
         let replacement = try wait("Replace with text area") { self.textField("Replace with", in: self.elements) }
-        // Preserve the existing ASCII arrow as a capture. Consecutive typed
-        // hyphens in the replacement can be changed to an em dash on macOS.
-        try fill(query, "Client ([-]{2}>) Gateway: Calls")
-        try fill(replacement, "Gateway $1 Client: Returns")
+        try fill(query, find)
+        try fill(replacement, replacementText)
         let all = try wait("one exact source match and enabled Replace All") {
             let elements = self.elements
-            guard self.containsText("1 matches", in: elements, prefix: true),
-                  let button = self.button("Replace All", in: elements),
+            let single = self.containsText("1 matches", in: elements, prefix: true) ||
+                self.containsText("1 of 1 matches", in: elements, prefix: true)
+            guard single, let button = self.button("Replace All", in: elements),
                   MacOSAppAX.value(button, kAXEnabledAttribute) as Bool? == true else { return nil as AXUIElement? }
             return button
         }
@@ -695,7 +706,7 @@ private final class MacOSAppDriver {
         try insertWYSIWYGPrefix("Edited ", before: "Intro paragraph.")
     }
 
-    fileprivate func insertWYSIWYGPrefix(_ prefix: String, before: String) throws {
+    private func insertWYSIWYGPrefix(_ prefix: String, before: String) throws {
         func editor(intro: String) -> AXUIElement? {
             let elements = self.elements
             guard self.observedView(elements).mode == "WYSIWYG" else { return nil }
@@ -724,6 +735,15 @@ private final class MacOSAppDriver {
     }
 
     #if HOSTED_BACKUP_ACCEPTANCE
+    func replaceBackupIntroduction(_ previous: String, with next: String) throws {
+        try menu("Edit", "Replace")
+        try setSourceSearchRegex(false)
+        try replaceOneSourceMatch(previous, with: next)
+        _ = try wait("Source Find and Replace dismissed") {
+            self.button("Close Find", in: self.elements) == nil ? true : nil
+        }
+    }
+
     func quitForBackupRestart() throws {
         try menu("MarkWriter", "Quit MarkWriter")
         let deadline = ProcessInfo.processInfo.systemUptime + 12
@@ -988,7 +1008,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         try step("backup-generations", ["Native Save rotated exact CRLF generations [A], [B,A] and [C,B]",
                                          "An unchanged native Save kept the same generations",
                                          "The installed app reopened an exact older copy after a clean Quit and restart"],
-                 ["backup-generations.json", "backup-restart.log", "backup-profile-rollback.json"]) {
+                 ["backup-generations.json", "backup-progress.json", "backup-restart.log", "backup-profile-rollback.json"]) {
             guard let packageSha256 = receipt.packageSha256, let executableSha256 = receipt.executableSha256 else {
                 throw MacOSAppAcceptanceError("Missing package provenance before backup qualification")
             }
@@ -1052,6 +1072,14 @@ private struct MacOSBackupRollbackReceipt: Encodable {
     let replacementAfterQuitSha256: String
 }
 
+private struct MacOSBackupProgress: Encodable {
+    let phase: String
+    let file: String
+    let expectedSha256: String
+    let diskSha256: String?
+    let diskBytesBase64: String?
+}
+
 private struct MacOSBackupManifest: Decodable {
     struct Entry: Decodable {
         let file: String
@@ -1067,7 +1095,13 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
                                   packageSha256: String, executableSha256: String) throws {
     guard let running = driver else { throw MacOSAppAcceptanceError("No running installed app") }
     let fs = FileManager.default
-    let work = running.work.resolvingSymlinksInPath()
+    // Foundation can abbreviate /private/var as /var. Use the same physical
+    // path as Rust's canonicalize for workspace ownership and the history key.
+    guard let physicalWork = running.work.path.withCString({ realpath($0, nil) }) else {
+        throw MacOSAppAcceptanceError("Cannot resolve the hosted backup fixture directory")
+    }
+    let work = URL(fileURLWithPath: String(cString: physicalWork), isDirectory: true)
+    free(physicalWork)
     let original = work.appendingPathComponent("backup-original.md")
     let restored = work.appendingPathComponent("backup-restored.md")
     let profile = work.appendingPathComponent("profile", isDirectory: true)
@@ -1075,9 +1109,35 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
     let states = ["A": "", "B": "B ", "C": "C B ", "D": "D C B "]
         .mapValues { Data(($0 + "Backup A.\r\n\r\nGrüße  \r\nNo final newline").utf8) }
     var observations: [MacOSBackupReceipt.Observation] = []
+    var progress: [MacOSBackupProgress] = []
+
+    func recordProgress(_ phase: String, file: URL, expected: Data) throws {
+        let sample: Data? = {
+            guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+            defer { try? handle.close() }
+            guard let bytes = try? handle.read(upToCount: 4097), bytes.count <= 4096 else { return nil }
+            return bytes
+        }()
+        progress.append(MacOSBackupProgress(phase: phase, file: file.lastPathComponent,
+            expectedSha256: macOSAppHash(expected), diskSha256: sample.map(macOSAppHash),
+            diskBytesBase64: sample?.base64EncodedString()))
+        try writeMacOSAppJSON(progress, to: running.results.appendingPathComponent("backup-progress.json"))
+    }
+
+    func save(_ phase: String, expected: Data) throws {
+        try recordProgress("before-" + phase, file: original, expected: expected)
+        do {
+            try running.saveAndVerify(original, equals: expected)
+        } catch {
+            try? recordProgress("failed-" + phase, file: original, expected: expected)
+            throw error
+        }
+        try recordProgress("after-" + phase, file: original, expected: expected)
+    }
 
     func check(_ phase: String, _ current: String, _ retained: [String],
                from chosenProfile: URL? = nil, record: Bool = true) throws -> [URL] {
+        try recordProgress("verify-" + phase, file: original, expected: states[current]!)
         let disk = try Data(contentsOf: original)
         try macOSAppRequire(disk == states[current], "Unexpected original bytes after \(phase)")
         let history = (chosenProfile ?? profile).appendingPathComponent("document-backups/\(historyKey)", isDirectory: true)
@@ -1110,6 +1170,8 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
     }
 
     func verifyBaseline(_ process: MacOSAppDriver, _ path: URL, _ expected: Data, from chosenProfile: URL? = nil) throws {
+        let evidencePhase = chosenProfile.map { "baseline-" + $0.lastPathComponent } ?? "baseline"
+        try recordProgress(evidencePhase, file: path, expected: expected)
         let workspace = (chosenProfile ?? profile).appendingPathComponent("workspace.json")
         let text = String(decoding: expected, as: UTF8.self)
         _ = try process.wait("persisted clean baseline for \(path.lastPathComponent)") {
@@ -1124,19 +1186,21 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
     }
 
     try states["A"]!.write(to: original, options: .withoutOverwriting)
+    try recordProgress("open", file: original, expected: states["A"]!)
     try running.open(original)
-    try running.selectView("WYSIWYG")
+    try running.selectView("Split")
     _ = try check("opened", "A", [])
     var intro = "Backup A."
     for (current, retained) in [("B", ["A"]), ("C", ["B", "A"]), ("D", ["C", "B"])] {
-        let prefix = current + " "
-        try running.insertWYSIWYGPrefix(prefix, before: intro)
-        intro = prefix + intro
-        try running.saveAndVerify(original, equals: states[current]!)
+        let previous = intro
+        intro = current + " " + previous
+        try recordProgress("edit-" + current, file: original, expected: states[retained[0]]!)
+        try running.replaceBackupIntroduction(previous, with: intro)
+        try save("save-" + current, expected: states[current]!)
         try verifyBaseline(running, original, states[current]!)
         _ = try check("save-" + current, current, retained)
     }
-    try running.saveAndVerify(original, equals: states["D"]!)
+    try save("repeat-D", expected: states["D"]!)
     let generations = try check("repeat-D", "D", ["C", "B"])
     try fs.copyItem(at: generations[1], to: restored)
     let older = try Data(contentsOf: restored)

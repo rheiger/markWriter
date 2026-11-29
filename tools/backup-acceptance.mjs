@@ -54,23 +54,26 @@ export function createInstalledBackupExercise({ profile, dir, artifacts, binary,
   const restored = join(dir, 'backup-restored.md')
   const observations = []
   const draft = Buffer.from('Draft ' + states.D.toString())
+  const crashPrefix = 'Crash probe '
+  const crashDraft = Buffer.from(crashPrefix + states.D.toString())
+  let crashOwner
   const basenameOfOriginal = basename(original)
   const workspace = join(profile, 'workspace.json')
+  const readDocuments = async () => JSON.parse(await readFile(workspace, 'utf8')).documents
   const verifyBaseline = (name, content, savedContent = content) => wait(async () => {
-    const { documents } = JSON.parse(await readFile(workspace, 'utf8'))
-    return documents.find(doc => doc.path?.endsWith(name) && doc.isDirty === !content.equals(savedContent) &&
+    return (await readDocuments()).find(doc => doc.path?.endsWith(name) && doc.isDirty === !content.equals(savedContent) &&
       doc.content === content.toString() && doc.savedContent === savedContent.toString())
   }, 'persisted document and saved baseline: ' + name)
   const clean = () => run(`const tab = document.querySelector('[role=tab][aria-selected=true]');
     return tab?.textContent.includes(arguments[0]) && !tab.querySelector('[aria-label=Unsaved]') &&
       !document.querySelector('.status-item.loading');`, basename(original))
-  const check = async (phase, current, retained) => {
+  const check = async (phase, current, retained, recovery) => {
     const disk = await readFile(original)
     const generations = await readBackupHistory(profile, original)
     assert.deepEqual(disk, states[current], phase + ' original')
     assert.deepEqual(generations.map(entry => entry.bytes), retained.map(state => states[state]), phase + ' complete newest-first generations')
     const observation = { phase, current, sha256: hash(disk), generations: generations.map(({ sha256 }, index) =>
-      ({ state: retained[index], sha256 })) }
+      ({ state: retained[index], sha256 })), ...(recovery ? { recovery } : {}) }
     observations.push(observation)
     await writeFile(join(artifacts, 'backup-generations.json'), JSON.stringify({ passed: false, observations }, null, 2) + '\n')
     return generations
@@ -127,6 +130,13 @@ export function createInstalledBackupExercise({ profile, dir, artifacts, binary,
     assert.deepEqual(await readFile(preservedOriginal), states.D)
     assert.deepEqual(await readFile(preservedDraft), draft)
   }
+  const retired = async () => {
+    const tabsGone = await run(`return ![...document.querySelectorAll('[role=tab]')].some(tab => tab.title === arguments[0]) &&
+      ![...document.querySelectorAll('[data-document-id]')].some(view => view.getAttribute('data-document-id') === arguments[1]);`,
+      crashOwner.path, crashOwner.id)
+    return tabsGone && !(await readDocuments()).some(doc =>
+      doc.id === crashOwner.id || doc.path === crashOwner.path || doc.content.startsWith(crashPrefix))
+  }
   return {
     async rotate() {
       await setCount(2)
@@ -143,14 +153,62 @@ export function createInstalledBackupExercise({ profile, dir, artifacts, binary,
       }
       await menu('File', 'Save')
       await wait(clean, 'unchanged Save completed')
-      const generations = await check('repeat-D', 'D', ['C', 'B'])
-      await copyFile(generations[1].path, restored, constants.COPYFILE_EXCL)
-      assert.deepEqual(await readFile(restored), states.B, 'Restore to a fresh path preserves exact older bytes')
-      await close()
+      await check('repeat-D', 'D', ['C', 'B'])
+      await edit(crashPrefix)
+      crashOwner = await verifyBaseline(basenameOfOriginal, crashDraft, states.D)
+      assert.ok(crashOwner.path && crashOwner.id, 'First restart starts with an owned draft and an exact saved baseline')
     },
-    async reopen() {
+    async recoverAndDiscard(terminatedPid) {
       await check('restarted', 'D', ['C', 'B'])
       assert.equal(JSON.parse(await readFile(join(profile, 'preferences.json'), 'utf8')).config.backupGenerations, 2)
+      await click(`//button[@role="tab" and contains(., "${basenameOfOriginal}")]`)
+      await mode(true)
+      await wait(() => run(`const tab = document.querySelector('[role=tab][aria-selected=true]');
+        const owner = document.querySelector('[data-active=true]');
+        return tab?.title === arguments[0] && !!tab.querySelector('[aria-label=Unsaved]') &&
+          !tab.querySelector('[aria-label="External file change"]') && owner?.getAttribute('data-document-id') === arguments[1] &&
+          owner.querySelector('.cm-content')?.textContent.startsWith(arguments[2]);`,
+        crashOwner.path, crashOwner.id, crashPrefix), 'dirty backup draft recovered in its original tab against unchanged disk')
+      await menu('View', 'Compare with Saved Markdown…')
+      const firstLine = states.D.toString().split('\r\n')[0]
+      await wait(() => run(`const dialog = document.querySelector('dialog[open]');
+        return ['removed', 'added'].every((kind, index) => {
+          const line = dialog?.querySelector('.comparison-line.' + kind);
+          return line?.querySelector('code')?.textContent === arguments[index] &&
+            line.querySelector('small')?.textContent === 'CRLF';
+        });`, firstLine, crashPrefix + firstLine), 'recovered draft compares against exact acknowledged D baseline')
+      await click('//dialog//button[normalize-space(.)="Close"]')
+      await wait(() => run('return !document.querySelector("dialog[open]")'), 'recovered comparison closed')
+      const recovered = await verifyBaseline(basenameOfOriginal, crashDraft, states.D)
+      assert.equal(recovered.id, crashOwner.id)
+      await check('crash-recovered', 'D', ['C', 'B'], {
+        documentId: crashOwner.id, draftSha256: hash(crashDraft), savedBaselineSha256: hash(states.D), terminatedPid,
+      })
+
+      await menu('File', 'Close Tab')
+      await wait(() => run(`const dialog = document.querySelector('dialog[open][aria-label="Unsaved changes"]');
+        return dialog?.textContent.includes(arguments[0]);`, basenameOfOriginal), 'Close asks about the exact recovered draft')
+      await click('//dialog[@aria-label="Unsaved changes"]//button[normalize-space(.)="Discard"]')
+      await wait(retired, 'discard releases the original tab and retires the saved recovery checkpoint')
+      await check('crash-discarded', 'D', ['C', 'B'], { retiredDocumentId: crashOwner.id })
+    },
+    async reopen(terminatedPid) {
+      await wait(() => run('return !!document.querySelector(".app-main") && !document.querySelector(".app-workspace[inert]")'),
+        'second launched app restored its workspace')
+      await wait(retired, 'second abrupt restart does not reopen the old owned document or its discarded draft')
+      await open(original, basenameOfOriginal)
+      await mode(true)
+      await wait(clean, 'second process opens a new clean owner for the unchanged original')
+      const opened = await verifyBaseline(basenameOfOriginal, states.D)
+      assert.notEqual(opened.id, crashOwner.id, 'Fresh Open establishes a new document owner')
+      const generations = await check('discard-restarted', 'D', ['C', 'B'], {
+        retiredDocumentId: crashOwner.id, reopenedDocumentId: opened.id,
+        savedBaselineSha256: hash(states.D), terminatedPid,
+      })
+      await close()
+
+      await copyFile(generations[1].path, restored, constants.COPYFILE_EXCL)
+      assert.deepEqual(await readFile(restored), states.B, 'Restore to a fresh path preserves exact older bytes')
       await open(restored, basename(restored))
       await mode(true)
       await wait(() => run(`return document.querySelector('[data-active=true] .cm-content')?.textContent.includes('B Backup A.') &&
@@ -166,7 +224,7 @@ export function createInstalledBackupExercise({ profile, dir, artifacts, binary,
         passed: true, platform: process.platform, arch: process.arch, source: process.env.GITHUB_SHA,
         surface: 'ordinary installed app', executableSha256: hash(await readFile(binary)), observations, restoredSha256: hash(await readFile(restored)),
       }, null, 2) + '\n')
-      return 'ordinary installed backup preference, exact rotation [A] → [B,A] → [C,B], unchanged Save, restore and reopen after restart, and continued dirty-tab ownership across deliberate replacement'
+      return 'ordinary installed backup preference, exact rotation [A] → [B,A] → [C,B], unchanged Save, owned-draft recovery and discard across two app restarts, exact restore, and dirty-tab conflict during deliberate replacement'
     },
   }
 }
