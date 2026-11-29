@@ -275,11 +275,10 @@ pub fn check_destination(root: &Path, path: &Path) -> io::Result<()> {
                 .zip(configured.file_name())
                 .is_some_and(|(candidate, reserved)| candidate.eq_ignore_ascii_case(reserved))
     });
-    let directories_match = configured.exists() && {
-        let actual = configured.canonicalize()?;
+    let directories_match = configured.canonicalize().ok().is_some_and(|actual| {
         path.ancestors()
             .any(|part| part.canonicalize().ok().as_ref() == Some(&actual))
-    };
+    });
     if path.starts_with(root) || reserved_spelling || directories_match {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

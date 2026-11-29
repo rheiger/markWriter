@@ -502,10 +502,10 @@ pub fn write_document(
         (Some(expected), _) => SaveDestination::Owned(expected),
         (None, Some(token)) => {
             let claim = state.claims.get_mut(id).unwrap();
-            if !claim
+            if claim
                 .save_as
                 .as_ref()
-                .is_some_and(|saved| saved.token == token)
+                .is_none_or(|saved| saved.token != token)
             {
                 return Err(SaveError::Io(fail(
                     "The Save As confirmation is invalid. Choose the destination again.",

@@ -631,10 +631,16 @@ fn windows_target_lock_preserves_the_original_and_prior_backups() {
         file_stamp(&regular_file(&sentinel).unwrap()).unwrap(),
         stamp
     );
+    assert_eq!(fs::read(&sentinel).unwrap(), EXTERNAL.as_bytes());
     fixture.assert_bytes(C, &[B, A]);
     drop(held);
     fixture.owned(C, D, 2).unwrap();
     fixture.assert_bytes(D, &[C, B]);
+    assert_eq!(
+        file_stamp(&regular_file(&sentinel).unwrap()).unwrap(),
+        stamp
+    );
+    assert_eq!(fs::read(&sentinel).unwrap(), EXTERNAL.as_bytes());
 }
 
 #[cfg(target_os = "macos")]
