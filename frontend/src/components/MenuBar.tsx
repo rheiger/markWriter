@@ -8,6 +8,7 @@ import { acceptsNativeCommand } from '../lib/nativeCommands'
 import { EditorViewRef, EditorMode } from './EditorView'
 import './MenuBar.css'
 import { mermaidErdTemplate, dotTemplate, mathTemplate } from '../lib/templates'
+import { editorIsComposing } from '../lib/editorComposition'
 import { captureComparison, type ComparisonSnapshot } from '../lib/markdownComparison'
 import { MarkdownComparison } from './MarkdownComparison'
 import { SettingsDialog } from './SettingsDialog'
@@ -81,7 +82,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   const openComparison = () => {
     setActiveMenu(null)
     const doc = useAppStore.getState().currentDocument
-    if (doc && !blockedBySourceEdit(doc.id)) setComparison(captureComparison(doc))
+    if (!doc || blockedBySourceEdit(doc.id)) return
+    if (editorIsComposing(doc.id)) {
+      useAppStore.getState().setError('Finish entering text before comparing Markdown.')
+      return
+    }
+    setComparison(captureComparison(doc))
   }
   const [helpOpen, setHelpOpen] = useState(false)
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)

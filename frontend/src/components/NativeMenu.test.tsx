@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { save } from '@tauri-apps/plugin-dialog'
 import type { EditorViewRef } from './EditorView'
+import { registerEditorTransfer } from '../lib/editorComposition'
 import { defaultConfig } from '../lib/preferences'
 import { MenuBar } from './MenuBar'
 import { useAppStore, type Document } from '../store/useAppStore'
@@ -66,6 +67,24 @@ describe('native Mac menu dispatch', () => {
     expect(useAppStore.getState().currentDocument?.content).toBe(change === 'tab' ? 'b' : 'a')
     act(() => send('erd'))
     expect(insert).toHaveBeenCalledOnce()
+  })
+
+  it('defers native comparison while the owner is composing and captures the committed text afterward', async () => {
+    const owner = useAppStore.getState().currentDocument!
+    let composing = true
+    const unregister = registerEditorTransfer(owner.id, { isComposing: () => composing, capture: vi.fn() })
+    try {
+      render(<MenuBar />)
+      await act(async () => {})
+      act(() => send('compare-markdown'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(useAppStore.getState().currentDocument).toBe(owner)
+      expect(useAppStore.getState().error).toMatch(/Finish entering text/)
+      composing = false
+      act(() => useAppStore.getState().updateDocumentContent('committed text'))
+      act(() => send('compare-markdown'))
+      expect(screen.getByText('committed text')).toBeVisible()
+    } finally { unregister() }
   })
 
   it('holds a read-only owner snapshot across a captured Save As, tab switch and external change', async () => {
