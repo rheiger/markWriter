@@ -15,6 +15,8 @@ export interface AppConfig {
   collapseSource: boolean
   restoreSession: boolean
   automaticUpdateChecks: boolean
+  comparisonLayout: 'split' | 'unified'
+  comparisonScope: 'context' | 'full'
   defaultEditorMode: 'markdown' | 'wysiwyg'
   defaultDocumentFolder: string
   defaultHtmlExportFolder: string
@@ -23,6 +25,7 @@ export const defaultConfig: AppConfig = {
   theme: 'system', syntaxHighlighting: true, fontSize: 14, fontFamily: 'Monaco, Menlo, Consolas, monospace',
   renderedFontSize: 16, renderedFontFamily: 'system-ui, sans-serif', renderedLineHeight: 1.6,
   tabWidth: 4, wordWrap: true, wrapContinuation: true, syncPreview: true, collapseSource: true, restoreSession: true,
+  comparisonLayout: 'split', comparisonScope: 'context',
   automaticUpdateChecks: true, defaultEditorMode: 'wysiwyg',
   defaultDocumentFolder: '', defaultHtmlExportFolder: '',
 }
@@ -38,6 +41,8 @@ export function parsePreferences(value: unknown): AppConfig {
     if (field === undefined) continue
     let valid = typeof field === typeof defaultConfig[key]
     if (key === 'theme') valid = typeof field === 'string' && ['light', 'dark', 'system'].includes(field)
+    if (key === 'comparisonLayout') valid = field === 'split' || field === 'unified'
+    if (key === 'comparisonScope') valid = field === 'context' || field === 'full'
     if (key === 'defaultEditorMode') valid = field === 'markdown' || field === 'wysiwyg'
     if (key === 'fontSize' || key === 'renderedFontSize') valid = Number.isInteger(field) && Number(field) >= 10 && Number(field) <= 32
     if (key === 'tabWidth') valid = [2, 4, 8].includes(Number(field)) && typeof field === 'number'

@@ -107,7 +107,7 @@ const destinations = new Map<string, string>()
 const reloading = new Set<string>()
 const monitorCharacterLimit = 1024 * 1024
 
-function baseline(doc: Document) {
+export function baseline(doc: Document) {
   return doc.savedContent ?? (doc.isDirty ? undefined : doc.content)
 }
 
@@ -126,7 +126,7 @@ export interface DocumentOwner { label: string, id: string }
 type OpenOwnedDocument = { document: { id: string, path: string, title?: string, content?: string }, owner?: never } |
   { owner: DocumentOwner, document?: never }
 
-function blockedBySourceEdit(id: string) {
+export function blockedBySourceEdit(id: string) {
   if (!editorHasPendingSourceEdit(id)) return false
   useAppStore.getState().setError('Review the pending Markdown edit before continuing.')
   return true

@@ -1,3 +1,4 @@
+import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
 import { verifyUpdateCheck } from './update-check-acceptance.mjs'
 import { verifyRegex } from './regex-acceptance.mjs'
 // Runs the installed, ordinary release executable. No acceptance bridge/imports.
@@ -174,6 +175,7 @@ async function verifyDesktopViewControls() {
  assert.equal(await run('return document.querySelector("[data-active=true] .markwriter-preview").getBoundingClientRect().height'), 0)
  await run(`return document.execCommand('insertText',false,'Dirty ')`)
  await wait(dirty, 'ordinary Source edit makes tab dirty')
+ await verifyMarkdownComparison({ menu, run, wait, click })
  await menu('View', 'Preview'); await focus('.markwriter-preview')
  await wait(() => run(`return document.activeElement.textContent.includes('Dirty') &&
   document.querySelector('[data-active=true] .cm-content').getBoundingClientRect().height===0`), 'read-only Preview renders unsaved change')
@@ -254,7 +256,7 @@ const alpha3CodeCases=[],alpha3Themes=[]
 let actualWebviewPaths=[],workerPolicy
 try{
  await wait(async()=>(await request('GET','/status')).ready,'driver');await launch()
- await verifyDesktopViewControls(); cases.push('dirty Source, read-only Preview and Split focus, maximize/restore, fullscreen menu and F11, and byte-exact Undo')
+ await verifyDesktopViewControls(); cases.push('View menu compares CRLF saved/current Markdown in side-by-side and full unified layouts'); cases.push('dirty Source, read-only Preview and Split focus, maximize/restore, fullscreen menu and F11, and byte-exact Undo')
  await verifyViewport(true); await verifyViewport(false); cases.push('first Open at top and closed-tab viewport restored')
  await verifyWrappedSourceViewport(); cases.push('wrapped Markdown source reopens within the same logical line')
  if(process.platform==='win32'){

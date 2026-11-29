@@ -1,3 +1,4 @@
+import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
 import { verifyRegex } from './regex-acceptance.mjs'
 import { stopOwnedApplication } from './owned-process.mjs'
 import { verifyMultiWindow } from './window-acceptance.mjs'
@@ -209,6 +210,7 @@ try {
     const doc = (await snapshot()).document
     return doc.isDirty && doc.content === viewSource.replace('# ', '# Dirty ') && doc
   }, 'dirty source retains CRLF bytes')
+  await verifyMarkdownComparison({ menu, run, wait: waitFor, click })
   const selectionStart = dirty.content.replaceAll('\r\n', '\n').indexOf('Paragraph 42')
   await action('selectSource', selectionStart, selectionStart + 12)
   await action('scrollSourceTo', 'Paragraph 40')
@@ -243,7 +245,7 @@ try {
   assert.deepEqual(await readFile(viewPath), Buffer.from(viewSource))
   await action('close', viewDoc.id)
   await action('activate', originalTab.id)
-  alpha3Cases.push('View menu checked states, pane focus, read-only Preview, retained source selection/scroll, dirty Close Cancel and byte-exact Undo')
+  alpha3Cases.push('CRLF Markdown comparison in side-by-side and full unified layouts, View menu checked states, pane focus, read-only Preview, retained source selection/scroll, dirty Close Cancel and byte-exact Undo')
   const expectedVersion = JSON.parse(await readFile(join(root, 'frontend', 'package.json'), 'utf8')).version
   await click('//button[normalize-space(.)="Help"]')
   await click('//button[normalize-space(.)="About MarkWriter"]')

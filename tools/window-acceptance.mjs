@@ -83,6 +83,14 @@ export async function verifyMultiWindow({
     assert.equal((await snapshot()).document.revision, draft.revision)
     assert.equal((await snapshot()).document.mode, draft.mode)
     await mode(editorMode)
+    await menu('View', 'Compare with Saved Markdown…')
+    await wait(() => run(`const dialog = document.querySelector('dialog[open]');
+      return dialog?.getAttribute('aria-label').includes(arguments[0]) &&
+        [...dialog.querySelectorAll('.comparison-line.added')].some(line => line.textContent.includes(arguments[1]));`, title, change), 'comparison belongs to the moved draft')
+    await switchTo(original)
+    assert.equal(await run('return !!document.querySelector("dialog[open]")'), false)
+    await switchTo(secondary)
+    await click('//dialog//button[normalize-space(.)="Close"]')
     await menu('Edit', 'Undo')
     await wait(async () => (await snapshot()).document.content === before, `${editorMode} Undo after tab move`)
     await menu('Edit', 'Redo')
@@ -145,7 +153,7 @@ export async function verifyMultiWindow({
   assert.equal((await handles()).length, 2)
   return [
     'independent windows, window list and shared default editor preference',
-    'dirty tab moves preserve ownership and Markdown/WYSIWYG Undo and Redo',
+    'dirty tab moves preserve comparison ownership and Markdown/WYSIWYG Undo and Redo',
     'dirty moved drafts recover in their destination window after interruption and Cancel preserves the window and app',
   ]
 }

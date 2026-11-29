@@ -6,6 +6,7 @@ import { defaultConfig, type AppConfig, type DialogFolderSetting } from '../lib/
 import { dialogFolderOptions } from '../lib/dialogFolders'
 import { applyPreferences } from '../lib/persistence'
 import { encodeSettingsProfile, parseSettingsProfile } from '../lib/settingsProfile'
+import { ComparisonOptions } from './MarkdownComparison'
 import { Modal } from './Modal'
 
 const folderSettings = [
@@ -74,6 +75,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         onChange={e => field('defaultEditorMode', e.target.value as AppConfig['defaultEditorMode'])}>
         <option value="wysiwyg">WYSIWYG</option><option value="markdown">Markdown with Preview</option>
       </select></label>
+      <ComparisonOptions value={draft} onChange={options => setDraft(current => ({ ...current, ...options }))} />
       <label>Source font<input value={draft.fontFamily} maxLength={200} onChange={e => field('fontFamily', e.target.value)} /></label>
       {size('fontSize', 'Source text size')}
       <label>Rendered font<input value={draft.renderedFontFamily} maxLength={200} onChange={e => field('renderedFontFamily', e.target.value)} /></label>
