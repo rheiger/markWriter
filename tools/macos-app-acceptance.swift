@@ -1067,7 +1067,13 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
                                   packageSha256: String, executableSha256: String) throws {
     guard let running = driver else { throw MacOSAppAcceptanceError("No running installed app") }
     let fs = FileManager.default
-    let work = running.work.resolvingSymlinksInPath()
+    // Foundation can abbreviate /private/var as /var. Use the same physical
+    // path as Rust's canonicalize for workspace ownership and the history key.
+    guard let physicalWork = running.work.path.withCString({ realpath($0, nil) }) else {
+        throw MacOSAppAcceptanceError("Cannot resolve the hosted backup fixture directory")
+    }
+    let work = URL(fileURLWithPath: String(cString: physicalWork), isDirectory: true)
+    free(physicalWork)
     let original = work.appendingPathComponent("backup-original.md")
     let restored = work.appendingPathComponent("backup-restored.md")
     let profile = work.appendingPathComponent("profile", isDirectory: true)
