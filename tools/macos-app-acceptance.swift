@@ -337,12 +337,21 @@ private final class MacOSAppDriver {
         elements.first { MacOSAppAX.role($0) == "AXButton" && MacOSAppAX.text($0).contains(name) }
     }
 
-    func replaceSourceLine(_ before: String, with after: String) throws {
+    func reverseDependency() throws {
         try menu("Edit", "Replace")
+        let regex = try wait("Regex checkbox") {
+            self.elements.first { MacOSAppAX.role($0) == "AXCheckBox" && MacOSAppAX.text($0).contains("Regex") }
+        }
+        try pressButton(regex, "Regex")
+        _ = try wait("Regex enabled in source Find and Replace") {
+            MacOSAppAX.value(regex, kAXValueAttribute) as Bool? == true ? true : nil
+        }
         let query = try wait("Find text area") { self.textField("Find", in: self.elements) }
         let replacement = try wait("Replace with text area") { self.textField("Replace with", in: self.elements) }
-        try fill(query, before)
-        try fill(replacement, after)
+        // Preserve the existing ASCII arrow as a capture. Consecutive typed
+        // hyphens in the replacement can be changed to an em dash on macOS.
+        try fill(query, "Client ([-]{2}>) Gateway: Calls")
+        try fill(replacement, "Gateway $1 Client: Returns")
         let all = try wait("one exact source match and enabled Replace All") {
             let elements = self.elements
             guard self.containsText("1 matches", in: elements, prefix: true),
@@ -560,7 +569,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try running.selectTab(file.lastPathComponent)
             try running.menu("View", "Split")
             try running.verifyView("Split", diagram: forwardDiagram, rejected: true)
-            try running.replaceSourceLine(before, with: after)
+            try running.reverseDependency()
             try running.selectTab(other.lastPathComponent)
             try running.verifyView("Split", diagram: otherDiagram, rejected: false)
             try running.selectTab(file.lastPathComponent)
