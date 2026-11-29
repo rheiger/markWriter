@@ -65,6 +65,13 @@ describe('document ownership and file races', () => {
     expect(state().currentDocument?.id).toBe('two')
     expect(state().documents[0]).toMatchObject({ content: 'Newer', path: '/copy.md', isDirty: true })
   })
+  it('establishes a comparison baseline on a successful save of a recovered legacy draft', async () => {
+    state().setCurrentDocument({ ...initial, isDirty: true, savedContent: '', unknownSavedBaseline: true })
+    expect(await state().saveDocument()).toBe(true)
+    expect(call).toHaveBeenCalledWith('save_document', expect.objectContaining({ expected: '', content: initial.content }))
+    expect(state().currentDocument?.unknownSavedBaseline).toBeUndefined()
+    expect(state().currentDocument?.savedContent).toBe(initial.content)
+  })
   it('captures text before an asynchronous Save As dialog', async () => {
     let choose!: (value: string) => void
     vi.mocked(save).mockImplementation(() => new Promise(resolve => { choose = resolve }))

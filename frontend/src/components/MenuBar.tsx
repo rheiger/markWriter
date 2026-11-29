@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { useAppStore, useTheme, openDocumentWithDialog, saveWithDialog, withDocumentDialog } from '../store/useAppStore'
+import { useAppStore, useTheme, blockedBySourceEdit, openDocumentWithDialog, saveWithDialog, withDocumentDialog } from '../store/useAppStore'
 import { save } from '@tauri-apps/plugin-dialog'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -8,6 +8,9 @@ import { acceptsNativeCommand } from '../lib/nativeCommands'
 import { EditorViewRef, EditorMode } from './EditorView'
 import './MenuBar.css'
 import { mermaidErdTemplate, dotTemplate, mathTemplate } from '../lib/templates'
+import { editorIsComposing } from '../lib/editorComposition'
+import { captureComparison, type ComparisonSnapshot } from '../lib/markdownComparison'
+import { MarkdownComparison } from './MarkdownComparison'
 import { SettingsDialog } from './SettingsDialog'
 import { AboutDialog } from './AboutDialog'
 import { HelpDialog } from './HelpDialog'
@@ -74,6 +77,18 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
     return () => document.removeEventListener('keydown', dismiss)
   }, [activeMenu])
 
+  const [comparison, setComparison] = useState<ComparisonSnapshot | null>(null)
+  const viewTrigger = useRef<HTMLButtonElement>(null)
+  const openComparison = () => {
+    setActiveMenu(null)
+    const doc = useAppStore.getState().currentDocument
+    if (!doc || blockedBySourceEdit(doc.id)) return
+    if (editorIsComposing(doc.id)) {
+      useAppStore.getState().setError('Finish entering text before comparing Markdown.')
+      return
+    }
+    setComparison(captureComparison(doc))
+  }
   const [helpOpen, setHelpOpen] = useState(false)
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)
   const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, discoverUpdates)
@@ -95,7 +110,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   const nativeMac = isTauri() && navigator.userAgent.includes('Mac')
   const canEdit = !!currentDocument && editorMode !== 'preview'
   const menuIdentity = useRef({ key: '', generation: 0 })
-  const modal = windowBusy || windowsOpen || helpOpen || aboutOpen || settingsOpen || !!updatesOpen || !!sqlTarget || !!pendingClose || !!pendingDiskReload
+  const modal = !!comparison || windowBusy || windowsOpen || helpOpen || aboutOpen || settingsOpen || !!updatesOpen || !!sqlTarget || !!pendingClose || !!pendingDiskReload
   const identityKey = JSON.stringify([currentDocument?.id,currentDocument?.revision,editorMode,modal,config.syntaxHighlighting,theme])
   if (menuIdentity.current.key !== identityKey) menuIdentity.current = { key: identityKey, generation: menuIdentity.current.generation + 1 }
   const generation = menuIdentity.current.generation
@@ -538,7 +553,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
       updates: () => setUpdatesOpen(true), settings: () => setSettingsOpen(true), about: handleAbout, help: () => setHelpOpen(true),
       source: () => handleViewMode('source'), markdown: () => handleViewMode('markdown'),
       preview: () => handleViewMode('preview'), wysiwyg: () => handleViewMode('wysiwyg'),
-      'import-sql': handleSqlImport,
+      'compare-markdown': openComparison, 'import-sql': handleSqlImport,
       erd: () => editorViewRef?.current?.insertMarkdown(mermaidErdTemplate),
       dot: () => editorViewRef?.current?.insertMarkdown(dotTemplate), math: () => editorViewRef?.current?.insertMarkdown(mathTemplate),
       highlighting: () => updateConfig({ syntaxHighlighting: !config.syntaxHighlighting }),
@@ -573,6 +588,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
 
   const menuBar = (
     <div className={nativeMac ? 'native-menu-host' : 'menu-bar'}>
+      {comparison && <MarkdownComparison snapshot={comparison} defaults={config} onClose={() => setComparison(null)}
+        fallbackFocus={() => { if (viewTrigger.current) viewTrigger.current.focus(); else focusAfterUpdate() }} />}
       {sqlTarget && <SqlImportDialog onSelectFile={loadSqlImport} onInsert={appendSqlImport} onClose={() => setSqlTarget(null)} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {windowsOpen && <WindowPicker onClose={() => setWindowsOpen(false)} onChoose={label => {
@@ -725,6 +742,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
       <div className="menu-item">
         <button
           className={`menu-trigger ${activeMenu === 'view' ? 'active' : ''}`}
+          ref={viewTrigger}
           aria-expanded={activeMenu === 'view'}
           onClick={() => toggleMenu('view')}
         >
@@ -737,6 +755,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
               onClick={() => handleViewMode(mode)}>
               <span>{label}</span><span aria-hidden="true">{currentDocument && editorMode === mode ? '✓' : ''}</span>
             </button>)}
+            <div className="menu-separator" />
+            <button className="menu-option" disabled={!currentDocument || modal} onClick={openComparison}>Compare with Saved Markdown…</button>
             <div className="menu-separator" />
             <button className="menu-option" role="menuitemcheckbox" aria-checked={config.syntaxHighlighting}
               onClick={() => { updateConfig({ syntaxHighlighting: !config.syntaxHighlighting }); setActiveMenu(null) }}>

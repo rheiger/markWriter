@@ -39,6 +39,7 @@ export function parseSession(value: unknown): SessionSnapshot {
     const doc = item as Document
     if (typeof doc.id !== 'string' || !doc.id || typeof doc.title !== 'string' || typeof doc.content !== 'string' || typeof doc.isDirty !== 'boolean' ||
       (doc.path !== undefined && typeof doc.path !== 'string') || (doc.savedContent !== undefined && typeof doc.savedContent !== 'string') || (doc.mode !== undefined && doc.mode !== 'markdown' && doc.mode !== 'wysiwyg') || (doc.conflictPath !== undefined && typeof doc.conflictPath !== 'string')) throw new Error('Invalid recovery document')
+    if (doc.unknownSavedBaseline !== undefined && typeof doc.unknownSavedBaseline !== 'boolean') throw new Error('Invalid recovery baseline')
     if (ids.has(doc.id) || (doc.path && paths.has(doc.path))) throw new Error('Duplicate recovery document ownership')
     if (doc.viewState !== undefined && !validView(doc.viewState)) throw new Error('Invalid recovery view state')
     ids.add(doc.id); if (doc.path) paths.add(doc.path)
@@ -61,6 +62,7 @@ export async function restoreSnapshot(value: unknown, restoreClean: boolean, rea
         documents.push({ ...doc, title: `${doc.title} (recovery)`, path: undefined, conflictPath: doc.path, diskContent: disk.content })
         warnings.push(`External changes: ${doc.path}. Your draft is a separate recovery copy.`)
       } else documents.push({ ...doc, path: disk.path || doc.path, content: doc.isDirty ? doc.content : disk.content,
+        unknownSavedBaseline: doc.isDirty && (doc.savedContent === undefined || doc.unknownSavedBaseline) || undefined,
         savedContent: disk.content, isDirty: doc.isDirty && doc.content !== disk.content })
     } catch {
       documents.push({ ...doc, title: `${doc.title} (recovery)`, path: undefined, conflictPath: doc.path, isDirty: true })

@@ -161,7 +161,7 @@ fn apply_menu_state(app: &tauri::AppHandle, state: MenuState) -> Result<(), Stri
             "undo" | "redo" => Some(state.ready && (state.modal || editing)),
             "find" | "replace" | "erd" | "dot" | "import-sql" | "math" => Some(editing),
             "save" | "save-as" | "save-all" | "close-tab" | "export" | "source" | "markdown"
-            | "preview" | "wysiwyg" | "zoom-in" | "zoom-out" | "actual-size" => {
+            | "preview" | "wysiwyg" | "compare-markdown" | "zoom-in" | "zoom-out" | "actual-size" => {
                 Some(has_document && !state.modal)
             }
             "new" | "new-window" | "close-window" | "window-list" | "open" | "settings"
@@ -276,6 +276,8 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         .item(&check("markdown", "Split")?)
         .item(&check("preview", "Preview")?)
         .item(&check("wysiwyg", "WYSIWYG")?)
+        .separator()
+        .item(&item("compare-markdown", "Compare with Saved Markdown…", None)?)
         .separator()
         .item(&check("highlighting", "Syntax highlighting")?)
         .item(&theme)

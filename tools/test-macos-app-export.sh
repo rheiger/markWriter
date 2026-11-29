@@ -18,6 +18,6 @@ tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/markwriter-macos-app-driver.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
-xcrun swiftc "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
+xcrun swiftc -D HOSTED_MARKDOWN_COMPARISON "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
   "$tools/macos-app-acceptance-main.swift" -o "$work/driver"
 "$work/driver" "$1" "$2" "$3" "$tools/fixtures"

@@ -587,6 +587,25 @@ private final class MacOSAppDriver {
         elements.first { MacOSAppAX.role($0) == "AXButton" && MacOSAppAX.text($0).contains(name) }
     }
 
+    #if HOSTED_MARKDOWN_COMPARISON
+    func verifyComparison(saved: String, current: String) throws {
+        try menu("View", "Compare with Saved Markdown")
+        let close: AXUIElement = try wait("comparison dialog containing the saved and edited Markdown") {
+            let elements = self.elements
+            guard self.containsText("Markdown comparison — ", in: elements, prefix: true),
+                  self.containsText("Saved Markdown", in: elements), self.containsText("Current Markdown", in: elements),
+                  elements.flatMap(MacOSAppAX.text).contains(where: { $0.contains(saved) }),
+                  elements.flatMap(MacOSAppAX.text).contains(where: { $0.contains(current) }) else { return nil }
+            return self.button("Close", in: elements)
+        }
+        try snapshot("markdown-comparison.json")
+        try pressButton(close, "Close comparison")
+        _ = try wait("comparison dismissed") {
+            self.containsText("Markdown comparison — ", in: self.elements, prefix: true) ? nil : true
+        }
+    }
+    #endif
+
     func reverseDependency() throws {
         try menu("Edit", "Replace")
         let regex = try wait("Regex checkbox") {
@@ -866,6 +885,11 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try running.selectView("Split")
             try running.verifyView("Split", diagram: forwardDiagram, rejected: true)
             try running.reverseDependency()
+            #if HOSTED_MARKDOWN_COMPARISON
+            try step("native-menu-markdown-comparison", ["Opened the AppKit View menu on the dirty tab and observed both raw dependency lines"], ["markdown-comparison.json"]) {
+                try running.verifyComparison(saved: before, current: after)
+            }
+            #endif
             try running.selectTab(other.lastPathComponent)
             try running.verifyView("Split", diagram: otherDiagram, rejected: false)
             try running.selectTab(file.lastPathComponent)
