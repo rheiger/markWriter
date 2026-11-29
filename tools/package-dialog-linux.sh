@@ -7,7 +7,7 @@ package_dialog_capture() {
   xdotool getwindowfocus getwindowname || true
 }
 trap 'package_dialog_capture failure' ERR
-package_dialog_titles='^(Open( File)?|Save( File| As)?|Export.*|Choose a SQL DDL file)$'
+package_dialog_titles='^(Open( File)?|Save( File| As)?|Save a Copy|Export.*|Choose a SQL DDL file)$'
 package_dialog_window=''
 for package_dialog_attempt in {1..100}; do
   package_dialog_window=$(xdotool search --onlyvisible --name "$package_dialog_titles" 2>/dev/null | tail -1 || true)

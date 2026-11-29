@@ -1,4 +1,5 @@
 import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
+import { createInstalledBackupExercise, includesBackupQualification } from './backup-acceptance.mjs'
 import { verifyUpdateCheck } from './update-check-acceptance.mjs'
 import { verifyRegex } from './regex-acceptance.mjs'
 // Runs the installed, ordinary release executable. No acceptance bridge/imports.
@@ -251,6 +252,10 @@ async function verifyLargeSqlImport() {
   sqlBytes,dbmlBytes:Buffer.byteLength(preview.dbml),warnings:preview.warnings,pickerAndConversionMs,
  },null,2))
 }
+const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
+const backups = includesBackupQualification(version) ? createInstalledBackupExercise({
+ profile, dir: fixture, artifacts, binary, run, wait, menu, click, dialog, mode, open: openDocument, close: closeCurrentDocument,
+}) : undefined
 const cases=[]
 const alpha3CodeCases=[],alpha3Themes=[]
 let actualWebviewPaths=[],workerPolicy
@@ -332,6 +337,7 @@ try{
  await closeCurrentDocument()
  cases.push('toolbar/View syntax synchronization and Auto/Light/Dark toolbar themes in both modes with exact fresh Save As')
  await menu('File','Settings…');await run(`for(const [name,value] of [['Source text size','18'],['Rendered text size','24']]){const label=[...document.querySelectorAll('dialog label')].find(e=>e.textContent.startsWith(name));const select=label.querySelector('select');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}))}`);await click('//dialog//button[normalize-space(.)="Apply"]');await wait(async()=>JSON.parse(await readFile(join(profile,'preferences.json'),'utf8')).config.renderedFontSize===24,'native preferences file');cases.push('independent font Settings persistence')
+ await backups?.rotate()
  const draftSource='# Interrupted DOT draft\n\n```dot\ndigraph { recovered -> ready }\n```\n\n```math\n\\frac{1}{2}+x^2\n```\n\nInline `a  b` and `   `.\n'
  await newDocument();await mode(true);await run(`const e=document.querySelector('[data-active=true] .cm-content');e.focus();document.execCommand('insertText',false,arguments[0])`,draftSource)
  const recovery=await wait(async()=>{const data=JSON.parse(await readFile(join(profile,'workspace.json'),'utf8'));return data.documents.find(d=>d.content.includes('Interrupted DOT draft'))},'flushed draft recovery');assert.equal(recovery.content,draftSource,'Real multiline DOT draft persisted exactly')
@@ -342,6 +348,7 @@ try{
  assert.equal(await run(`return document.querySelector('select[aria-label="Text size"]').value`),'18','Restored source font is active in ordinary UI')
  const recovered=join(fixture,'recovered.md');await menu('File','Save As...');await dialog(recovered);await wait(async()=>await readFile(recovered,'utf8').catch(()=>null)===draftSource,'recovered draft saved through real OS dialog byte-identically')
  await mode(false);assert.equal(await run(`return document.querySelector('select[aria-label="Text size"]').value`),'24','Restored rendered font is active in ordinary UI')
+ if (backups) cases.push(await backups.reopen())
  await verifyViewport(false); cases.push('closed-file viewport survives app restart')
  await click('//button[@role="tab" and contains(.,"saved.md")]');await mode(true);await diagrams();cases.push('tabs, abrupt restart, byte-identical recovered draft Save As and restored UI fonts')
  assert.equal(await run('return document.querySelector("button[aria-label=\\"Syntax highlighting\\"]").getAttribute("aria-pressed")'),'false','Syntax-off preference restored in ordinary toolbar')

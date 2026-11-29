@@ -258,17 +258,21 @@ private final class MacOSAppDriver {
         return nil
     }
 
-    func launch(_ executable: URL) throws {
-        let profile = work.appendingPathComponent("profile", isDirectory: true)
-        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
-        // Use supported preferences in this job's disposable profile.
-        // The actual export still goes through the native save dialog.
-        let preferences: [String: Any] = [
-            "version": 1,
-            "config": ["automaticUpdateChecks": false, "defaultHtmlExportFolder": work.path],
-        ]
-        try JSONSerialization.data(withJSONObject: preferences).write(to: profile.appendingPathComponent("preferences.json"))
-        let path = results.appendingPathComponent("app.log")
+    func launch(_ executable: URL, usingExistingProfile existingProfile: URL? = nil,
+                logFilename: String = "app.log") throws {
+        let profile = existingProfile ?? work.appendingPathComponent("profile", isDirectory: true)
+        if existingProfile == nil {
+            try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
+            // Use supported preferences in this job's disposable profile.
+            // The actual export still goes through the native save dialog.
+            var config: [String: Any] = ["automaticUpdateChecks": false, "defaultHtmlExportFolder": work.path]
+            #if HOSTED_BACKUP_ACCEPTANCE
+            config["backupGenerations"] = 2
+            #endif
+            let preferences: [String: Any] = ["version": 1, "config": config]
+            try JSONSerialization.data(withJSONObject: preferences).write(to: profile.appendingPathComponent("preferences.json"))
+        }
+        let path = results.appendingPathComponent(logFilename)
         try Data().write(to: path)
         let output = try FileHandle(forWritingTo: path)
         log = output
@@ -688,6 +692,10 @@ private final class MacOSAppDriver {
     }
 
     func insertFidelityPrefix() throws {
+        try insertWYSIWYGPrefix("Edited ", before: "Intro paragraph.")
+    }
+
+    fileprivate func insertWYSIWYGPrefix(_ prefix: String, before: String) throws {
         func editor(intro: String) -> AXUIElement? {
             let elements = self.elements
             guard self.observedView(elements).mode == "WYSIWYG" else { return nil }
@@ -699,13 +707,13 @@ private final class MacOSAppDriver {
             return candidates.count == 1 ? candidates.first : nil
         }
         let target = try wait("the unique WYSIWYG field containing the fixture introduction") {
-            editor(intro: "Intro paragraph.")
+            editor(intro: before)
         }
         try macOSAppRequire(ownsForeground, "The owned MarkWriter app was not frontmost for the WYSIWYG edit")
         try focus(target)
         try keyboard(kVK_UpArrow, flags: .maskCommand)
-        try type("Edited ")
-        _ = try wait("the edited WYSIWYG introduction") { editor(intro: "Edited Intro paragraph.") }
+        try type(prefix)
+        _ = try wait("the edited WYSIWYG introduction") { editor(intro: prefix + before) }
     }
 
     func saveAndVerify(_ path: URL, equals expected: Data) throws {
@@ -714,6 +722,20 @@ private final class MacOSAppDriver {
             (try? Data(contentsOf: path)) == expected ? true : nil
         }
     }
+
+    #if HOSTED_BACKUP_ACCEPTANCE
+    func quitForBackupRestart() throws {
+        try menu("MarkWriter", "Quit MarkWriter")
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        try macOSAppRequire(!process.isRunning && process.terminationStatus == 0,
+                            "The exact installed process did not quit cleanly")
+        try log?.close()
+        log = nil
+    }
+    #endif
 
     // NSSavePanel is run by the app or as its remote view. Read the exact
     // app's AXSheet/AXDialog and verify the isolated destination before Save.
@@ -962,6 +984,18 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                 try writeMacOSAppJSON(comparison, to: results.appendingPathComponent("source-fidelity.json"))
             }
         }
+        #if HOSTED_BACKUP_ACCEPTANCE
+        try step("backup-generations", ["Native Save rotated exact CRLF generations [A], [B,A] and [C,B]",
+                                         "An unchanged native Save kept the same generations",
+                                         "The installed app reopened an exact older copy after a clean Quit and restart"],
+                 ["backup-generations.json", "backup-restart.log", "backup-profile-rollback.json"]) {
+            guard let packageSha256 = receipt.packageSha256, let executableSha256 = receipt.executableSha256 else {
+                throw MacOSAppAcceptanceError("Missing package provenance before backup qualification")
+            }
+            try exerciseMacOSBackups(driver: &driver, executable: executable, packageSha256: packageSha256,
+                                     executableSha256: executableSha256)
+        }
+        #endif
         receipt.passed = true
         try writeMacOSAppJSON(receipt, to: resultPath)
     } catch {
@@ -972,6 +1006,213 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         throw error
     }
 }
+
+#if HOSTED_BACKUP_ACCEPTANCE
+private struct MacOSBackupReceipt: Encodable {
+    struct Generation: Encodable {
+        let state: String
+        let sha256: String
+    }
+
+    struct Observation: Encodable {
+        let phase: String
+        let current: String
+        let sha256: String
+        let generations: [Generation]
+    }
+
+    let passed = true
+    let platform = "darwin"
+    let arch = "arm64"
+    let surface = "ordinary installed app"
+    let source: String?
+    let executableSha256: String
+    let packageSha256: String
+    let observations: [Observation]
+    let restoredSha256: String
+}
+
+private struct MacOSBackupRollbackReceipt: Encodable {
+    let passed = true
+    let platform = "darwin"
+    let arch = "arm64"
+    let surface = "ordinary installed apps with isolated profile copy"
+    let source: String?
+    let baselineVersion = "2.26.2"
+    let baselinePackageSha256: String
+    let baselineExecutableSha256: String
+    let candidatePackageSha256: String
+    let candidateExecutableSha256: String
+    let originalSha256: String
+    let restoredSha256: String
+    let retainedGenerationSha256: [String]
+    let olderAppOpenedBothWithExactBaselines = true
+    let olderAppPreservedTrialGenerationBytes = true
+    let candidateRediscoveredOriginalProfile = true
+    let replacementAfterQuitSha256: String
+}
+
+private struct MacOSBackupManifest: Decodable {
+    struct Entry: Decodable {
+        let file: String
+        let sha256: String
+    }
+
+    let version: Int
+    let path: String
+    let generations: [Entry]
+}
+
+private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL,
+                                  packageSha256: String, executableSha256: String) throws {
+    guard let running = driver else { throw MacOSAppAcceptanceError("No running installed app") }
+    let fs = FileManager.default
+    let work = running.work.resolvingSymlinksInPath()
+    let original = work.appendingPathComponent("backup-original.md")
+    let restored = work.appendingPathComponent("backup-restored.md")
+    let profile = work.appendingPathComponent("profile", isDirectory: true)
+    let historyKey = macOSAppHash(Data(original.path.utf8))
+    let states = ["A": "", "B": "B ", "C": "C B ", "D": "D C B "]
+        .mapValues { Data(($0 + "Backup A.\r\n\r\nGrüße  \r\nNo final newline").utf8) }
+    var observations: [MacOSBackupReceipt.Observation] = []
+
+    func check(_ phase: String, _ current: String, _ retained: [String],
+               from chosenProfile: URL? = nil, record: Bool = true) throws -> [URL] {
+        let disk = try Data(contentsOf: original)
+        try macOSAppRequire(disk == states[current], "Unexpected original bytes after \(phase)")
+        let history = (chosenProfile ?? profile).appendingPathComponent("document-backups/\(historyKey)", isDirectory: true)
+        let manifestPath = history.appendingPathComponent("history.json")
+        var generationPaths = [URL]()
+        var generations = [MacOSBackupReceipt.Generation]()
+        if fs.fileExists(atPath: manifestPath.path) || !retained.isEmpty {
+            let manifest = try JSONDecoder().decode(MacOSBackupManifest.self, from: Data(contentsOf: manifestPath))
+            try macOSAppRequire(manifest.path == original.path && manifest.version == 1 &&
+                                manifest.generations.count == retained.count, "Unexpected history owner or size after \(phase)")
+            for (entry, state) in zip(manifest.generations, retained) {
+                try macOSAppRequire(entry.file.hasSuffix(".md") && UUID(uuidString: String(entry.file.dropLast(3))) != nil,
+                                    "Unexpected generation filename")
+                let path = history.appendingPathComponent(entry.file)
+                let values = try path.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                try macOSAppRequire(values.isRegularFile == true && values.isSymbolicLink == false,
+                                    "Retained generation is not a regular file")
+                let bytes = try Data(contentsOf: path)
+                try macOSAppRequire(bytes == states[state] && macOSAppHash(bytes) == entry.sha256,
+                                    "Unexpected generation bytes for \(state) after \(phase)")
+                generationPaths.append(path)
+                generations.append(MacOSBackupReceipt.Generation(state: state, sha256: entry.sha256))
+            }
+        }
+        if record {
+            observations.append(MacOSBackupReceipt.Observation(phase: phase, current: current, sha256: macOSAppHash(disk),
+                                                              generations: generations))
+        }
+        return generationPaths
+    }
+
+    func verifyBaseline(_ process: MacOSAppDriver, _ path: URL, _ expected: Data, from chosenProfile: URL? = nil) throws {
+        let workspace = (chosenProfile ?? profile).appendingPathComponent("workspace.json")
+        let text = String(decoding: expected, as: UTF8.self)
+        _ = try process.wait("persisted clean baseline for \(path.lastPathComponent)") {
+            guard let data = try? Data(contentsOf: workspace),
+                  let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let documents = value["documents"] as? [[String: Any]] else { return nil as Bool? }
+            return documents.contains {
+                $0["path"] as? String == path.path && $0["isDirty"] as? Bool == false &&
+                    $0["savedContent"] as? String == text && $0["content"] as? String == text
+            } ? true : nil
+        }
+    }
+
+    try states["A"]!.write(to: original, options: .withoutOverwriting)
+    try running.open(original)
+    try running.selectView("WYSIWYG")
+    _ = try check("opened", "A", [])
+    var intro = "Backup A."
+    for (current, retained) in [("B", ["A"]), ("C", ["B", "A"]), ("D", ["C", "B"])] {
+        let prefix = current + " "
+        try running.insertWYSIWYGPrefix(prefix, before: intro)
+        intro = prefix + intro
+        try running.saveAndVerify(original, equals: states[current]!)
+        try verifyBaseline(running, original, states[current]!)
+        _ = try check("save-" + current, current, retained)
+    }
+    try running.saveAndVerify(original, equals: states["D"]!)
+    let generations = try check("repeat-D", "D", ["C", "B"])
+    try fs.copyItem(at: generations[1], to: restored)
+    let older = try Data(contentsOf: restored)
+    try macOSAppRequire(older == states["B"], "Restored bytes differ from the selected generation")
+    try running.quitForBackupRestart()
+    let restarted = MacOSAppDriver(app: running.app, work: work, results: running.results,
+                                  pointerMenus: running.pointerMenus)
+    driver = restarted
+    try restarted.launch(executable, usingExistingProfile: profile, logFilename: "backup-restart.log")
+    _ = try check("restarted", "D", ["C", "B"])
+    try restarted.open(restored)
+    try verifyBaseline(restarted, restored, older)
+    _ = try check("restored-copy-opened", "D", ["C", "B"])
+    let environment = ProcessInfo.processInfo.environment
+    if let baselineAppPath = environment["MARKWRITER_BACKUP_BASELINE_APP"] {
+        guard let baselineSHA = environment["MARKWRITER_BACKUP_BASELINE_SHA256"] else {
+            throw MacOSAppAcceptanceError("Missing verified rollback package digest")
+        }
+        let baselineApp = URL(fileURLWithPath: baselineAppPath).resolvingSymlinksInPath()
+        let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
+        let baselineExecutableSHA = try macOSAppHash(Data(contentsOf: baselineExecutable))
+        // The older build uses a trial copy. Preserve the in-place candidate
+        // profile and any file identity recorded for its original generations.
+        try restarted.quitForBackupRestart()
+        let trial = work.appendingPathComponent("rollback-trial-profile", isDirectory: true)
+        try fs.copyItem(at: profile, to: trial)
+        let olderBuild = MacOSAppDriver(app: baselineApp, work: work, results: running.results, pointerMenus: running.pointerMenus)
+        driver = olderBuild
+        try olderBuild.launch(baselineExecutable, usingExistingProfile: trial, logFilename: "backup-downgrade.log")
+        for (path, expected) in [(original, states["D"]!), (restored, older)] {
+            try olderBuild.open(path)
+            try verifyBaseline(olderBuild, path, expected, from: trial)
+            try macOSAppRequire(Data(contentsOf: path) == expected, "The older build changed the fixture bytes")
+        }
+        try olderBuild.quitForBackupRestart()
+        _ = try check("older build quit", "D", ["C", "B"], from: trial, record: false)
+
+        let returned = MacOSAppDriver(app: running.app, work: work, results: running.results, pointerMenus: running.pointerMenus)
+        driver = returned
+        try returned.launch(executable, usingExistingProfile: profile, logFilename: "backup-return.log")
+        for (path, expected) in [(original, states["D"]!), (restored, older)] {
+            try returned.open(path)
+            try verifyBaseline(returned, path, expected)
+            try macOSAppRequire(Data(contentsOf: path) == expected, "The returned build changed the fixture bytes")
+        }
+        _ = try check("candidate returned", "D", ["C", "B"], record: false)
+        // Close the owned tab before a clean quit so the subsequent Open
+        // explicitly establishes the new saved baseline after replacement.
+        try returned.selectTab(original.lastPathComponent)
+        try returned.closeTab(original.lastPathComponent)
+        try returned.quitForBackupRestart()
+        let preserved = work.appendingPathComponent("backup-preserved-D.md")
+        try fs.copyItem(at: original, to: preserved)
+        try older.write(to: original, options: .atomic)
+        let reopened = MacOSAppDriver(app: running.app, work: work, results: running.results, pointerMenus: running.pointerMenus)
+        driver = reopened
+        try reopened.launch(executable, usingExistingProfile: profile, logFilename: "backup-offline-restore.log")
+        try reopened.open(original)
+        try verifyBaseline(reopened, original, older)
+        _ = try check("original replaced while stopped", "B", ["C", "B"], record: false)
+        try macOSAppRequire(Data(contentsOf: preserved) == states["D"], "Original D was not preserved before replacement")
+        try reopened.quitForBackupRestart()
+        let rollback = MacOSBackupRollbackReceipt(source: environment["GITHUB_SHA"],
+            baselinePackageSha256: baselineSHA, baselineExecutableSha256: baselineExecutableSHA,
+            candidatePackageSha256: packageSha256, candidateExecutableSha256: executableSha256,
+            originalSha256: macOSAppHash(states["D"]!), restoredSha256: macOSAppHash(older),
+            retainedGenerationSha256: ["C", "B"].map { macOSAppHash(states[$0]!) },
+            replacementAfterQuitSha256: macOSAppHash(older))
+        try writeMacOSAppJSON(rollback, to: running.results.appendingPathComponent("backup-profile-rollback.json"))
+    }
+    let receipt = MacOSBackupReceipt(source: environment["GITHUB_SHA"],
+                                     executableSha256: executableSha256, packageSha256: packageSha256,
+                                     observations: observations, restoredSha256: macOSAppHash(older))
+    try writeMacOSAppJSON(receipt, to: running.results.appendingPathComponent("backup-generations.json"))
+}
+#endif
 
 private func elapsed(since start: TimeInterval) -> Int {
     Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
