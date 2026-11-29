@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { verifyPlantUmlFinder } from './finder-package-evidence.mjs'
 
-const fixture = name => readFileSync(new URL('../native/quicklook/tests/fixtures/components/' + name + '.md', import.meta.url), 'utf8')
+const fixture = name => {
+  const url = new URL('../native/quicklook/tests/fixtures/components/' + name + '.md', import.meta.url)
+  return readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
+}
 const text = value => ({ AXRole: 'AXStaticText', AXValue: value })
 const pre = value => ({ AXRole: 'AXGroup', AXSubrole: 'AXPreformattedStyleGroup', children: [text(value)] })
 const window = (name, children) => ({
