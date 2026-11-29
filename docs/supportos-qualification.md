@@ -56,3 +56,13 @@ Substitute `verify-recovery` for `run` to require three consecutive requests dur
 - If a failure prevents graceful shutdown, inspect the host receipt and retained frames and check the dedicated VM before another run. The driver does not issue a force stop. Guest launch errors are recorded in `~/Library/Caches/com.markwriter.supportos-qualification/helper.log`.
 
 For release evidence, record the exact candidate and tag build links, source revisions, DMG SHA-256 values, helper identity, two different cold boot IDs, fixture variants, native saved-byte receipts and shutdown results.
+
+## Reuse after a successful qualification
+
+Keep the verified Apple-silicon UTM guest powered off between runs, with its synthetic auto-login account, no network adapters and one scoped VirtioFS share. Retain the exact sealed helper kit, executable digest, CDHash and fixture identities outside the writable share. Use the same capture path in preflight and each qualification. A changed helper CDHash can require refreshing Accessibility and Screen Recording in the guest. Confirm the new exact identity and grants before another cold run.
+
+PI 2.25 qualified both the merged and tagged packages on macOS 27.2.1 with UTM 5.0.9 build 132 and `--capture guest`. Use that configuration as a verified starting point. Confirm readiness, capture and graceful shutdown on any other host or UTM version. Host capture remains an option where its evidence checks pass.
+
+Keep retirement records for the helper to reconcile at the next login. If preflight stalls, inspect the guest helper log and host receipt before touching the queue. Leave active claims and retirement records in place for owned cleanup. Treat any run requiring a manual intervention as diagnostic evidence. Keep raw artifacts and screenshots in restricted host storage, and redact private paths, credentials and unrelated UI content from shared copies.
+
+See the [PI 2.25 release qualification](evidence/pi-2.25-release-qualification.md) for exact recorded evidence.
