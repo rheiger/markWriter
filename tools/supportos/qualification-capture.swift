@@ -2,15 +2,14 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
-import Vision
 
 enum SupportOSCaptureMode: String, Codable {
     case utm
     case guest
 }
 
-// The host serves only a fresh display frame for this job and capture UUID.
-// The guest correlates it with the accessibility-verified Finder preview.
+// The host returns a fresh display frame only after recognizing the case
+// marker in the accessibility-verified window crop.
 @MainActor
 func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path: URL) async throws {
     let captureID = UUID().uuidString.lowercased()
@@ -21,7 +20,11 @@ func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path
     try supportOSRequire(screen.width > 0 && screen.height > 0 && screen.contains(bounds),
                          "Finder preview is outside the guest primary display")
     try supportOSRequire(supportOSFileType(request) == nil, "Previous UTM capture request is still active")
-    try supportOSJSON(["schemaVersion": 1, "jobId": jobID, "captureId": captureID, "filename": filename], to: request)
+    func coordinates(_ rectangle: CGRect) -> [CGFloat] {
+        [rectangle.minX, rectangle.minY, rectangle.width, rectangle.height]
+    }
+    try supportOSJSON(["schemaVersion": 1, "jobId": jobID, "captureId": captureID, "filename": filename,
+                       "windowBounds": coordinates(bounds), "displayBounds": coordinates(screen)], to: request)
     defer {
         try? FileManager.default.removeItem(at: response)
         try? FileManager.default.removeItem(at: request)
@@ -30,7 +33,7 @@ func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path
     while supportOSFileType(response) == nil && ProcessInfo.processInfo.systemUptime < deadline {
         try await Task.sleep(for: .milliseconds(75))
     }
-    // Preserve the whole frame in the host evidence even if guest validation fails.
+    try supportOSRequire(supportOSFileType(response) != nil, "Host did not return a verified Finder frame before the capture deadline")
     let frame = path.deletingLastPathComponent().appendingPathComponent("." + captureID + ".png")
     defer { try? FileManager.default.removeItem(at: frame) }
     let hash = try supportOSCopyInput(response, to: frame, limit: 8 * 1024 * 1024)
@@ -54,20 +57,7 @@ func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path
         throw SupportOSError("Could not crop the UTM frame to the verified Quick Look window")
     }
     try bytes.write(to: path, options: .atomic)
-    let textRequest = VNRecognizeTextRequest()
-    textRequest.recognitionLevel = .accurate
-    textRequest.recognitionLanguages = ["en-US"]
-    try VNImageRequestHandler(cgImage: preview).perform([textRequest])
-    let observed = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-    let token = filename.split(separator: "-", maxSplits: 3).prefix(3).joined(separator: "-")
-    func lettersAndNumbers(_ value: String) -> String {
-        value.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-    }
-    // The window title may be elided, so the unique case and run marker leads the filename.
-    let tiedToCase = observed.contains { lettersAndNumbers($0).contains(lettersAndNumbers(token)) }
     try supportOSJSON(["source": "utm-primary-display", "jobId": jobID, "captureId": captureID,
-                       "frameSha256": hash, "fixture": filename, "matchedCaseMarker": tiedToCase,
-                       "cropPixels": [crop.minX, crop.minY, crop.width, crop.height], "recognizedText": observed],
+                       "frameSha256": hash, "fixture": filename, "cropPixels": coordinates(crop)],
                       to: path.deletingPathExtension().appendingPathExtension("capture.json"))
-    try supportOSRequire(tiedToCase, "The captured Quick Look frame does not show the current case marker")
 }

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -295,7 +296,27 @@ def read_preflight(spool, args, started, earlier_boots):
     return result
 
 
-def serve_capture(guest, claimed, evidence, served):
+def finder_crop(data, window, display):
+    for bounds in (window, display):
+        require(isinstance(bounds, list) and len(bounds) == 4 and
+                all(type(value) in (int, float) and -16384 <= value <= 16384 for value in bounds) and
+                bounds[2] > 0 and bounds[3] > 0, "Invalid guest Finder or display bounds")
+    wx, wy, ww, wh = window
+    dx, dy, dw, dh = display
+    require(dx <= wx and dy <= wy and wx + ww <= dx + dw and wy + wh <= dy + dh,
+            "Finder window bounds are outside the guest display")
+    width, height = struct.unpack(">II", data[16:24])
+    sx, sy = width / dw, height / dh
+    require(abs(sx - sy) < 0.03, "Guest display bounds and UTM frame use different aspect ratios")
+    x = (wx - dx) * sx
+    y = (wy - dy) * sy
+    left, top = math.floor(x), math.floor(y)
+    right, bottom = math.ceil(x + ww * sx), math.ceil(y + wh * sy)
+    require(0 <= left < right <= width and 0 <= top < bottom <= height, "Invalid Finder window pixel crop")
+    return [left, top, right - left, bottom - top]
+
+
+def serve_capture(guest, claimed, evidence, served, recognizer):
     job_id = claimed.name
     try:
         require(claimed == claimed.resolve(), "Capture claim points outside the spool")
@@ -304,14 +325,27 @@ def serve_capture(guest, claimed, evidence, served):
         return
     capture_id = request.get("captureId")
     filename = request.get("filename")
-    require(set(request) == {"schemaVersion", "jobId", "captureId", "filename"} and
+    require(set(request) == {"schemaVersion", "jobId", "captureId", "filename", "windowBounds", "displayBounds"} and
             request.get("jobId") == job_id and canonical_uuid(capture_id) and isinstance(filename, str) and
             filename in {f"mw-{index}-{job_id[:8]}-{case}.md"
                          for index, case in enumerate(FINDER_CASES, 1)}, "Invalid UTM capture request")
     if capture_id in served:
         return
     require(len(served) < len(FINDER_CASES) + 1, "Guest exceeded the bounded UTM capture count")
-    data = guest.capture(evidence / (capture_id + ".png"))
+    frame = evidence / (capture_id + ".png")
+    data = guest.capture(frame, timeout=10)
+    crop = finder_crop(data, request["windowBounds"], request["displayBounds"])
+    marker = "-".join(filename.split("-", 3)[:3])
+    digest = hashlib.sha256(data).hexdigest()
+    proof = {"source": "utm-primary-display", "jobId": job_id, "captureId": capture_id,
+             "fixture": filename, "frameSha256": digest, "cropPixels": crop, "caseMarker": marker}
+    try:
+        proof["recognizedText"] = command(recognizer, frame, *map(str, crop), marker, timeout=6).stdout.strip()[:320]
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        proof["ocrError"] = str(error)
+        raise
+    finally:
+        write_json(evidence / (capture_id + ".capture.json"), proof)
     temporary = claimed / (".capture-" + capture_id)
     try:
         with temporary.open("xb") as file:
@@ -319,7 +353,7 @@ def serve_capture(guest, claimed, evidence, served):
         temporary.rename(claimed / ("capture-" + capture_id + ".png"))
     finally:
         temporary.unlink(missing_ok=True)
-    served[capture_id] = hashlib.sha256(data).hexdigest()
+    served[capture_id] = proof
 
 
 def expect_provider(value, manifest):
@@ -372,12 +406,15 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
         if request["capture"] == "utm":
             capture = json.loads(read_bytes(finder_root / name / "preview.capture.json", RECEIPT_LIMIT))
             capture_id = capture.get("captureId")
-            require(capture.get("jobId") == request["jobId"] and
-                    capture.get("fixture") == case["fixture"] and capture.get("matchedCaseMarker") is True and
-                    capture_id in served and capture_id not in used_captures and
-                    served[capture_id] == capture.get("frameSha256"), f"Uncorrelated UTM capture for {name}")
+            require(canonical_uuid(capture_id), f"Invalid capture identity for {name}")
+            proof = served.get(capture_id, {})
+            require(capture.get("jobId") == request["jobId"] and capture.get("fixture") == case["fixture"] and
+                    capture_id not in used_captures and
+                    all(capture.get(field) == proof.get(field) for field in (
+                        "source", "jobId", "captureId", "fixture", "frameSha256", "cropPixels")) and
+                    bool(proof.get("recognizedText")), f"Uncorrelated UTM capture for {name}")
             used_captures.add(capture_id)
-    require(len(set(served.values())) == len(served), "Different UTM capture requests reused a display frame")
+    require(len({proof["frameSha256"] for proof in served.values()}) == len(served), "Different UTM capture requests reused a display frame")
     app = evidence / "evidence/app-export"
     editor = read_json(app / "result.json")
     require(editor.get("passed") is True and editor.get("packageSha256") == request["packageSha256"] and
@@ -398,7 +435,7 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
             read_bytes(app / "source-fidelity-saved.md", 4096) == expected, "Native Save did not persist exact fixture bytes")
 
 
-def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures):
+def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures, recognizer):
     spool = guest.spool
     job_id = request["jobId"]
     completion = spool / "completed" / job_id
@@ -415,7 +452,7 @@ def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures):
             pass
         if request["capture"] == "utm" and not capture_failure:
             try:
-                serve_capture(guest, claimed, evidence, served)
+                serve_capture(guest, claimed, evidence, served, recognizer)
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 capture_failure = str(error)
                 print(f"UTM capture failed for {job_id}: {error}. Waiting for guest cleanup.", file=sys.stderr)
@@ -541,6 +578,9 @@ def qualify(guest, args):
             with tempfile.TemporaryDirectory(prefix="markwriter-supportos-host-") as scratch:
                 guard = Path(scratch) / "shutdown-dialog"
                 command("/usr/bin/xcrun", "swiftc", TOOL / "shutdown-dialog.swift", "-o", guard, timeout=35)
+                recognizer = Path(scratch) / "finder-capture"
+                if args.capture == "utm":
+                    command("/usr/bin/xcrun", "swiftc", "-O", TOOL / "finder-capture.swift", "-o", recognizer, timeout=35)
                 with subprocess.Popen(["/usr/bin/caffeinate", "-dis", "-w", str(os.getpid())]) as wake:
                     try:
                         started = datetime.now(timezone.utc).replace(microsecond=0)
@@ -563,7 +603,7 @@ def qualify(guest, args):
                             print(f"Staged {job_id}. Waiting for the installed SupportOS helper.", flush=True)
                             job_evidence = directory(evidence / job_id)
                             write_json(job_evidence / "request.json", request)
-                            result = wait_for_receipt(guest, args, request, job_evidence, boot, manifest, fixtures)
+                            result = wait_for_receipt(guest, args, request, job_evidence, boot, manifest, fixtures, recognizer)
                             if failure_stage:
                                 validate_negative(result, failure_stage, manifest)
                             else:
