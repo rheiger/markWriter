@@ -159,6 +159,14 @@ jobs:
           name: installed-${{ matrix.platform }}
           path: package-acceptance-results/
           retention-days: 14
+      - name: Retain failed macOS DMG for isolated reproduction
+        if: failure() && runner.os == 'macOS' && github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostic-macos-dmg
+          path: release-assets/*-macos-arm64.dmg
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Retain failed Windows installer for isolated reproduction
         if: failure() && runner.os == 'Windows' && github.ref_type != 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
