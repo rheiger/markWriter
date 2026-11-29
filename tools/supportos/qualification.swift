@@ -195,6 +195,8 @@ struct SupportOSQualification {
                 return
             }
             try supportOSRequire(CommandLine.arguments.count == 1, "Unexpected qualification helper argument")
+            // Recover on the next LaunchAgent invocation if an OS UI service wedges.
+            alarm(600)
             let lock = open(supportOSCache.appendingPathComponent("qualification.lock").path,
                             O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
             try supportOSRequire(lock >= 0, "Cannot open guest helper lock")
@@ -218,6 +220,7 @@ struct SupportOSQualification {
             try supportOSJSON(["schemaVersion": schemaVersion, "helperCDHash": helperHash, "bootSession": boot,
                                "accessibility": access, "eventPosting": post, "screenRecording": screen,
                                "helperSourceRevision": revision,
+                               "guestOS": ProcessInfo.processInfo.operatingSystemVersionString,
                                "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
                               to: supportOSSpool.appendingPathComponent("preflight.json"))
             for orphan in try jobDirectories(running) {
@@ -259,7 +262,8 @@ struct SupportOSQualification {
 
     private static func baseReceipt(_ id: String, helperHash: String, boot: String, revision: String) -> [String: Any] {
         ["schemaVersion": schemaVersion, "jobId": id, "surface": "offline-supportos", "passed": false,
-         "bootSession": boot, "helperCDHash": helperHash, "helperSourceRevision": revision, "cases": [String]()]
+         "bootSession": boot, "helperCDHash": helperHash, "helperSourceRevision": revision,
+         "guestOS": ProcessInfo.processInfo.operatingSystemVersionString, "cases": [String]()]
     }
 
     private static func abandoned(_ claimed: URL, completed: URL, helperHash: String, boot: String, revision: String) throws {

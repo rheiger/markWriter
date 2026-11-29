@@ -204,7 +204,7 @@ func supportOSVerifyProcess(_ process: SupportOSProcessIdentity, executable: URL
 }
 
 func supportOSPids(executable: URL) throws -> [pid_t] {
-    let lines = try supportOSRun("/bin/ps", ["-axo", "pid=,comm="])
+    let lines = try supportOSRun("/bin/ps", ["-axww", "-o", "pid=,comm="])
     let expected = executable.resolvingSymlinksInPath().path
     return lines.split(separator: "\n").compactMap { line in
         let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)

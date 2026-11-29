@@ -11,6 +11,17 @@ case "$1" in
   /*) output=$1 ;;
   *) echo "Use an absolute bootstrap output path." >&2; exit 2 ;;
 esac
+inputs=(
+  tools/supportos/{build-helper.sh,install-guest.sh,Info.plist,qualification.swift,qualification-runtime.swift,qualification-finder.swift}
+  tools/{macos-app-acceptance,macos-app-export-verifier}.swift
+  native/quicklook/tests/fixtures/components/{components,reverse,fallback,mixed}.md
+  tools/fixtures/{plantuml-component,plantuml-component-edited,plantuml-component-tab}.md
+)
+git ls-files --error-unmatch -- "${inputs[@]}" >/dev/null
+if ! git diff --quiet HEAD -- "${inputs[@]}"; then
+  echo "Build the sealed guest helper from committed Swift, fixture and installer inputs." >&2
+  exit 1
+fi
 test ! -e "$output"
 mkdir -p "$(dirname "$output")"
 scratch=$(mktemp -d "$(dirname "$output")/.supportos-bootstrap.XXXXXX")
