@@ -276,6 +276,10 @@ struct SupportOSInstall {
                 // on boot. Compact the disposable guest registry before checking.
                 _ = try supportOSRun(supportOSRegistration, ["-gc"], seconds: 20)
                 try verifyRemovedRegistration(of: [app, retiredApp])
+                // Recursive scratch removal can lose either owner token first.
+                // Advance atomically so an interrupted reap never restarts verification.
+                let verified = root.appendingPathComponent("verified-retirement", isDirectory: true)
+                try moveOwnedDirectory(from: retired, to: verified)
                 retiredRegistrationRemoved = true
             }
         }
