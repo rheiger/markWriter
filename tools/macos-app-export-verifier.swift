@@ -46,6 +46,10 @@ private struct MacOSAppBox: Encodable {
     let width: Double
     let height: Double
 
+    func contains(_ point: MacOSAppPoint) -> Bool {
+        point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+    }
+
     func boundaryDistance(from point: MacOSAppPoint) -> Double {
         let dx = max(x - point.x, 0, point.x - x - width)
         let dy = max(y - point.y, 0, point.y - y - height)
@@ -95,6 +99,7 @@ func verifyMacOSAppExport(_ file: URL, edited: Bool = true) throws -> MacOSAppEx
                           "source", "track", "form", "input", "foreignobject", "base"]
     for element in elements {
         try macOSAppRequire(!forbidden.contains(element.tag), "Active or external element in export: \(element.tag)")
+        try macOSAppRequire(element.field("hidden") == nil, "Hidden content in export")
         if element.tag == "style" { try verifyMacOSAppExportStyle(element.stringValue ?? "") }
         for attr in element.attributes ?? [] {
             let name = (attr.name ?? "").lowercased()
@@ -104,7 +109,11 @@ func verifyMacOSAppExport(_ file: URL, edited: Bool = true) throws -> MacOSAppEx
             if name == "href" || name.hasSuffix(":href") {
                 try macOSAppRequire(name == "href" && element.tag == "a", "Non-navigation href in export")
             }
-            if name == "style" || value.localizedCaseInsensitiveContains("url(") { try verifyMacOSAppExportStyle(value) }
+            if name == "style" {
+                try macOSAppRequire(element.tag == "text" && value == "white-space: pre", "Unexpected inline style in export")
+            }
+            try macOSAppRequire(value.range(of: #"(?i)url\s*\("#, options: .regularExpression) == nil,
+                                "External reference in export attribute")
         }
     }
     let anchors = elements.filter { $0.tag == "a" }
@@ -124,6 +133,25 @@ func verifyMacOSAppExport(_ file: URL, edited: Bool = true) throws -> MacOSAppEx
                         "Rejected PlantUML fallback is incomplete or changed")
 
     let svg = images[0]
+    let svgFields: [String: Set<String>] = [
+        "svg": ["viewbox", "width", "height"],
+        "g": [],
+        "rect": ["x", "y", "width", "height", "rx", "ry", "fill", "stroke", "stroke-width"],
+        "text": ["x", "y", "font-size", "fill", "xml:space", "style", "font-family"],
+        "polygon": ["points", "fill", "stroke", "stroke-width"],
+        "path": ["d", "fill", "stroke", "stroke-width"],
+    ]
+    for element in svg.descendants {
+        let fields = Set((element.attributes ?? []).compactMap { $0.name?.lowercased() })
+        try macOSAppRequire(svgFields[element.tag]?.isSuperset(of: fields) == true,
+                            "Unexpected SVG element or attribute in component export: \(element.tag)")
+        for field in ["fill", "stroke"] {
+            if let paint = element.field(field) {
+                try macOSAppRequire(paint.range(of: #"^(?:none|#[0-9a-fA-F]{6})$"#, options: .regularExpression) != nil,
+                                    "Unexpected SVG paint in component export")
+            }
+        }
+    }
     let viewport = try macOSAppNumbers(svg.field("viewbox"))
     try macOSAppRequire(viewport.count == 4 && viewport[2] > 0 && viewport[3] > 0 &&
                         viewport[2] <= 8192 && viewport[3] <= 8192, "Invalid SVG viewport")
@@ -175,9 +203,13 @@ func verifyMacOSAppExport(_ file: URL, edited: Bool = true) throws -> MacOSAppEx
         guard let origin = boxes[from], let target = boxes[to] else {
             throw MacOSAppAcceptanceError("Missing component box for \(label)")
         }
+        let closing = MacOSAppPoint(x: arrow[8], y: arrow[9])
+        let wingArea = (arrow[2] - tip.x) * (arrow[7] - tip.y) - (arrow[3] - tip.y) * (arrow[6] - tip.x)
+        let beyondTip = MacOSAppPoint(x: tip.x + 0.6 * (tip.x - notch.x), y: tip.y + 0.6 * (tip.y - notch.y))
         try macOSAppRequire(origin.boundaryDistance(from: start) <= 2 && target.boundaryDistance(from: tip) <= 2 &&
                             origin.boundaryDistance(from: tip) > 2 && end.distance(to: notch) <= 0.15 &&
-                            abs(tip.distance(to: notch) - 5) <= 0.15,
+                            abs(tip.distance(to: notch) - 5) <= 0.15 && tip.distance(to: closing) <= 0.15 &&
+                            abs(wingArea) > 1 && target.contains(beyondTip),
                             "Dependency \(label) does not connect \(from) to \(to)")
         return MacOSAppExportEvidence.Dependency(from: from, to: to, label: label, connectorStart: start,
                                                  connectorEnd: end, arrowTip: tip)
@@ -188,8 +220,20 @@ func verifyMacOSAppExport(_ file: URL, edited: Bool = true) throws -> MacOSAppEx
 }
 
 private func verifyMacOSAppExportStyle(_ value: String) throws {
-    let forbidden = #"(?i)url\s*\(|@import\b|expression\s*\("#
-    try macOSAppRequire(value.range(of: forbidden, options: .regularExpression) == nil, "External or active CSS in export")
+    // This fixture has one static stylesheet, with no resource-valued
+    // functions. Reject CSS escapes and functions outside that vocabulary,
+    // including image-set(), which can use bare URL strings.
+    let css = value.replacingOccurrences(of: #"(?s)/\*.*?\*/"#, with: "", options: .regularExpression).lowercased()
+    let unsafe = #"\\|@(?!media\b)|(?:^|[;{])\s*(?:visibility|opacity|content-visibility|clip(?:-path)?)\s*:|display\s*:(?!\s*block\b)"#
+    try macOSAppRequire(css.range(of: unsafe, options: .regularExpression) == nil, "External, active or hidden CSS in export")
+    let calls = try NSRegularExpression(pattern: #"([a-z_][a-z0-9_-]*)\s*\("#)
+    let range = NSRange(css.startIndex..<css.endIndex, in: css)
+    let allowed = Set(["media", "not", "var", "attr"])
+    for match in calls.matches(in: css, range: range) {
+        guard let name = Range(match.range(at: 1), in: css), allowed.contains(String(css[name])) else {
+            throw MacOSAppAcceptanceError("Unexpected CSS function in export")
+        }
+    }
 }
 
 private func macOSAppNumbers(_ value: String?) throws -> [Double] {
