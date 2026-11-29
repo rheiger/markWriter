@@ -424,16 +424,27 @@ private final class MacOSAppDriver {
         }
         try snapshot(panel, named: "native-save-panel.json")
         guard let filename = saveNameField(in: panel),
+              let name = MacOSAppAX.string(filename, kAXValueAttribute),
               let save = button("Save", in: MacOSAppAX.elements(panel)) else {
             throw MacOSAppAcceptanceError("Native save panel lost the filename or Save controls")
         }
-        try fill(filename, "export.html")
-        try pressButton(save, "native Save in the HTML export panel")
-        let path = work.appendingPathComponent("export.html")
+        try macOSAppRequire(!name.isEmpty && name.count <= 128 && name != "." && name != ".." &&
+                            name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))) == nil,
+                            "The native panel proposed an unsafe filename")
+        let output = work.appendingPathComponent(name)
+        let html = output.pathExtension.lowercased() == "html" ? output : output.appendingPathExtension("html")
+        try macOSAppRequire(!FileManager.default.fileExists(atPath: html.path), "Native export destination already exists")
+        // Accept the dialog's default name under the verified scratch folder.
+        // The evidence copy has a stable name even when the panel is localized.
+        try action(save, kAXPressAction, "native Save in the HTML export panel")
         return try wait("native HTML export file", timeout: 20) {
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path.path),
-                  let size = attributes[.size] as? Int, size > 0 else { return nil }
-            return path
+            let directory = try FileManager.default.contentsOfDirectory(at: self.work, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])
+            let exports = directory.filter { $0.pathExtension.lowercased() == "html" }
+            guard !exports.isEmpty else { return nil as URL? }
+            try macOSAppRequire(exports.count == 1 && exports[0].lastPathComponent == html.lastPathComponent,
+                                "Unexpected file produced by the native HTML save panel")
+            let attributes = try exports[0].resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            return attributes.isRegularFile == true && (attributes.fileSize ?? 0) > 0 ? exports[0] : nil
         }
     }
 
