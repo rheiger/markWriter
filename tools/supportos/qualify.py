@@ -100,16 +100,20 @@ def stage(root, source, digest, mode, negative=False):
 def wait_for_receipt(root, job_id, expected, mode, timeout, helper_hash, earlier_boot):
     completion = root / "completed" / job_id
     deadline = time.monotonic() + timeout
+    saw_completion = False
     while time.monotonic() < deadline:
         try:
             if not stat.S_ISDIR(completion.lstat().st_mode):
                 raise ValueError("Guest completion is not a directory")
+            saw_completion = True
+            result = read_json(completion / "result.json")
             break
         except FileNotFoundError:
             time.sleep(0.5)
     else:
+        if saw_completion:
+            raise TimeoutError(f"SupportOS published {completion} without result.json within {timeout}s")
         raise TimeoutError(f"No bounded SupportOS receipt for {job_id} after {timeout}s. The published request remains available.")
-    result = read_json(completion / "result.json")
     if (result.get("jobId") != job_id or result.get("expectedPackageSha256") != expected or
             result.get("mode") != mode or result.get("surface") != "offline-supportos" or
             type(result.get("passed")) is not bool or not isinstance(result.get("cleanup"), dict) or
