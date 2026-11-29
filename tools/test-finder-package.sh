@@ -9,12 +9,18 @@ set -euo pipefail
 app=$1
 package=$2
 results=$3
+suite=$4
+case "$suite" in
+  dbml) fixture_dir=dbml; cases=(representative multiple fallback oversized) ;;
+  plantuml) fixture_dir=components; cases=(components reverse fallback) ;;
+  *) echo "Unknown Finder fixture suite: $suite" >&2; exit 1 ;;
+esac
 extension="$app/Contents/PlugIns/MarkWriterQuickLook.appex"
 executable="$extension/Contents/MacOS/QuickLookPrototype"
 script="$extension/Contents/Resources/quicklook-render.js"
 mkdir -p "$results"
 results=$(cd "$results" && pwd -P)
-work=$(mktemp -d "${TMPDIR:-/tmp}/markwriter-finder-dbml.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/markwriter-finder-$suite.XXXXXX")
 work=$(cd "$work" && pwd -P)
 preview_created=false
 cleanup() {
@@ -25,12 +31,18 @@ cleanup() {
   rm -rf -- "$work"
 }
 trap cleanup EXIT
-cp native/quicklook/tests/fixtures/dbml/{representative,multiple,fallback}.md "$work/"
-{
-  printf '# Oversized Finder DBML\n\n```dbml\nTable t {\n id int [pk]\n}\n'
-  for ((i=0;i<900;i++)); do printf '// padding %04d\n' "$i"; done
-  printf '// FINAL-SENTINEL\n```\n'
-} > "$work/oversized.md"
+for name in "${cases[@]}"; do
+  if [[ "$name" != oversized ]]; then
+    cp "native/quicklook/tests/fixtures/$fixture_dir/$name.md" "$work/"
+  fi
+done
+if [[ "$suite" == dbml ]]; then
+  {
+    printf '# Oversized Finder DBML\n\n```dbml\nTable t {\n id int [pk]\n}\n'
+    for ((i=0;i<900;i++)); do printf '// padding %04d\n' "$i"; done
+    printf '// FINAL-SENTINEL\n```\n'
+  } > "$work/oversized.md"
+fi
 /usr/bin/sw_vers > "$results/system.txt"
 /usr/bin/uname -m >> "$results/system.txt"
 /usr/bin/shasum -a 256 "$package" "$executable" "$script" > "$results/package-hashes.txt"
@@ -45,7 +57,15 @@ cp native/quicklook/tests/fixtures/dbml/{representative,multiple,fallback}.md "$
 /usr/bin/pluginkit -m -ADvv -i com.markwriter.app.quicklook > "$results/registration.txt" 2>&1 || true
 # Record the process state before the first request; do not claim cold start if present.
 /bin/ps -axo pid=,command= | /usr/bin/awk -v executable="$executable" 'index($0, executable) && $0 !~ /awk/' > "$results/process-before.txt"
-for name in representative multiple fallback oversized; do
+assert_visible() {
+  if ! /usr/bin/grep -Fiq -- "$1" "$results/$name-ocr.txt"; then
+    echo "$suite/$name: expected visible text '$1'" >&2
+    cat "$results/$name-ocr.txt" >&2
+    exit 1
+  fi
+}
+
+for name in "${cases[@]}"; do
   # An existing window could otherwise be mistaken for the new preview.
   /usr/bin/osascript -e 'tell application "System Events" to tell process "Finder"' -e 'if exists window "Quick Look" then key code 53' -e 'end tell'
   sleep 1
@@ -94,22 +114,61 @@ APPLESCRIPT
       /usr/bin/grep -Fiq 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt" || { echo 'Oversized source sentinel not visible' >&2; exit 1; }
     fi
   fi
-  if [[ "$name" == fallback ]]; then
-    /usr/bin/grep -Fiq 'missing.id' "$results/$name-ocr.txt" || { echo 'Invalid reference source not visible' >&2; exit 1; }
+  if [[ "$suite/$name" == dbml/fallback ]]; then assert_visible 'missing.id'; fi
+  if [[ "$suite" == plantuml ]]; then
+    node --input-type=module - "$name" "$results/$name-accessibility.json" <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const [, , fixture, path] = process.argv
+const { tree } = JSON.parse(readFileSync(path, 'utf8'))
+function* walk(node) {
+  yield node
+  for (const child of node.children ?? []) yield* walk(child)
+}
+const elements = [...walk(tree)]
+const images = elements.filter(element => element.AXRole === 'AXImage' && element.AXDescription === 'PlantUML diagram')
+assert.equal(images.length, fixture === 'fallback' ? 0 : 1, 'PlantUML images in actual Finder')
+if (fixture === 'fallback') {
+  const text = elements.filter(element => element.AXRole === 'AXStaticText').map(element => element.AXValue ?? element.AXTitle).join('\n')
+  for (const sentinel of ['UndeclaredEndpoint', 'offline-sentinel.puml', 'MixedDiagram']) {
+    assert.ok(text.includes(sentinel), `Readable PlantUML fallback: ${sentinel}`)
+  }
+  assert.equal(text.match(/@enduml/g)?.length, 3, 'All three rejected fences retain their closing lines')
+}
+JS
+    case "$name" in
+      components)
+        for label in Gateway Service Storage Calls Writes; do assert_visible "$label"; done
+        ;;
+      reverse)
+        # OCR is supplementary. Direct packaged assertions check direction and the exact edge label.
+        for label in Service Gateway; do assert_visible "$label"; done
+        ;;
+    esac
   fi
   /usr/bin/osascript -e 'tell application "System Events" to tell process "Finder" to key code 53'
   preview_created=false
   kill "$log_pid" 2>/dev/null || true
   wait "$log_pid" 2>/dev/null || true
   log_pid=
-  node tools/summarize-finder-logs.mjs "$results/$name-renderer.ndjson" "$executable" > "$results/$name-renderer-summary.json"
+  receipt="$results/$name-renderer-summary.json"
+  node tools/summarize-finder-logs.mjs "$results/$name-renderer.ndjson" "$executable" > "$receipt"
+  if [[ "$suite" == plantuml ]]; then
+    node --input-type=module -e '
+      import { readFileSync } from "node:fs";
+      const { outcome } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+      if (outcome !== "completed") throw new Error("Expected packaged Finder rendering to complete");
+    ' "$receipt"
+  fi
 done
 /usr/bin/shasum -a 256 "$work"/*.md > "$results/fixtures-after.txt"
 cmp "$results/fixtures-before.txt" "$results/fixtures-after.txt"
 cat > "$results/README.txt" <<'TEXT'
-Raw Finder observations on a disposable hosted runner, not a pass receipt.
+Finder observations and visible text checks on a disposable hosted runner.
 Review screenshots, OCR, accessibility tree and renderer log process paths against the extracted app.
 Renderer summaries pair one request ID from the exact extension during a controlled selection interval; the ID does not encode a filename. Screenshots after 10 seconds do not establish time to visible preview or visual completeness.
+OCR labels do not establish arrow direction. Direct packaged WebKit tests cover diagram structure separately.
 No controlled network-off, document access attempt or forced timeout test is performed here.
 The process-before receipt indicates whether the first extension process was absent. Those acceptance conditions require separate evidence.
 TEXT
