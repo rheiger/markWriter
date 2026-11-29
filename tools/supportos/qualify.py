@@ -140,6 +140,12 @@ def assert_negative(result, stage_name, package_digest):
     if (result["passed"] or result.get("failureStage") != stage_name or
             result.get("packageSha256") != package_digest or result["cleanup"].get("passed") is not True):
         raise ValueError(f"Expected a clean guest failure at {stage_name}")
+    if stage_name == "synthetic-failure" and not any(
+        isinstance(case, dict) and case.get("name") == "app-running-before-synthetic-failure"
+        and case.get("passed") is True and type(case.get("pid")) is int and case["pid"] > 1
+        for case in result["cases"]
+    ):
+        raise ValueError("Synthetic failure did not prove a verified installed app was running before cleanup")
 
 
 def main():
