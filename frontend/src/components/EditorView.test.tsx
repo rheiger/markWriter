@@ -48,6 +48,33 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe('Edited ' + source)
   })
 
+  it.each([1, 3])('preserves byte-only whitespace edits and further typing (%i original spaces)', async existing => {
+    const source = 'Two' + ' '.repeat(existing) + 'words.\r\n\r\nKeep wrap\r\nnext.\r\n'
+    const { ref, editor } = await mount(source)
+    const { closeHistory } = await import('@tiptap/pm/history')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText(' ', 5))))
+    const spaced = source.replace('words.', ' words.')
+    expect(editor.getText()).toContain('Two  words.')
+    expect(ref.current!.getMarkdown()).toBe(spaced)
+    expect(useAppStore.getState().currentDocument?.isDirty).toBe(true)
+
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('W', 6, 7))))
+    const typed = spaced.replace('words.', 'Words.')
+    expect(ref.current!.getMarkdown()).toBe(typed)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(spaced)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(useAppStore.getState().currentDocument?.isDirty).toBe(false)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(spaced)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(typed)
+    await markdown(ref)
+    await wysiwyg(ref)
+    expect(ref.current!.getMarkdown()).toBe(typed)
+  })
+
   it('places an edit in the selected occurrence of wrapped repeated text', async () => {
     const source = 'repeat\r\nrepeat\r\n'
     const { ref, editor } = await mount(source)
