@@ -1,5 +1,5 @@
 // Drives the ordinary desktop app from outside its process. The only input
-// channels are Launch Services, accessibility actions and targeted key events.
+// channels are Launch Services, accessibility actions and scoped input events.
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
@@ -38,6 +38,16 @@ private enum MacOSAppAX {
     }
 
     static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
+
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let position: AXValue = value(element, kAXPositionAttribute),
+              let size: AXValue = value(element, kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position, .cgPoint, &origin) && AXValueGetValue(size, .cgSize, &extent),
+              extent.width > 0, extent.height > 0 else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
 }
 
 private struct MacOSAppAXRecord: Encodable {
@@ -152,6 +162,7 @@ private final class MacOSAppDriver {
     let app: URL
     let work: URL
     let results: URL
+    let pointerMenus: Bool
     let process = Process()
     private var log: FileHandle?
     private var viewRetries: [MacOSAppViewRetry] = []
@@ -162,10 +173,11 @@ private final class MacOSAppDriver {
     private var windows: [AXUIElement] { MacOSAppAX.value(application, kAXWindowsAttribute) ?? [] }
     private var elements: [AXUIElement] { window.map { MacOSAppAX.elements($0) } ?? [] }
 
-    init(app: URL, work: URL, results: URL) {
+    init(app: URL, work: URL, results: URL, pointerMenus: Bool) {
         self.app = app
         self.work = work
         self.results = results
+        self.pointerMenus = pointerMenus
     }
 
     func wait<T>(_ description: String, timeout: TimeInterval = 12, _ check: () throws -> T?) throws -> T {
@@ -291,15 +303,37 @@ private final class MacOSAppDriver {
             guard let bar: AXUIElement = MacOSAppAX.value(self.application, kAXMenuBarAttribute) else { return nil }
             return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
         }
-        try action(top, kAXPressAction, "native \(name) menu")
+        if pointerMenus {
+            try clickMenu(top, "native \(name) menu")
+        } else {
+            try action(top, kAXPressAction, "native \(name) menu")
+        }
         let item = try wait("enabled native \(name) → \(title)") {
             MacOSAppAX.elements(top).first {
-                MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title &&
-                MacOSAppAX.value($0, kAXEnabledAttribute) as Bool? == true
+                guard MacOSAppAX.role($0) == "AXMenuItem", Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title,
+                      MacOSAppAX.value($0, kAXEnabledAttribute) as Bool? == true else { return false }
+                if !self.pointerMenus { return true }
+                guard let barItem = MacOSAppAX.frame(top), let candidate = MacOSAppAX.frame($0) else { return false }
+                return candidate.minY >= barItem.maxY - 2
             }
         }
         try macOSAppRequire(ownsForeground, "Verified MarkWriter PID lost the foreground before \(name) → \(title)")
-        try action(item, kAXPressAction, "native \(name) → \(title)")
+        if pointerMenus {
+            try clickMenu(item, "native \(name) → \(title)")
+        } else {
+            try action(item, kAXPressAction, "native \(name) → \(title)")
+        }
+    }
+
+    private func clickMenu(_ element: AXUIElement, _ description: String) throws {
+        var elementPID: pid_t = 0
+        guard ownsForeground, process.isRunning, window != nil,
+              AXUIElementGetPid(element, &elementPID) == .success, elementPID == process.processIdentifier,
+              let bounds = MacOSAppAX.frame(element), CGDisplayBounds(CGMainDisplayID()).contains(bounds) else {
+            throw MacOSAppAcceptanceError("Cannot click \(description) in the verified app's visible primary display")
+        }
+        let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        try click(point, description) { $0.post(tap: .cghidEventTap) }
     }
 
     private static func normalizedMenuTitle(_ title: String) -> String {
@@ -316,20 +350,19 @@ private final class MacOSAppDriver {
     private func pressButton(_ element: AXUIElement, _ name: String) throws {
         let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
         if status == .success { return }
-        guard let position: AXValue = MacOSAppAX.value(element, kAXPositionAttribute),
-              let size: AXValue = MacOSAppAX.value(element, kAXSizeAttribute) else {
+        guard let bounds = MacOSAppAX.frame(element) else {
             throw MacOSAppAcceptanceError("\(name) cannot be pressed and has no clickable bounds")
         }
-        var origin = CGPoint.zero
-        var extent = CGSize.zero
-        try macOSAppRequire(AXValueGetValue(position, .cgPoint, &origin) && AXValueGetValue(size, .cgSize, &extent) &&
-                            extent.width > 0 && extent.height > 0, "\(name) has invalid clickable bounds")
-        let center = CGPoint(x: origin.x + extent.width / 2, y: origin.y + extent.height / 2)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        try click(center, name) { $0.postToPid(process.processIdentifier) }
+    }
+
+    private func click(_ center: CGPoint, _ name: String, post: (CGEvent) -> Void) throws {
         for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
             guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: center, mouseButton: .left) else {
                 throw MacOSAppAcceptanceError("Could not create targeted click for \(name)")
             }
-            event.postToPid(process.processIdentifier)
+            post(event)
         }
     }
 
@@ -570,7 +603,7 @@ private extension Array where Element == String {
 // calling package lane. All mutable input and the profile stay in local scratch.
 func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                           workRoot: URL = FileManager.default.temporaryDirectory,
-                          fidelity: MacOSAppFidelityFixture? = nil) throws {
+                          fidelity: MacOSAppFidelityFixture? = nil, pointerMenus: Bool = false) throws {
     let fs = FileManager.default
     try fs.createDirectory(at: results, withIntermediateDirectories: true)
     let app = app.resolvingSymlinksInPath()
@@ -637,7 +670,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         let editedDiagram = ["Client", "Gateway", "Store", "Returns", "Writes"]
         let otherDiagram = ["Producer", "Consumer", "Publishes"]
 
-        let running = MacOSAppDriver(app: app, work: work, results: results)
+        let running = MacOSAppDriver(app: app, work: work, results: results, pointerMenus: pointerMenus)
         driver = running
         try step("launch-and-open", ["Started ordinary packaged executable with a fresh isolated profile",
                                      "Opened the synthetic file in that process through Launch Services"], ["app.log"]) {

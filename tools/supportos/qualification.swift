@@ -582,7 +582,7 @@ struct SupportOSQualification {
             try fm.createDirectory(at: appEvidence, withIntermediateDirectories: false)
             try runMacOSAppAcceptance(app: installed.app, package: installed.package, results: appEvidence,
                                       fixtures: fixtures.appendingPathComponent("editor", isDirectory: true),
-                                      workRoot: installed.root, fidelity: fidelity)
+                                      workRoot: installed.root, fidelity: fidelity, pointerMenus: true)
             cases.append(["name": "ordinary-installed-app-and-native-export", "passed": true, "artifact": "app-export/result.json"])
             cases.append(["name": "source-fidelity-native-save", "passed": true,
                           "artifact": "app-export/source-fidelity.json"])
