@@ -75,6 +75,41 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe(typed)
   })
 
+  it('removes one typed space from a partly collapsed source run', async () => {
+    const source = 'Two   words.\n\nKeep wrap\nnext.\n'
+    const { ref, editor } = await mount(source)
+    const { closeHistory } = await import('@tiptap/pm/history')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText(' ', 5))))
+    const spaced = source.replace('words.', ' words.')
+    expect(ref.current!.getMarkdown()).toBe(spaced)
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.delete(5, 6))))
+    expect(editor.getText()).toContain('Two words.')
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(spaced)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it.each(['', '\n', '\r\n'])('retains the original suffix after deleting the final block (%j)', async finalNewline => {
+    const newline = finalNewline || '\n'
+    const remaining = 'Keep wraps' + newline + 'right here.'
+    const source = remaining + newline + newline + 'Remove the last block.' + finalNewline
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.delete(editor.state.doc.child(0).nodeSize, editor.state.doc.content.size)))
+    expect(ref.current!.getMarkdown()).toBe(remaining + finalNewline)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('keeps a source-only reference before a deleted final block', async () => {
+    const remaining = 'Keep wraps\nright here.\n\n[ref]: https://example.com'
+    const source = remaining + '\n\nRemove the last block.'
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.delete(editor.state.doc.child(0).nodeSize, editor.state.doc.content.size)))
+    expect(ref.current!.getMarkdown()).toBe(remaining)
+  })
+
   it('places an edit in the selected occurrence of wrapped repeated text', async () => {
     const source = 'repeat\r\nrepeat\r\n'
     const { ref, editor } = await mount(source)

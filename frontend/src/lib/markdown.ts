@@ -72,6 +72,7 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
   if (!inline || inlines.length !== leafCount) return undefined
   const { segments } = mapTokenPositions(source, tokens, text => markdown.utils.unescapeAll(text))
   const positions: { from: number; to: number }[] = []
+  const collapsedSpaces: { first: number; last: number; from: number }[] = []
   const whitespace = /[ \t\r\n\f]+/y
   let offset = 0
   for (const child of inline.children ?? []) {
@@ -97,6 +98,9 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
           if (renderedRun === raw) {
             for (let i = start; i < end; i++) positions.push({ from: segment.starts[i], to: segment.ends[i] })
           } else {
+            if (/^ +$/.test(renderedRun) && /^ +$/.test(source.slice(from, to))) {
+              collapsedSpaces.push({ first: offset, last: offset + renderedRun.length, from })
+            }
             // Reopened prose collapses whitespace, but recent edits can still
             // contain it literally. A partially collapsed run maps only at its edges.
             for (let i = 0; i < renderedRun.length; i++) {
@@ -111,7 +115,7 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
       }
     } else if (!child.nesting && child.type !== 'html_inline') return undefined
   }
-  return offset === renderedText.length ? positions : undefined
+  return offset === renderedText.length ? { positions, collapsedSpaces } : undefined
 }
 
 function enclosingContainer(tokens: MarkdownToken[], index: number) {
