@@ -116,6 +116,41 @@ private func finderAttribute(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
     return output
 }
 
+private func finderElement(_ node: AXUIElement, _ key: String) -> AXUIElement? {
+    guard let value = finderAttribute(node, key), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return unsafeDowncast(value, to: AXUIElement.self)
+}
+
+private func finderChildren(_ node: AXUIElement) -> [AXUIElement] {
+    finderAttribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+}
+
+private func finderDescendants(_ node: AXUIElement, depth: Int) -> [AXUIElement] {
+    guard depth > 0 else { return [node] }
+    return [node] + finderChildren(node).flatMap { finderDescendants($0, depth: depth - 1) }
+}
+
+private func finderSelectedFixture(in window: AXUIElement, file: URL) -> Bool {
+    let lists = finderDescendants(window, depth: 6).filter {
+        [kAXOutlineRole, kAXTableRole].contains(finderAttribute($0, kAXRoleAttribute) as? String ?? "")
+    }
+    let names = [file.lastPathComponent, file.deletingPathExtension().lastPathComponent]
+    return lists.contains { list in
+        let selected = finderAttribute(list, kAXSelectedRowsAttribute) as? [AXUIElement] ?? []
+        guard selected.count == 1 else { return false }
+        let row = finderDescendants(selected[0], depth: 3)
+        let urls = row.compactMap { finderAttribute($0, kAXURLAttribute) as? URL }.filter(\.isFileURL)
+        if !urls.isEmpty {
+            return urls.allSatisfy { $0.resolvingSymlinksInPath().path == file.resolvingSymlinksInPath().path }
+        }
+        return row.contains { element in
+            [kAXTitleAttribute, kAXValueAttribute].contains { key in
+                (finderAttribute(element, key) as? String).map(names.contains) == true
+            }
+        }
+    }
+}
+
 private func finderTree(_ node: AXUIElement) -> [String: Any] {
     var count = 0
     func visit(_ element: AXUIElement, depth: Int) -> [String: Any] {
@@ -176,35 +211,158 @@ private func quickLookWindow(_ application: AXUIElement) throws -> AXUIElement? 
 }
 
 @MainActor
-private func finderKey(_ key: CGKeyCode, finder: NSRunningApplication) throws {
+private func finderKey(_ key: CGKeyCode, finder: NSRunningApplication, flags: CGEventFlags = []) throws {
     try supportOSRequire(NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier,
                          "Finder is not in the foreground")
     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
           let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
         throw SupportOSError("Could not create Finder keyboard event")
     }
+    down.flags = flags
+    up.flags = flags
     down.post(tap: .cghidEventTap)
     up.post(tap: .cghidEventTap)
 }
 
 @MainActor
-private func closeFinderPreview(_ application: AXUIElement, finder: NSRunningApplication) throws {
-    guard try quickLookWindow(application) != nil else { return }
-    try finderKey(53, finder: finder)
-    let deadline = ProcessInfo.processInfo.systemUptime + 3
-    while try quickLookWindow(application) != nil, ProcessInfo.processInfo.systemUptime < deadline {
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+private func openFinderFolder(_ folder: URL, application: AXUIElement,
+                              finder: NSRunningApplication) async throws -> AXUIElement {
+    guard let existingWindows = finderAttribute(application, kAXWindowsAttribute) as? [AXUIElement] else {
+        throw SupportOSError("Could not identify existing Finder windows before opening the job folder")
     }
-    let closed = try quickLookWindow(application) == nil
-    try supportOSRequire(closed, "Finder Quick Look did not close")
+    try supportOSRequire(NSWorkspace.shared.open(folder), "Could not open the job-owned Finder folder")
+    let focusDeadline = ProcessInfo.processInfo.systemUptime + 5
+    while ProcessInfo.processInfo.systemUptime < focusDeadline {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier,
+           let window = finderElement(application, kAXFocusedWindowAttribute),
+           finderAttribute(window, kAXTitleAttribute) as? String == folder.lastPathComponent {
+            try supportOSRequire(!existingWindows.contains(where: { CFEqual($0, window) }),
+                                 "Finder reused an existing window for the job folder")
+            return window
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let current = finderAttribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let opened = current.filter { candidate in
+        finderAttribute(candidate, kAXTitleAttribute) as? String == folder.lastPathComponent &&
+        !existingWindows.contains { CFEqual($0, candidate) }
+    }
+    if opened.count == 1 {
+        try closeFinderFolder(opened[0], application: application, title: folder.lastPathComponent)
+    }
+    throw SupportOSError("Could not focus the job-owned Finder window")
 }
 
-private func closeFinderFolder(_ application: AXUIElement, title: String) {
-    let windows = finderAttribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
-    for window in windows where finderAttribute(window, kAXTitleAttribute) as? String == title {
-        if let button = finderAttribute(window, kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID() {
-            AXUIElementPerformAction(unsafeDowncast(button, to: AXUIElement.self), kAXPressAction as CFString)
+@MainActor
+private func configureFinderFolder(_ window: AXUIElement, application: AXUIElement,
+                                   finder: NSRunningApplication) async throws {
+    guard let bar = finderElement(application, kAXMenuBarAttribute),
+          let view = finderChildren(bar).first(where: { finderAttribute($0, kAXTitleAttribute) as? String == "View" }),
+          let focused = finderElement(application, kAXFocusedWindowAttribute), CFEqual(focused, window) else {
+        throw SupportOSError("Could not access the job window's Finder View menu")
+    }
+    // Use Finder's window-scoped View controls in the empty synthetic folder.
+    // Column view can ask the provider for a preview when a file is selected.
+    try finderKey(19, finder: finder, flags: .maskCommand)  // Command-2: as List
+    try await Task.sleep(for: .milliseconds(200))
+    var viewState = "View items not exposed"
+    for check in 0...1 {
+        try supportOSRequire(AXUIElementPerformAction(view, kAXPressAction as CFString) == .success,
+                             "Could not open the job window's Finder View menu")
+        var menuOpen = true
+        defer { if menuOpen { try? finderKey(53, finder: finder) } }
+        let viewDeadline = ProcessInfo.processInfo.systemUptime + 3
+        while ProcessInfo.processInfo.systemUptime < viewDeadline {
+            let items = finderChildren(view).flatMap(finderChildren)
+            let list = items.first { finderAttribute($0, kAXTitleAttribute) as? String == "as List" }
+            let mark = list.flatMap { finderAttribute($0, kAXMenuItemMarkCharAttribute) as? String }
+            let show = items.contains { finderAttribute($0, kAXTitleAttribute) as? String == "Show Preview" }
+            let hide = items.first { finderAttribute($0, kAXTitleAttribute) as? String == "Hide Preview" }
+            viewState = "list item present: \(list != nil), list marked: \(mark?.isEmpty == false), " +
+                "Show Preview: \(show), Hide Preview: \(hide != nil)"
+            if mark?.isEmpty == false {
+                if show {
+                    try finderKey(53, finder: finder)
+                    menuOpen = false
+                    return
+                }
+                if check == 0, let hide {
+                    try supportOSRequire(AXUIElementPerformAction(hide, kAXPressAction as CFString) == .success,
+                                         "Could not hide the job window's Finder preview pane")
+                    menuOpen = false
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
+        guard !menuOpen else { break }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+    throw SupportOSError("Could not verify the job window's Finder List view with the preview pane hidden (" + viewState + ")")
+}
+
+private func ownsFinderPreview(_ preview: AXUIElement, filename: String) -> Bool {
+    finderChildren(preview).contains {
+        finderAttribute($0, kAXRoleAttribute) as? String == kAXStaticTextRole &&
+        (finderAttribute($0, kAXValueAttribute) as? String ??
+         finderAttribute($0, kAXTitleAttribute) as? String) == filename
+    }
+}
+
+@MainActor
+private func closeFinderPreview(_ application: AXUIElement, finder: NSRunningApplication,
+                                filename: String, waitForOpening: Bool) throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    var closing = false
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if let preview = try quickLookWindow(application), ownsFinderPreview(preview, filename: filename) {
+            if !closing {
+                if let button = finderElement(preview, kAXCloseButtonAttribute),
+                   AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
+                    closing = true
+                } else {
+                    try finderKey(53, finder: finder)
+                    closing = true
+                }
+            }
+        } else if closing {
+            return
+        } else if !waitForOpening {
+            break
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    throw SupportOSError("The job's Finder Quick Look card could not be confirmed closed")
+}
+
+@MainActor
+private func closeFinderFolder(_ window: AXUIElement, application: AXUIElement, title: String) throws {
+    guard finderAttribute(window, kAXTitleAttribute) as? String == title,
+          let button = finderElement(window, kAXCloseButtonAttribute),
+          AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+        throw SupportOSError("Could not close the job-owned Finder window")
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if let windows = finderAttribute(application, kAXWindowsAttribute) as? [AXUIElement],
+           !windows.contains(where: { CFEqual($0, window) }) { return }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    throw SupportOSError("The job-owned Finder window did not close")
+}
+
+@MainActor
+private func captureOwnedFinderFailure(_ application: AXUIElement, finder: NSRunningApplication,
+                                       filename: String, directory: URL) async {
+    let deadline = ProcessInfo.processInfo.systemUptime + 2
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if let window = try? quickLookWindow(application), ownsFinderPreview(window, filename: filename) {
+            try? supportOSJSON(finderTree(window), to: directory.appendingPathComponent("failure-accessibility.json"))
+            try? await finderScreenshot(window: window, pid: finder.processIdentifier,
+                                        filename: filename, to: directory.appendingPathComponent("failure-preview.png"))
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(50))
     }
 }
 
@@ -351,8 +509,9 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
     var reports: [[String: Any]] = []
     var app: SupportOSProcessIdentity?
     var previousPID: pid_t?
+    var finderWindow: AXUIElement?
     defer {
-        closeFinderFolder(application, title: work.lastPathComponent)
+        if let finderWindow { try? closeFinderFolder(finderWindow, application: application, title: work.lastPathComponent) }
         if let app { try? supportOSStop(app) }
     }
     let dmghash = try supportOSSHA256(installed.package)
@@ -361,6 +520,9 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
     do {
         let initial = try quickLookWindow(application)
         try supportOSRequire(initial == nil, "Close the guest's unrelated Quick Look window before qualification")
+        let ownedWindow = try await openFinderFolder(work, application: application, finder: finder)
+        finderWindow = ownedWindow
+        try await configureFinderFolder(ownedWindow, application: application, finder: finder)
         for fixture in cases {
             if fixture.name == "app-open" {
                 let opener = work.appendingPathComponent("open-in-editor.md")
@@ -382,7 +544,8 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
             try supportOSLocalDirectory(caseEvidence)
             do {
                 let report = try await runFinderCase(fixture, file: file, application: application, finder: finder,
-                    installed: installed, directory: caseEvidence, providerHash: providerHash, imageUUID: imageUUID,
+                    window: ownedWindow, installed: installed, directory: caseEvidence,
+                    providerHash: providerHash, imageUUID: imageUUID,
                     app: app, previousPID: previousPID)
                 previousPID = report["pid"] as? pid_t
                 try supportOSJSON(report, to: caseEvidence.appendingPathComponent("result.json"))
@@ -396,6 +559,8 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
                 throw error
             }
         }
+        try closeFinderFolder(ownedWindow, application: application, title: work.lastPathComponent)
+        finderWindow = nil
         summary["passed"] = true
         summary["cases"] = reports
         try supportOSJSON(summary, to: results.appendingPathComponent("result.json"))
@@ -409,7 +574,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
 
 @MainActor
 private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXUIElement,
-                           finder: NSRunningApplication, installed: SupportOSInstall, directory: URL,
+                           finder: NSRunningApplication, window: AXUIElement, installed: SupportOSInstall, directory: URL,
                            providerHash: String, imageUUID: String, app: SupportOSProcessIdentity?,
                            previousPID: pid_t?) async throws -> [String: Any] {
     let original = try supportOSSHA256(file)
@@ -422,18 +587,51 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     }
     let stream = try FinderRequestLog(directory)
     try await Task.sleep(for: .milliseconds(600))
+    let selectionPath = directory.appendingPathComponent("selection.json")
+    let wallClock = ISO8601DateFormatter()
+    wallClock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let selectionTime = Date()
     let requestStarted = ProcessInfo.processInfo.systemUptime
     NSWorkspace.shared.activateFileViewerSelecting([file])
     let activationDeadline = requestStarted + 5
-    while NSWorkspace.shared.frontmostApplication?.processIdentifier != finder.processIdentifier &&
-            ProcessInfo.processInfo.systemUptime < activationDeadline {
+    var selectedFixture = false
+    while ProcessInfo.processInfo.systemUptime < activationDeadline {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier,
+           let focused = finderElement(application, kAXFocusedWindowAttribute), CFEqual(focused, window),
+           finderSelectedFixture(in: window, file: file) {
+            selectedFixture = true
+            break
+        }
         try await Task.sleep(for: .milliseconds(40))
     }
-    // Finder can be frontmost before Launch Services delivers the selection.
-    try await Task.sleep(for: .milliseconds(350))
+    let unsolicited = try stream.events(executable: installed.extensionExecutable, imageUUID: imageUUID)
+    let existingPreview = try quickLookWindow(application)
+    var timeline: [String: Any] = [
+        "fixture": file.lastPathComponent, "finderRevealAt": wallClock.string(from: selectionTime),
+        "selectedInJobList": selectedFixture, "requestsBeforeSpace": unsolicited.count,
+        "quickLookBeforeSpace": existingPreview != nil,
+    ]
+    try supportOSJSON(timeline, to: selectionPath)
+    try supportOSRequire(selectedFixture, "The exact fixture was not selected in the job-owned Finder List view")
+    try supportOSRequire(unsolicited.isEmpty && existingPreview == nil,
+                         "Finder started a preview before the controlled Space action")
+    timeline["finderSpacePlannedAt"] = wallClock.string(from: Date())
+    try supportOSJSON(timeline, to: selectionPath)
+    let spaceTime = Date()
     try finderKey(49, finder: finder)
-    defer { try? closeFinderPreview(application, finder: finder) }
+    var previewClosed = false
+    defer {
+        if !previewClosed {
+            try? closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, waitForOpening: true)
+        }
+    }
+    timeline["finderSpaceAt"] = wallClock.string(from: spaceTime)
+    try supportOSJSON(timeline, to: selectionPath)
+    let dateFormat = DateFormatter()
+    dateFormat.locale = Locale(identifier: "en_US_POSIX")
+    dateFormat.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSZ"
+    // DateFormatter parses the native six-digit timestamp at millisecond precision.
+    let earliestSpaceLog = spaceTime.addingTimeInterval(-0.002)
     let timeout = fixture.mode == "fallback"
     let expected = timeout ? ["start", "timeout", "fallback"] : ["start", "completed"]
     let deadline = requestStarted + 27
@@ -448,8 +646,16 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     while ProcessInfo.processInfo.systemUptime < deadline {
         let next = try stream.events(executable: installed.extensionExecutable, imageUUID: imageUUID)
         for event in next {
+            guard events.count < expected.count && event.state == expected[events.count] &&
+                  (events.first.map { $0.id == event.id && $0.pid == event.pid } ?? true) else {
+                await captureOwnedFinderFailure(application, finder: finder, filename: file.lastPathComponent,
+                                                directory: directory)
+                throw SupportOSError("Finder interval did not contain exactly one ordered renderer request")
+            }
             if events.isEmpty {
-                try supportOSRequire(event.state == "start", "Missing first native renderer request event")
+                guard let eventTime = dateFormat.date(from: event.timestamp), eventTime >= earliestSpaceLog else {
+                    throw SupportOSError("Exact provider started before the controlled Space action")
+                }
                 guard let identity = SupportOSProcessIdentity(pid: event.pid) else {
                     throw SupportOSError("Exact provider was not live during the controlled interval")
                 }
@@ -460,9 +666,6 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
                         directory: installed.root.appendingPathComponent("resume-watchdog", isDirectory: true))
                 }
             }
-            try supportOSRequire(events.count < expected.count && event.state == expected[events.count] &&
-                                 (events.first.map { $0.id == event.id && $0.pid == event.pid } ?? true),
-                                 "Finder interval did not contain exactly one ordered renderer request")
             events.append(event)
         }
         if (!timeout || events.count == expected.count), let preview = try quickLookWindow(application) {
@@ -486,10 +689,7 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     }
     guard let preview = matchedWindow, let identity = dynamicIdentity, let started = events.first,
           let ended = events.last, events.count == expected.count, let visibleMilliseconds else {
-        if let window = try quickLookWindow(application) {
-            try? await finderScreenshot(window: window, pid: finder.processIdentifier,
-                                        filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"))
-        }
+        await captureOwnedFinderFailure(application, finder: finder, filename: file.lastPathComponent, directory: directory)
         throw SupportOSError("Finder case did not reach the expected accessibility and renderer state: " + lastProblem)
     }
     if fixture.warm {
@@ -506,16 +706,15 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     }
     try await finderScreenshot(window: preview, pid: finder.processIdentifier,
         filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"))
+    try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, waitForOpening: false)
+    previewClosed = true
     try await Task.sleep(for: .milliseconds(250))
     let late = try stream.events(executable: installed.extensionExecutable, imageUUID: imageUUID)
     try supportOSRequire(late.isEmpty, "More than one renderer request occurred in the Finder interval")
-    let dateFormat = DateFormatter()
-    dateFormat.locale = Locale(identifier: "en_US_POSIX")
-    dateFormat.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSZ"
     guard let logStart = dateFormat.date(from: started.timestamp), let logEnd = dateFormat.date(from: ended.timestamp) else {
         throw SupportOSError("Native renderer timestamps were not parseable")
     }
-    try supportOSRequire(logStart >= selectionTime.addingTimeInterval(-0.01) && logEnd <= Date() && logEnd >= logStart,
+    try supportOSRequire(logStart >= earliestSpaceLog && logEnd <= Date() && logEnd >= logStart,
                          "Native renderer request was outside the controlled Finder interval")
     let after = try supportOSSHA256(file)
     try supportOSRequire(original == after, "Finder fixture changed during the preview")
@@ -525,11 +724,13 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
         "providerProcessStart": identity.started, "providerPath": identity.path, "providerCDHash": providerHash,
         "providerImageUUID": imageUUID, "requestId": started.id, "states": expected,
         "rendererStarted": started.timestamp, "rendererEnded": ended.timestamp, "rendererElapsedMs": ended.elapsedMs ?? 0,
+        "finderRevealAt": wallClock.string(from: selectionTime), "finderSpaceAt": wallClock.string(from: spaceTime),
         "finderAccessibilityLatencyMs": visibleMilliseconds,
         "finderTimingScope": "Fixture reveal to observed expected Quick Look accessibility content; screenshot time is separate",
         "accessibilityImages": fixture.images, "completeFallbackCount": fixture.fallbackCount,
         "visibleFallbackSha256": fallbackHashes,
-        "artifacts": [fixture.name + "/accessibility.json", fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
+        "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json",
+                      fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
     ]
     if let resume { report["watchdog"] = resume }
     return report
