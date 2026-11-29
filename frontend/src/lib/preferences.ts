@@ -1,3 +1,5 @@
+export const maxBackupGenerations = 10
+
 export type DialogFolderSetting = 'defaultDocumentFolder' | 'defaultHtmlExportFolder'
 
 export interface AppConfig {
@@ -14,6 +16,7 @@ export interface AppConfig {
   syncPreview: boolean
   collapseSource: boolean
   restoreSession: boolean
+  backupGenerations: number
   automaticUpdateChecks: boolean
   comparisonLayout: 'split' | 'unified'
   comparisonScope: 'context' | 'full'
@@ -25,7 +28,7 @@ export const defaultConfig: AppConfig = {
   theme: 'system', syntaxHighlighting: true, fontSize: 14, fontFamily: 'Monaco, Menlo, Consolas, monospace',
   renderedFontSize: 16, renderedFontFamily: 'system-ui, sans-serif', renderedLineHeight: 1.6,
   tabWidth: 4, wordWrap: true, wrapContinuation: true, syncPreview: true, collapseSource: true, restoreSession: true,
-  comparisonLayout: 'split', comparisonScope: 'context',
+  backupGenerations: 0, comparisonLayout: 'split', comparisonScope: 'context',
   automaticUpdateChecks: true, defaultEditorMode: 'wysiwyg',
   defaultDocumentFolder: '', defaultHtmlExportFolder: '',
 }
@@ -45,6 +48,7 @@ export function parsePreferences(value: unknown): AppConfig {
     if (key === 'comparisonScope') valid = field === 'context' || field === 'full'
     if (key === 'defaultEditorMode') valid = field === 'markdown' || field === 'wysiwyg'
     if (key === 'fontSize' || key === 'renderedFontSize') valid = Number.isInteger(field) && Number(field) >= 10 && Number(field) <= 32
+    if (key === 'backupGenerations') valid = typeof field === 'number' && Number.isInteger(field) && field >= 0 && field <= maxBackupGenerations
     if (key === 'tabWidth') valid = [2, 4, 8].includes(Number(field)) && typeof field === 'number'
     if (key === 'renderedLineHeight') valid = typeof field === 'number' && Number.isFinite(field) && field >= 1 && field <= 2.5
     if (key === 'fontFamily' || key === 'renderedFontFamily') valid = typeof field === 'string' && field.trim().length > 0 && field.length <= 200 && !/[;{}<>]/.test(field)

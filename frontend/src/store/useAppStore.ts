@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { open, save } from '@tauri-apps/plugin-dialog'
+import { confirm, message, open, save } from '@tauri-apps/plugin-dialog'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   flushPreferences, flushWorkspace, persistPreferencesForCheckpoint, sameWorkspaceRecoveryState, snapshotWorkspace,
@@ -65,7 +65,7 @@ export interface AppState {
   closeDocument: (id: string) => Promise<boolean>
   closeOtherDocuments: (keepId: string) => Promise<boolean>
   saveAll: () => Promise<boolean>
-  saveToPath: (doc: Document, path: string) => Promise<boolean>
+  saveToPath: (doc: Document, path: string, backupGenerations?: number) => Promise<boolean>
   refreshDocumentDisk: (id: string, stopped?: () => boolean) => Promise<void>
   reloadDocument: (document: Document, discardEdits?: boolean) => Promise<boolean>
   saveDocumentCopy: (document: Document, path: string) => Promise<boolean>
@@ -95,7 +95,7 @@ export interface AppState {
   createNewDocument: () => Promise<void>
   openDocument: (path?: string) => Promise<void>
   saveDocument: (id?: string) => Promise<boolean>
-  saveDocumentAs: (path: string, id?: string, snapshot?: Document) => Promise<boolean>
+  saveDocumentAs: (path: string, id?: string, snapshot?: Document, backupGenerations?: number) => Promise<boolean>
   exportDocument: (path: string, format: string, snapshot?: Document | null) => Promise<void>
 }
 
@@ -103,7 +103,8 @@ export interface AppState {
 function workspace(documents: Document[], activeId?: string | null) {
   return { documents, currentDocument: documents.find(doc => doc.id === activeId) ?? null }
 }
-const saving = new Map<string, Promise<boolean>>()
+type SaveCompletion = { backupWarning?: string } | false
+const saving = new Map<string, Promise<SaveCompletion>>()
 export const hasPendingDocumentSaves = () => saving.size > 0
 const checking = new Map<string, Promise<unknown>>()
 const destinations = new Map<string, string>()
@@ -181,9 +182,16 @@ export const useAppStore = create<AppState>((set, get) => {
       diskRevision: invalidate ? (doc.diskRevision ?? 0) + 1 : doc.diskRevision,
     }))
   }
-  const saveSnapshot = (snapshot: Document, path: string, as: boolean): Promise<boolean> => {
+  const saveSnapshot = (snapshot: Document, path: string, as: boolean, backupGenerations: number): Promise<boolean> => {
     if ((get().windowBusy && !windowReviewingSaves) || blockedBySourceEdit(snapshot.id)) return Promise.resolve(false)
-    const run = async () => {
+    const requireSaveOwner = () => {
+      const owner = find(snapshot.id)
+      if (!owner || owner.path !== snapshot.path || owner.reloadCount !== snapshot.reloadCount || reloading.has(snapshot.id)) {
+        throw new Error('The document changed while preparing to save. Review it and try again.')
+      }
+      return owner
+    }
+    const run = async (): Promise<SaveCompletion> => {
       set({ error: null, isLoading: true })
       let canonical = path
       let reserved = false
@@ -193,33 +201,45 @@ export const useAppStore = create<AppState>((set, get) => {
         // the target open, even with normal read sharing.
         const scan = checking.get(snapshot.id)
         if (scan) await scan.catch(() => {})
-        const owner = find(snapshot.id)
-        if (!owner || owner.path !== snapshot.path || owner.reloadCount !== snapshot.reloadCount || reloading.has(snapshot.id)) {
-          throw new Error('The document changed while preparing to save. Review it and try again.')
-        }
+        const owner = requireSaveOwner()
         // Resolve the parent first for Save As so a symlink replacing the
         // owned filename cannot silently turn it into an unguarded new destination.
         if (as && path !== owner.path) {
           const ownedPaths = get().documents.flatMap(doc => doc.path ? [doc.path] : [])
           canonical = await invoke<string>('canonical_document_path', { path, ownedPaths }) || path
         }
-        const latestOwner = find(snapshot.id)
-        if (!latestOwner || latestOwner.path !== owner.path || latestOwner.reloadCount !== owner.reloadCount) {
-          throw new Error('The document changed while preparing to save. Review it and try again.')
-        }
+        const latestOwner = requireSaveOwner()
         if (get().documents.some(d => d.id !== snapshot.id && d.path === canonical) || destinations.has(canonical)) {
           throw new Error('That file is already owned by another open tab. Activate that tab instead.')
         }
-        const expected = canonical === owner.path ? baseline(owner) : undefined
+        const expected = canonical === owner.path ? baseline(latestOwner) : undefined
         if (canonical === owner.path && expected === undefined) {
-          guarded = owner
+          guarded = latestOwner
           throw { diskState: 'unreadable' }
         }
         destinations.set(canonical, snapshot.id)
         reserved = true
-        guarded = expected === undefined ? undefined : owner
-        const result = await invoke<{path?: string, title?: string}>(guarded ? 'save_document' : 'save_document_as', {
-          id: snapshot.id, content: snapshot.content, path: canonical, ...(guarded ? { expected } : {}),
+        guarded = expected === undefined ? undefined : latestOwner
+        let destinationToken: string | undefined
+        if (!guarded && isTauri()) {
+          const destination = await invoke<{ exists: boolean, token: string }>('prepare_document_save_as', {
+            id: snapshot.id, path: canonical,
+          })
+          requireSaveOwner()
+          // Authorize the version prepared by native storage. The picker does
+          // not report which version its own overwrite prompt showed.
+          if (destination.exists) {
+            const approved = await confirm(`Replace the existing file “${canonical}”?`, {
+              title: 'Confirm Save As', kind: 'warning', okLabel: 'Replace', cancelLabel: 'Cancel',
+            })
+            if (!approved) return false
+            requireSaveOwner()
+          }
+          destinationToken = destination.token
+        }
+        const result = await invoke<{ path: string, title?: string, backupWarning?: string }>(guarded ? 'save_document' : 'save_document_as', {
+          id: snapshot.id, content: snapshot.content, path: canonical, backupGenerations,
+          ...(guarded ? { expected } : destinationToken ? { destinationToken } : {}),
         })
         if (get().documents.some(doc => doc.id !== snapshot.id && doc.path === canonical)) {
           throw new Error('Destination ownership changed while saving. The written file is retained and this buffer remains open.')
@@ -229,7 +249,7 @@ export const useAppStore = create<AppState>((set, get) => {
           conflictPath: undefined, diskContent: undefined, diskIssue: undefined, diskRevision: (latest.diskRevision ?? 0) + 1,
           savedContent: snapshot.content, unknownSavedBaseline: undefined, isDirty: latest.content !== snapshot.content,
         }))
-        return true
+        return { backupWarning: result?.backupWarning }
       } catch (error) {
         const diskState = (error as { diskState?: unknown } | null)?.diskState
         if (guarded && isDiskIssue(diskState)) {
@@ -246,7 +266,13 @@ export const useAppStore = create<AppState>((set, get) => {
     const pending = prior ? prior.then(run) : run()
     saving.set(snapshot.id, pending)
     void pending.finally(() => { if (saving.get(snapshot.id) === pending) saving.delete(snapshot.id) })
-    return pending
+    return pending.then(async result => {
+      if (!result) return false
+      const { backupWarning } = result
+      // Keep Close and Quit waiting for acknowledgement while recovery can checkpoint the committed Save.
+      if (backupWarning) await withDocumentDialog(() => showBackupWarning(backupWarning))
+      return true
+    })
   }
   const closeDocuments = async (ids: string[]): Promise<boolean> => {
     if (closing || get().windowBusy || ids.some(blockedBySourceEdit)) return false
@@ -390,11 +416,11 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!doc) return false
       return saveWithDialog(doc)
     },
-    saveDocumentAs: async (path, id = get().currentDocument?.id, snapshot) => {
+    saveDocumentAs: async (path, id = get().currentDocument?.id, snapshot, backupGenerations = get().config.backupGenerations) => {
       const doc = snapshot ?? get().documents.find(d => d.id === id)
-      return doc ? saveSnapshot(doc, path, true) : false
+      return doc ? saveSnapshot(doc, path, true, backupGenerations) : false
     },
-    saveToPath: (doc, path) => saveSnapshot(doc, path, false),
+    saveToPath: (doc, path, backupGenerations = get().config.backupGenerations) => saveSnapshot(doc, path, false, backupGenerations),
     refreshDocumentDisk: async (id, stopped = () => false) => {
       const captured = find(id)
       if (get().windowBusy || !captured?.path || saving.has(id) || reloading.has(id) || checking.has(id)) return
@@ -530,12 +556,21 @@ export function openDocumentWithDialog() {
 
 export function saveWithDialog(doc: Document, as = false): Promise<boolean> {
   if ((useAppStore.getState().windowBusy && !windowReviewingSaves) || blockedBySourceEdit(doc.id)) return Promise.resolve(false)
-  if (!as && doc.path) return useAppStore.getState().saveToPath(doc, doc.path)
+  const { backupGenerations, defaultDocumentFolder: folder } = useAppStore.getState().config
+  if (!as && doc.path) return useAppStore.getState().saveToPath(doc, doc.path, backupGenerations)
   return withDocumentDialog(async () => {
-    const folder = useAppStore.getState().config.defaultDocumentFolder
     const path = await save({ filters: [markdownFilter], ...(folder ? await dialogFolderOptions(folder) : {}) })
-    return !!path && await useAppStore.getState().saveDocumentAs(path, doc.id, doc)
+    return !!path && await useAppStore.getState().saveDocumentAs(path, doc.id, doc, backupGenerations)
   })
+}
+
+export async function showBackupWarning(warning: string) {
+  try {
+    // A Close or Quit Save must present the warning before its window can close.
+    await message(warning, { title: 'Document backups', kind: 'warning' })
+  } catch {
+    useAppStore.getState().setError(warning)
+  }
 }
 
 export async function saveCopyWithDialog(doc: Document): Promise<boolean> {

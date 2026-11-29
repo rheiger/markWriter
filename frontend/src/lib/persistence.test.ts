@@ -31,10 +31,10 @@ it('keeps local update choices through settings import, toolbar writes, recovery
     const choiceWrite = saveUpdateChoice('2.14.1', { kind: 'skip' })
     useAppStore.getState().updateConfig({ fontSize: 19 })
     await choiceWrite
-    const imported = parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { theme: 'dark' } })
+    const imported = parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { theme: 'dark', backupGenerations: 2 } })
     await applyPreferences({ ...useAppStore.getState().config, ...imported })
     await flushPreferences()
-    expect(preferencesOnDisk).toMatchObject({ config: { theme: 'dark' }, updateChoices: skipped })
+    expect(preferencesOnDisk).toMatchObject({ config: { theme: 'dark', backupGenerations: 2 }, updateChoices: skipped })
     expect(encodeSettingsProfile(useAppStore.getState().config)).not.toHaveProperty('updateChoices')
 
     await flushWorkspace()
@@ -48,7 +48,7 @@ it('keeps local update choices through settings import, toolbar writes, recovery
 
   useAppStore.setState({ updateChoices: {}, config: defaultConfig })
   await loadPreferences()
-  expect(useAppStore.getState()).toMatchObject({ config: { theme: 'dark' }, updateChoices: skipped })
+  expect(useAppStore.getState()).toMatchObject({ config: { theme: 'dark', backupGenerations: 2 }, updateChoices: skipped })
 })
 
 it('does not apply a failed choice in memory or block workspace recovery before retry', async () => {
@@ -243,10 +243,10 @@ it('accepts the newest cross-window preferences without echoing another windowâ€
   try {
     await vi.waitFor(() => expect(commit).toBeDefined())
     commit!({ id: 1, event: 'preferences-committed', payload: { version: 1, generation: 101,
-      config: { ...defaultConfig, defaultEditorMode: 'markdown' } } })
+      config: { ...defaultConfig, defaultEditorMode: 'markdown', backupGenerations: 4 } } })
     commit!({ id: 2, event: 'preferences-committed', payload: { version: 1, generation: 100, config: defaultConfig } })
     await flushPreferences()
-    expect(useAppStore.getState().config.defaultEditorMode).toBe('markdown')
+    expect(useAppStore.getState().config).toMatchObject({ defaultEditorMode: 'markdown', backupGenerations: 4 })
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'save_preferences')).toBe(false)
   } finally {
     stop()

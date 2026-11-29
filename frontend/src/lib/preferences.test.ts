@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultConfig, parsePreferences } from './preferences'
+import { defaultConfig, maxBackupGenerations, parsePreferences } from './preferences'
 
 describe('preferences schema', () => {
   it('defaults highlighting on and persists a validated view-only boolean', () => {
@@ -35,4 +35,16 @@ it('validates the optional default mode and keeps legacy WYSIWYG behavior', () =
   expect(parsePreferences({ version: 0 }).defaultEditorMode).toBe('wysiwyg')
   expect(parsePreferences({ version: 1, config: { defaultEditorMode: 'markdown' } }).defaultEditorMode).toBe('markdown')
   expect(() => parsePreferences({ version: 1, config: { defaultEditorMode: 'preview' } })).toThrow('defaultEditorMode')
+})
+
+it('migrates older profiles to backups off and accepts every supported generation count', () => {
+  expect(parsePreferences({ version: 1, config: { wordWrap: false } }))
+    .toMatchObject({ wordWrap: false, backupGenerations: 0 })
+  for (let count = 0; count <= maxBackupGenerations; count++) {
+    expect(parsePreferences({ version: 1, config: { backupGenerations: count } }).backupGenerations).toBe(count)
+  }
+})
+
+it.each([-1, 11, 2.5, '2', null, NaN])('rejects invalid stored backup retention %s', backupGenerations => {
+  expect(() => parsePreferences({ version: 1, config: { backupGenerations } })).toThrow('backupGenerations')
 })
