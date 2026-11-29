@@ -356,13 +356,14 @@ def serve_capture(guest, claimed, evidence, served, recognizer):
     served[capture_id] = proof
 
 
-def expect_provider(value, manifest):
+def expect_provider(value, manifest, job_id):
+    app = value.get("applicationPath") if isinstance(value, dict) else None
     require(isinstance(value, dict) and value.get("version") == manifest["version"] and
             value.get("appExecutableSha256") == manifest["binaryInspection"]["sha256"] and
             all(REVISION.fullmatch(str(value.get(field, ""))) for field in ("appCDHash", "providerCDHash")) and
             all(HEX.fullmatch(str(value.get(field, ""))) for field in ("providerExecutableSha256", "rendererSha256")) and
-            isinstance(value.get("providerPath"), str) and value["providerPath"].endswith(
-                "/MarkWriter.app/Contents/PlugIns/MarkWriterQuickLook.appex/Contents/MacOS/QuickLookPrototype"),
+            isinstance(app, str) and app.endswith(f"/Applications/MarkWriter SupportOS Job {job_id}/MarkWriter.app") and
+            value.get("providerPath") == app + "/Contents/PlugIns/MarkWriterQuickLook.appex/Contents/MacOS/QuickLookPrototype",
             "Guest did not report the exact reviewed installed app and provider identities")
 
 
@@ -386,10 +387,11 @@ def retain_guest_evidence(source, target):
 
 def verify_success(evidence, result, request, served, manifest, fixtures):
     require(result["packageSha256"] == request["packageSha256"] and
-            result["cleanup"].get("passed") is True and result.get("evidence") == "evidence" and
+            result["cleanup"].get("passed") is True and result["cleanup"].get("applicationDirectoryRemoved") is True and
+            result.get("evidence") == "evidence" and
             all(result.get(phase, {}).get("passed") is True for phase in ("offlineBefore", "offlineAfter")),
             "Receipt is missing exact package, offline or cleanup evidence")
-    expect_provider(result.get("provider"), manifest)
+    expect_provider(result.get("provider"), manifest, result["jobId"])
     finder_root = evidence / "evidence/finder"
     finder = read_json(finder_root / "result.json")
     cases = finder.get("cases", [])
@@ -489,14 +491,15 @@ def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures, r
 
 def validate_negative(result, stage, manifest):
     require(not result["passed"] and result.get("failureStage") == stage and
-            result.get("packageSha256") == manifest["asset"]["sha256"] and result["cleanup"].get("passed") is True,
+            result.get("packageSha256") == manifest["asset"]["sha256"] and result["cleanup"].get("passed") is True and
+            result["cleanup"].get("applicationDirectoryRemoved") is True,
             f"Expected a clean guest failure at {stage}")
     if stage == "digest":
         require("provider" not in result and "offlineBefore" not in result and
                 not any(case.get("passed") is True for case in result["cases"]),
                 "Bad digest ran past the pre-install verification")
     else:
-        expect_provider(result.get("provider"), manifest)
+        expect_provider(result.get("provider"), manifest, result["jobId"])
         require(result.get("failureReason") == "Timed out running /bin/sleep" and any(
             case.get("name") == "app-running-before-timeout" and case.get("passed") is True and
             type(case.get("pid")) is int and case["pid"] > 1 for case in result["cases"]),

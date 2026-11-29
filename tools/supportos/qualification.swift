@@ -57,35 +57,99 @@ private struct Job: Decodable {
 
 struct SupportOSInstall {
     let root: URL
-    var app: URL { root.appendingPathComponent("installed/MarkWriter.app", isDirectory: true) }
-    var appExecutable: URL { app.appendingPathComponent("Contents/MacOS/markwriter") }
-    var extensionBundle: URL { app.appendingPathComponent("Contents/PlugIns/MarkWriterQuickLook.appex") }
+    private let appName = "MarkWriter.app"
+    private let extensionPath = "Contents/PlugIns/MarkWriterQuickLook.appex"
+    private let executablePath = "Contents/MacOS/markwriter"
+    private let ownerName = ".supportos-install-owner"
+    private var applications: URL { supportOSBundlePath.deletingLastPathComponent() }
+    private var installationDirectory: URL {
+        applications.appendingPathComponent("MarkWriter SupportOS Job " + root.lastPathComponent, isDirectory: true)
+    }
+    var app: URL { installationDirectory.appendingPathComponent(appName, isDirectory: true) }
+    var appExecutable: URL { app.appendingPathComponent(executablePath) }
+    var extensionBundle: URL { app.appendingPathComponent(extensionPath) }
     var extensionExecutable: URL { extensionBundle.appendingPathComponent("Contents/MacOS/QuickLookPrototype") }
     var renderer: URL { extensionBundle.appendingPathComponent("Contents/Resources/quicklook-render.js") }
     var mounted: URL { root.appendingPathComponent("mount", isDirectory: true) }
     var package: URL { root.appendingPathComponent("package.dmg") }
 
+    private func requireLocalDirectory(_ directory: URL) throws {
+        try supportOSRequire(supportOSFileType(directory) == S_IFDIR &&
+                             directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().path,
+                             "Expected a real directory at " + directory.path)
+    }
+
+    private func readOwner(_ path: URL) throws -> Data {
+        let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        try supportOSRequire(fd >= 0, "Could not read private installation ownership")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        try supportOSRequire(fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_size == 36,
+                             "Invalid private installation ownership file")
+        let token = try handle.read(upToCount: 37) ?? Data()
+        try supportOSRequire(token.count == 36 && UUID(uuidString: String(decoding: token, as: UTF8.self)) != nil,
+                             "Invalid private installation ownership token")
+        return token
+    }
+
+    private func requireOwnedInstallation() throws {
+        try requireLocalDirectory(root)
+        try requireLocalDirectory(applications)
+        try requireLocalDirectory(installationDirectory)
+        let expected = try readOwner(root.appendingPathComponent(ownerName))
+        let found = try readOwner(installationDirectory.appendingPathComponent(ownerName))
+        try supportOSRequire(expected == found, "Applications directory ownership does not match this job")
+        let entries = try fm.contentsOfDirectory(atPath: installationDirectory.path)
+        try supportOSRequire(Set(entries).isSubset(of: [ownerName, appName]),
+                             "Applications directory contains files outside this job")
+        if supportOSFileType(app) != nil { try requireLocalDirectory(app) }
+    }
+
+    private func moveOwnedDirectory(from source: URL, to destination: URL) throws {
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            let status = errno
+            throw SupportOSError("Could not move the owned installation to " + destination.path + ": " +
+                                 String(cString: strerror(status)))
+        }
+    }
+
     func install(into evidence: URL, expectedVersion: String, expectedExecutable: String) throws -> [String: Any] {
+        try requireLocalDirectory(root)
+        try requireLocalDirectory(applications)
+        try supportOSRequire(supportOSFileType(installationDirectory) == nil, "The job Applications directory already exists")
+        let stage = root.appendingPathComponent("staged-installation", isDirectory: true)
+        let stagedApp = stage.appendingPathComponent(appName, isDirectory: true)
+        let stagedExtension = stagedApp.appendingPathComponent(extensionPath, isDirectory: true)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let token = Data(UUID().uuidString.utf8)
+        try token.write(to: root.appendingPathComponent(ownerName), options: .withoutOverwriting)
+        try token.write(to: stage.appendingPathComponent(ownerName), options: .withoutOverwriting)
         _ = try supportOSRun("/usr/bin/hdiutil", ["verify", package.path], seconds: 60)
         try supportOSLocalDirectory(mounted)
-        try supportOSLocalDirectory(app.deletingLastPathComponent())
         _ = try supportOSRun("/usr/bin/hdiutil", ["attach", package.path, "-readonly", "-nobrowse",
                                                 "-mountpoint", mounted.path], seconds: 45)
         let mountedApp = mounted.appendingPathComponent("MarkWriter.app", isDirectory: true)
         try supportOSRequire(supportOSFileType(mountedApp) == S_IFDIR, "DMG does not contain a regular MarkWriter app bundle")
-        _ = try supportOSRun("/usr/bin/ditto", [mountedApp.path, app.path], seconds: 30)
+        _ = try supportOSRun("/usr/bin/ditto", [mountedApp.path, stagedApp.path], seconds: 30)
         _ = try supportOSRun("/usr/bin/hdiutil", ["detach", mounted.path], seconds: 25)
-        let appCode = try supportOSCodeDetails(app, identifier: identifier)
-        let extensionCode = try supportOSCodeDetails(extensionBundle, identifier: extensionIdentifier)
-        guard let version = Bundle(url: app)?.infoDictionary?["CFBundleShortVersionString"] as? String,
-            version == Bundle(url: extensionBundle)?.infoDictionary?["CFBundleShortVersionString"] as? String else {
+        try requireLocalDirectory(stagedApp)
+        try requireLocalDirectory(stagedExtension)
+        let appCode = try supportOSCodeDetails(stagedApp, identifier: identifier)
+        let extensionCode = try supportOSCodeDetails(stagedExtension, identifier: extensionIdentifier)
+        guard let version = Bundle(url: stagedApp)?.infoDictionary?["CFBundleShortVersionString"] as? String,
+            version == Bundle(url: stagedExtension)?.infoDictionary?["CFBundleShortVersionString"] as? String else {
             throw SupportOSError("App and extension bundle versions differ")
         }
-        let appExecutableHash = try supportOSSHA256(appExecutable)
+        let appExecutableHash = try supportOSSHA256(stagedApp.appendingPathComponent(executablePath))
         try supportOSRequire(version == expectedVersion && appExecutableHash == expectedExecutable,
                              "Installed app version or executable does not match the reviewed hosted manifest")
         try appCode.write(to: evidence.appendingPathComponent("app-signature.txt"), atomically: true, encoding: .utf8)
         try extensionCode.write(to: evidence.appendingPathComponent("provider-signature.txt"), atomically: true, encoding: .utf8)
+        // The ownership token arrives with the sealed bundle in one move. An
+        // interrupted job can recover it without adopting a pre-existing folder.
+        try moveOwnedDirectory(from: stage, to: installationDirectory)
+        try requireOwnedInstallation()
         _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
         _ = try supportOSRun("/usr/bin/pluginkit", ["-a", extensionBundle.path], seconds: 20)
         var attempts: [[String: Any]] = []
@@ -111,6 +175,7 @@ struct SupportOSInstall {
         try supportOSRequire(found, "PlugInKit did not report the exact installed provider within five seconds")
         return [
             "version": version,
+            "applicationPath": app.path,
             "appCDHash": try supportOSCodeHash(appCode),
             "appExecutableSha256": appExecutableHash,
             "appImageUUID": try supportOSArm64ImageUUID(appExecutable),
@@ -149,7 +214,17 @@ struct SupportOSInstall {
                 Thread.sleep(forTimeInterval: 0.1)
             }
         }
-        if supportOSFileType(app) == S_IFDIR {
+        var ownsApplicationDirectory = false
+        var applicationDirectoryRemoved = false
+        check("Applications directory ownership") {
+            try requireLocalDirectory(applications)
+            applicationDirectoryRemoved = supportOSFileType(installationDirectory) == nil
+            if !applicationDirectoryRemoved {
+                try requireOwnedInstallation()
+                ownsApplicationDirectory = true
+            }
+        }
+        if ownsApplicationDirectory {
             check("application termination") {
                 for pid in try supportOSPids(executable: appExecutable) {
                     if let process = SupportOSProcessIdentity(pid: pid), process.path == appExecutable.path {
@@ -173,6 +248,16 @@ struct SupportOSInstall {
                 }
                 try supportOSRequire(tryPidsAreEmpty(extensionExecutable), "Provider process remains")
             }
+            if errors.isEmpty {
+                check("Applications directory removal") {
+                    try requireOwnedInstallation()
+                    // Retire atomically so interrupted deletion cannot remove
+                    // the ownership marker while the bundle remains installed.
+                    let retired = root.appendingPathComponent("retired-installation", isDirectory: true)
+                    try moveOwnedDirectory(from: installationDirectory, to: retired)
+                    applicationDirectoryRemoved = supportOSFileType(installationDirectory) == nil
+                }
+            }
         }
         var info = statfs()
         let mountActive = statfs(mounted.path, &info) == 0 && withUnsafeBytes(of: &info.f_mntonname) { bytes in
@@ -181,10 +266,14 @@ struct SupportOSInstall {
         if mountActive {
             check("DMG detach") { _ = try supportOSRun("/usr/bin/hdiutil", ["detach", mounted.path], seconds: 25) }
         }
-        if !errors.contains(where: { $0.hasPrefix("DMG detach:") }) && supportOSFileType(root) == S_IFDIR {
-            check("guest-local scratch removal") { try fm.removeItem(at: root) }
+        if errors.isEmpty && supportOSFileType(root) != nil {
+            check("guest-local scratch removal") {
+                try requireLocalDirectory(root)
+                try fm.removeItem(at: root)
+            }
         }
-        return ["passed": errors.isEmpty && supportOSFileType(root) == nil, "errors": errors]
+        return ["passed": errors.isEmpty && supportOSFileType(root) == nil && applicationDirectoryRemoved,
+                "applicationDirectoryRemoved": applicationDirectoryRemoved, "errors": errors]
     }
 
     private func tryPidsAreEmpty(_ executable: URL) -> Bool {
@@ -401,6 +490,57 @@ struct SupportOSQualification {
                 }
                 throw SupportOSError("Timeout injection did not reach the guest command deadline")
             }
+            stage = "initial-activation"
+            let activationProfile = installed.root.appendingPathComponent("activation-profile", isDirectory: true)
+            let activationFixture = installed.root.appendingPathComponent("application-activation.md")
+            let activationMarkdown = "# Installed MarkWriter activation\n"
+            try Data(activationMarkdown.utf8).write(to: activationFixture, options: .withoutOverwriting)
+            let application = try installed.launch(profile: activationProfile)
+            try supportOSVerifyProcess(application, executable: installed.appExecutable, codeHash: appHash)
+            let accessibility = AXUIElementCreateApplication(application.pid)
+            _ = AXUIElementSetMessagingTimeout(accessibility, 0.5)
+            func attribute(_ key: String) -> CFTypeRef? {
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(accessibility, key as CFString, &value) == .success else { return nil }
+                return value
+            }
+            let windowDeadline = ProcessInfo.processInfo.systemUptime + 20
+            var ready = false
+            repeat {
+                let windows = attribute(kAXWindowsAttribute) as? [AXUIElement] ?? []
+                ready = NSRunningApplication(processIdentifier: application.pid)?.isFinishedLaunching == true &&
+                    (attribute(kAXMainWindowAttribute) != nil || !windows.isEmpty) &&
+                    attribute(kAXMenuBarAttribute) != nil
+                if !ready { try await Task.sleep(for: .milliseconds(100)) }
+            } while !ready && ProcessInfo.processInfo.systemUptime < windowDeadline &&
+                    SupportOSProcessIdentity(pid: application.pid) == application
+            try supportOSRequire(ready, "The installed app did not expose its editor window and native menu")
+            try supportOSVerifyProcess(application, executable: installed.appExecutable, codeHash: appHash)
+            _ = try supportOSRun("/usr/bin/open", ["-a", installed.app.path, activationFixture.path], seconds: 15)
+            let workspace = activationProfile.appendingPathComponent("workspace.json")
+            let activationDeadline = ProcessInfo.processInfo.systemUptime + 20
+            var opened = false
+            repeat {
+                if (try? supportOSRegularInput(workspace, limit: 256 * 1024)) != nil,
+                   let bytes = try? Data(contentsOf: workspace),
+                   let state = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                   let documents = state["documents"] as? [[String: Any]] {
+                    opened = documents.contains {
+                        $0["path"] as? String == activationFixture.path &&
+                        $0["content"] as? String == activationMarkdown &&
+                        $0["savedContent"] as? String == activationMarkdown && $0["isDirty"] as? Bool == false
+                    }
+                }
+                if !opened { try await Task.sleep(for: .milliseconds(100)) }
+            } while !opened && ProcessInfo.processInfo.systemUptime < activationDeadline &&
+                    SupportOSProcessIdentity(pid: application.pid) == application
+            try supportOSRequire(opened &&
+                                 (try supportOSPids(executable: installed.appExecutable)) == [application.pid],
+                                 "The verified installed app did not open the isolated Launch Services fixture")
+            try supportOSStop(application)
+            try supportOSRequire(try supportOSPids(executable: installed.appExecutable).isEmpty,
+                                 "The installed editor remained running before the cold Finder case")
+            cases.append(["name": "installed-app-activated-and-closed", "passed": true, "pid": application.pid])
             stage = "finder"
             try await runSupportOSFinder(installed: installed, fixtures: fixtures, evidence: evidence,
                                          appHash: appHash, providerHash: providerHash, imageUUID: imageUUID,
