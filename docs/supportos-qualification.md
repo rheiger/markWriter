@@ -1,54 +1,57 @@
 # Offline SupportOS release qualification
 
-SupportOS is an Apple silicon macOS VM with an automatic desktop login. Its VirtioFS share `/Volumes/My Shared Files/markWriter/` maps to the primary MarkWriter checkout on the host. The host CLI uses the primary checkout's ignored `release-assets/pi-2.24/supportos/` spool even when invoked from a linked worktree. The guest helper reads fixed job data from the spool and runs the qualification from its own cache directory.
+Run the exact reviewed Apple silicon macOS DMG in a dedicated offline UTM guest with an automatically logged-in test account. The host verifies the hosted package before boot. The guest performs the native editor, HTML export, Finder and source-fidelity checks with a disposable profile. Both sides retain bounded evidence.
 
 ## One-time setup
 
-1. Power down SupportOS and edit that VM in UTM. Remove its network device and leave the writable MarkWriter directory sharing device in place. Start SupportOS and confirm its normal Aqua desktop login. Apple's Virtualization framework uses a distinct device for VirtioFS, so the share can remain available when the emulated network device is absent. [UTM macOS guest support](https://docs.getutm.app/guest-support/macos/) · [Apple Virtualization shared directory device](https://developer.apple.com/documentation/virtualization/vzvirtiofilesystemdeviceconfiguration/)
-2. On the arm64 host, build from the reviewed integration commit containing both the SupportOS and installed app/export drivers. Set `bootstrap` to the absolute path under the primary checkout's ignored spool.
+1. Install stable UTM v5.0.9-2 (5.0.9, build 132) or a stable successor with Apple-VM input and capture. Back up the powered-off SupportOS VM. Use a dedicated copy or a new synthetic macOS guest. Remove every network adapter. Keep one writable VirtioFS directory named `MarkWriterSupportOS`. Share that directory alone. The guest path must be `/Volumes/My Shared Files/MarkWriterSupportOS`. Enable automatic login only for the guest test account. Use an English-language guest desktop for the native shutdown dialog guard. Record the VM UUID and name as shown by `/Applications/UTM.app/Contents/MacOS/utmctl list`.
+2. On the arm64 host, confirm `xcrun --find swiftc` works. Build the helper from its independently reviewed commit. Set `$spool` to the absolute path of the dedicated shared directory.
 
    ```sh
-   tools/supportos/build-helper.sh "$bootstrap"
+   tools/supportos/build-helper.sh "$spool/bootstrap"
    ```
 
-3. Record the displayed `CDHash` alongside `source-revision.txt` and `fixture-hashes.txt`. In the SupportOS desktop Terminal, run the installer with the recorded CDHash.
+   Record the resulting bundle path, identifier `com.markwriter.supportos-qualification`, `source-revision.txt`, `helper-sha256.txt`, `fixture-hashes.txt` and CDHash from `helper-signature.txt`. Keep this exact kit for candidate and tag runs.
+3. Start the test guest for setup. From its logged-in desktop, install the reviewed CDHash.
 
    ```sh
-   bash '/Volumes/My Shared Files/markWriter/release-assets/pi-2.24/supportos/bootstrap/install-guest.sh' REVIEWED_HELPER_CDHASH
+   bash '/Volumes/My Shared Files/MarkWriterSupportOS/bootstrap/install-guest.sh' REVIEWED_HELPER_CDHASH
    ```
 
-4. In the guest's System Settings under Privacy & Security, add and enable `~/Applications/MarkWriter SupportOS Qualification.app` in **Accessibility** and **Screen & System Audio Recording**. The first grant permits AX queries and synthetic input. The second permits capturing the actual Finder preview window. The installed helper uses its own signed code for both operations.
-5. From the host, check the installed helper, permissions, and boot session. The first receipt after login can take several seconds.
+   The installer verifies the bundle seal and identity and installs to `~/Applications/MarkWriter SupportOS Qualification.app`. If replacing a previously reviewed kit, unload its LaunchAgent and move the existing bundle aside in the guest before running the installer. A changed CDHash can require reauthorizing the bundle.
+4. In the guest's System Settings, enable **Accessibility** for the installed helper. The preflight checks both Accessibility and event posting. Enable guest **Screen & System Audio Recording** only for the explicit guest capture fallback. On the Mac, Apple Events come from the host's `/usr/bin/osascript` launcher. If macOS prompts for Automation permission, allow its requesting host app to control UTM in that GUI session.
+5. From the host, check the fresh helper receipt, exact UTM registry share and guest permissions. Make sure the UTM display window is open. Then shut the test VM down before invoking a qualification.
 
    ```sh
-   python3 tools/supportos/qualify.py preflight --helper-cdhash REVIEWED_HELPER_CDHASH
+   python3 tools/supportos/qualify.py preflight --spool "$spool" \
+     --vm-uuid "$vm_uuid" --vm-name "$vm_name" --helper-cdhash "$helper_cdhash"
    ```
 
-The guest-only setup uses the existing GUI account without administrator access. The helper is ad hoc signed and sealed with the fixed identifier `com.markwriter.supportos-qualification`. Its CDHash and fixture hashes bind the executable and reviewed synthetic inputs. Retain this exact helper for repeated tests. To install a changed helper after review, unload the old LaunchAgent and move the existing helper bundle aside in the guest first. A changed code identity can require refreshing the two guest grants.
+The host needs a logged-in GUI session with UTM available and its virtual display window open. The driver uses a job-scoped wake assertion and does not change sleep settings. On the feasibility host, UTM 5.0.9 build 132 returned current guest pixels and accepted VM-directed input while the logged-in session was locked. Keep experimental coverage and complete qualification results distinct in the evidence. Run the driver on a maintainer-controlled Mac with exact reviewed artifacts from GitHub-hosted workflows. [UTM scripting dictionary](https://github.com/utmapp/UTM/blob/v5.0.9-2/Scripting/UTM.sdef) · [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
 
 ## One host invocation per run
 
-Get the exact sealed arm64 DMG and independently verify its SHA-256 from the reviewed package evidence. Then run the offline qualification from the host.
-
-The workspace operator is the trusted writer of the shared spool. Supply the digest from independently reviewed package evidence. The ad hoc seals verify the app and extension integrity and bundle identities. The spool relies on the operator and the isolated guest for receipt provenance.
+Download the exact arm64 DMG and `macos-arm64.manifest.json` from the reviewed GitHub Actions run. Supply the independently reviewed source SHA and a new evidence directory outside the writable spool.
 
 ```sh
-python3 tools/supportos/qualify.py run "$dmg" "$reviewed_dmg_sha256" \
-  --helper-cdhash "$reviewed_helper_cdhash"
+python3 tools/supportos/qualify.py run "$dmg" "$mac_manifest" \
+  --source "$reviewed_commit" --spool "$spool" \
+  --vm-uuid "$vm_uuid" --vm-name "$vm_name" --helper-cdhash "$helper_cdhash" \
+  --evidence-dir "$evidence"
 ```
 
-For a fresh-boot gate, record a preflight boot UUID before shutting down the VM. Submit the command with `--different-boot "$earlier_boot_uuid"` and start the VM normally. The helper launches on GUI login and processes the staged job on its own. The host verifies the distinct boot UUID in the receipt. You can stage the request while the VM is stopped.
+The driver checks the VM UUID, name, Apple backend, zero virtual network adapters, and exact scoped share. It checks the DMG basename, length and SHA-256 against the hosted manifest before starting the VM. A fresh boot UUID and a new guest preflight prove GUI and VirtioFS readiness. The default capture uses UTM for a bounded PNG from the owned display. The helper verifies the owned Finder Quick Look window via Accessibility. The host recognizes the case-specific fixture marker in that window's crop before returning the frame. The helper checks the same crop and retains the frame hash, and the host compares both records. `--capture guest` uses the same pinned helper's Screen Recording path for Finder captures. Both paths still require a working UTM display for host readiness and guarded graceful shutdown.
 
-To qualify failure recovery on the same reviewed DMG, substitute `verify-recovery` for `run`. The host requires an intentional digest failure before any install, an intentional failure after registering and launching an isolated app, and then a complete successful job. The two negative receipts must show cleanup.
+Use `--fidelity-variant crlf` to vary the approved input on a second cold boot under the same helper identity. The host stages the two tracked files in `tools/fixtures/source-fidelity/` and both sides check their fixed digests. The helper generates the requested LF or CRLF variant. If running from the helper's standalone review branch before the fixture change is merged, point `--fixture-dir` at that reviewed fixture directory. Use `--different-boot` to require a boot UUID distinct from a particular earlier receipt. The driver also checks the VM's prior preflight boot UUID when available.
 
-Each invocation returns the bounded JSON receipt path, protocol result and exit status. Lookup by job UUID under `completed/`. Retain the evidence directory with the receipt. A host wait that expires leaves the request and any eventual receipt available under its printed job UUID.
+Substitute `verify-recovery` for `run` to require three consecutive requests during a single boot. The first supplies an intentionally incorrect digest and must fail before installation. The second runs an intentional bounded command timeout while the exact installed app is live and must remove the app, registration, mount and work files. The third must qualify successfully, including a controlled Finder renderer timeout, verified watchdog resume, and the next successful request from the expected provider. A release candidate still needs two complete cold-start qualifications and a separate run on the tagged artifact.
 
 ## Evidence and cleanup
 
-- The job schema contains the UUID, protocol version, expected package digest and one of two fixed modes. The guest copies and hashes that DMG from a regular-file descriptor in private scratch space. It validates the disk image, read-only mounts, extracts and verifies the arm64 app and extension, records package identities, and registers the temporary copy without changing the default app.
-- The guest proves that public IPv4 and IPv6 addresses have no applicable route and that bounded direct literal-address network probes fail, both before and after the positive qualification. An atomic receipt returned through the share proves the writable VirtioFS path survived isolation.
-- Finder evidence includes app-closed cold and warm requests, rejected source, mixed diagrams and the four-slot limit, the aggregate budget, app-open rendering, controlled timeout, and the next successful request. Each case retains accessibility, a window screenshot, provider logs, and a receipt with the exact live provider identity and renderer versus desktop accessibility timing. The independent watchdog starts in its own session and acknowledges readiness before the helper pauses the exact verified provider. It checks the process lifetime again before resuming it.
-- The installed application driver exercises the ordinary editor and native HTML export, and retains the generated HTML and static verification. Direct packaged WebKit evidence and exact edge assertions come from the hosted package lane.
-- The helper cleans the temporary app and provider processes, registration, mount and local job files before reporting its result. It checks for interrupted requests on later launches. The LaunchAgent serializes jobs with a guest-local lock and handles one queue entry at a time. Logs and artifacts are capped at 48 MiB and 200 entries per job.
+- Each invocation records its host receipt, exact package manifest, fresh guest preflight, boot UUID, per-job receipts and diagnostic frames. Guest results and artifacts are copied outside the share. The host leaves the VM stopped after observing graceful shutdown. It clicks the confirmation at most once, after identifying the centered native shutdown prompt and its four aligned buttons in a fresh owned UTM capture. The receipt records rejected frames and elapsed time within the 50-second shutdown window.
+- The guest checks public IPv4 and IPv6 routing and connectivity before and after the positive run. It verifies strict app and extension seals, the arm64 app and provider binaries, and the hosted app version and executable hash. The verified bundle moves atomically to a new owned directory under the guest account’s `~/Applications` so Finder can select its extension. The helper opens a disposable document through Launch Services, verifies the package received it, then stops the app before the cold Finder case. Each Finder case asserts the live provider identity and keeps its native renderer and Accessibility evidence.
+- The editor driver runs the installed app and its native HTML export. It opens the exact source-fidelity fixture in WYSIWYG, enters `Edited ` at the start, invokes native Save once and retains expected and actual bytes and a comparison receipt. It preserves the earlier source edit, tabs, undo/redo and reopen checks.
+- A failed run keeps bounded diagnostics. The host will cancel its unclaimed requests and the helper uses its fixed local lock, cleanup and watchdog to recover interrupted work. The helper deregisters the exact app and provider, checks their processes are gone, and moves the owned Applications directory back into private scratch before removing it. A request left claimed after an interrupted shutdown is cleaned on the next guest boot before the host submits another. A stale unclaimed request blocks startup until reviewed so an earlier request is never replayed implicitly.
+- If a failure prevents graceful shutdown, inspect the host receipt and retained frames and check the dedicated VM before another run. The driver does not issue a force stop. Guest launch errors are recorded in `~/Library/Caches/com.markwriter.supportos-qualification/helper.log`.
 
-For diagnosis, consult `~/Library/Caches/com.markwriter.supportos-qualification/helper.log` in SupportOS. A pass requires the full receipt, cleanup, and all applicable cases. The preflight receipt establishes the GUI helper's identity and permission readiness.
+For release evidence, record the exact candidate and tag build links, source revisions, DMG SHA-256 values, helper identity, two different cold boot IDs, fixture variants, native saved-byte receipts and shutdown results.

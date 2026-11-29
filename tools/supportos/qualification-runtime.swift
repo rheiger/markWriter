@@ -5,8 +5,8 @@ import Foundation
 import Security
 
 let supportOSID = "com.markwriter.supportos-qualification"
-let supportOSShare = URL(fileURLWithPath: "/Volumes/My Shared Files/markWriter", isDirectory: true)
-let supportOSSpool = supportOSShare.appendingPathComponent("release-assets/pi-2.24/supportos", isDirectory: true)
+let supportOSShare = URL(fileURLWithPath: "/Volumes/My Shared Files/MarkWriterSupportOS", isDirectory: true)
+let supportOSSpool = supportOSShare
 let supportOSCache = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Caches/" + supportOSID, isDirectory: true)
 let supportOSRegistration = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

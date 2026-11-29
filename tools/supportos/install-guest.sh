@@ -7,7 +7,7 @@ if [[ $# != 1 || ! $1 =~ ^[a-f0-9]{40}$ ]]; then
   exit 2
 fi
 if [[ $(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null) != 1 ||
-      ! -d '/Volumes/My Shared Files/markWriter/release-assets/pi-2.24/supportos' ||
+      ! -d '/Volumes/My Shared Files/MarkWriterSupportOS' ||
       $(/usr/bin/stat -f '%Su' /dev/console) != "$(/usr/bin/id -un)" ]]; then
   echo "Run this installer from the logged-in SupportOS desktop." >&2
   exit 1
@@ -48,5 +48,5 @@ if ! /bin/launchctl print "$domain/$label" >/dev/null 2>&1; then
   /bin/launchctl bootstrap "$domain" "$agent"
 fi
 printf '%s\n' "Installed and verified helper CDHash $1 at $app"
-printf '%s\n' "In SupportOS System Settings, enable Accessibility and Screen Recording for this app."
-printf '%s\n' "The GUI LaunchAgent retries every five seconds. Read preflight.json on the host to confirm both grants."
+printf '%s\n' "In SupportOS System Settings, enable Accessibility for this app. Enable Screen Recording only when the chosen capture mode is guest."
+printf '%s\n' "The GUI LaunchAgent retries every five seconds. Read preflight.json on the host to confirm the required grants."

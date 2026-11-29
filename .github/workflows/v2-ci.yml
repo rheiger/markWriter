@@ -119,6 +119,7 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
       - name: Build desktop executable with embedded frontend
+        id: desktop-build
         working-directory: src-tauri
         run: node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle --ci
       - name: Build isolated application acceptance binary
@@ -161,7 +162,9 @@ jobs:
         shell: pwsh
         run: ./tools/diagnose-windows-loader.ps1
       - name: Save native build cache
-        if: always() && steps.cargo-cache.outputs.cache-primary-key != '' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: >-
+          ${{ !cancelled() && steps.desktop-build.outcome == 'success' &&
+          steps.cargo-cache.outputs.cache-primary-key != '' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
