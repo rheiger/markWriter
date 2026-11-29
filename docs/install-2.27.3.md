@@ -57,9 +57,11 @@ MarkWriter keeps backups in a per-user data directory.
 
 A recovery warning can appear after an interrupted Save. If a pending
 transaction cannot be resolved because the original changed, keep the history
-folder, the original and any unsaved draft. The `pending.json` record identifies
-the staged preimage in its `preimage` entry. If that file is present, make a
-separate verified copy before proceeding. You can continue a draft using
+folder, the original and any unsaved draft. In `pending.json`, look for
+`preimage.file` and verify its bytes against `preimage.sha256`. If that file
+is absent, `staged_preimage` identifies the temporary file that may still
+contain those bytes. Copy the verified file to a fresh path before proceeding.
+You can continue a draft using
 **Save As** to a fresh path while reviewing the affected history. If you need
 to resume rotation at the original path after securing those copies, quit
 MarkWriter and move the entire affected history subfolder to a fresh archive
