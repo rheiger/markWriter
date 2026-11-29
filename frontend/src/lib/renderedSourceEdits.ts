@@ -101,9 +101,31 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
   if (top.isTextblock) leaves.push(top)
   else top.descendants(node => { if (node.isTextblock) leaves.push(node) })
   const text = $from.parent.textBetween(0, $from.parent.content.size, '', '\n')
-  const positions = wysiwygInlinePositions(source.slice(range.from, range.to), leaves.indexOf($from.parent), leaves.length, text)
-  if (!positions) return undefined
+  const projection = wysiwygInlinePositions(source.slice(range.from, range.to), leaves.indexOf($from.parent), leaves.length, text)
+  if (!projection) return undefined
+  const { positions, collapsedSpaces } = projection
   const left = $from.parentOffset, right = $to.parentOffset
+  let inserted = ''
+  if (step instanceof ReplaceStep) {
+    if (step.slice.openStart || step.slice.openEnd) return undefined
+    let onlyText = true
+    step.slice.content.forEach(node => {
+      onlyText &&= node.isText
+      inserted += node.text ?? ''
+    })
+    if (!onlyText) return undefined
+
+    // Editing a strict subset of identical spaces has a unique byte result
+    // even if a rendered boundary in the run cannot be restored precisely.
+    if (/^ *$/.test(inserted)) {
+      const run = collapsedSpaces.find(run => left >= run.first && right <= run.last &&
+        (left > run.first || right < run.last))
+      if (run) {
+        const from = range.from + run.from + left - run.first
+        return { from, to: from + right - left, text: inserted }
+      }
+    }
+  }
   const first = positions[left]?.from, previous = positions[left - 1]?.to
   const rawStart = first !== undefined && first >= 0 ? first : previous
   const rawEnd = left === right ? rawStart : positions[right - 1]?.to
@@ -122,13 +144,6 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
     if (!prior || at < 0 || next.indexOf(prior, at + 1) >= 0 || prior === next) return undefined
     return { from, to, text: next.slice(0, at) + source.slice(from, to) + next.slice(at + prior.length) }
   }
-  if (step.slice.openStart || step.slice.openEnd) return undefined
-  let inserted = '', onlyText = true
-  step.slice.content.forEach(node => {
-    onlyText &&= node.isText
-    inserted += node.text ?? ''
-  })
-  if (!onlyText) return undefined
   return { from, to, text: escapeWysiwygText(inserted) }
 }
 
@@ -192,9 +207,26 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
   for (const anchor of unchangedNodes(represented, after)) {
     const removed = represented.slice(old, anchor.old)
     const inserted = after.slice(next, anchor.next)
+    const removingEnd = old > 0 && anchor.old === represented.length && anchor.next === after.length &&
+      inserted.every(node => node.type.name === 'paragraph' && node.content.size === 0)
+    const sourceRange = (index: number) => {
+      const range = blocks[index]
+      if (!removingEnd) return range
+      // The separator before a deleted terminal block no longer separates
+      // rendered content. Preserve the original trailing bytes and any source
+      // definitions in that gap, dropping only its terminal separator.
+      const previousEnd = blocks[index - 1].to
+      let separator = range.from
+      for (let offset = range.from - 1; offset >= previousEnd; offset--) {
+        const byte = source[offset]
+        if (byte === '\n' || byte === '\r') separator = offset
+        else if (byte !== ' ' && byte !== '\t') break
+      }
+      return { ...range, from: separator }
+    }
     if (removed.length === inserted.length) {
       for (const [index, node] of removed.entries()) {
-        const range = blocks[old + index]
+        const range = sourceRange(old + index)
         const text = convertNewlines(serialize([inserted[index]], schema), ending)
         const prior = convertNewlines(serialize([node], schema), ending)
         splices.push({ ...range, text })
@@ -206,7 +238,7 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
         // Apply the replacement to the first block and remove the remainder
         // individually to leave any non-rendering source between them alone.
         for (let index = old; index < anchor.old; index++) {
-          const splice = { ...blocks[index], text: index === old ? text : '' }
+          const splice = { ...sourceRange(index), text: index === old ? text : '' }
           splices.push(splice)
           exact.push(splice)
         }
