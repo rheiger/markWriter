@@ -397,13 +397,14 @@ private func closeFinderFolder(_ window: AXUIElement, application: AXUIElement, 
 
 @MainActor
 private func captureOwnedFinderFailure(_ application: AXUIElement, finder: NSRunningApplication,
-                                       filename: String, directory: URL) async {
+                                       filename: String, directory: URL, capture: SupportOSCaptureMode, claimed: URL) async {
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     while ProcessInfo.processInfo.systemUptime < deadline {
         if let window = try? quickLookWindow(application), ownsFinderPreview(window, filename: filename) {
             try? supportOSJSON(finderTree(window), to: directory.appendingPathComponent("failure-accessibility.json"))
             try? await finderScreenshot(window: window, pid: finder.processIdentifier,
-                                        filename: filename, to: directory.appendingPathComponent("failure-preview.png"))
+                                        filename: filename, to: directory.appendingPathComponent("failure-preview.png"),
+                                        capture: capture, claimed: claimed)
             return
         }
         try? await Task.sleep(for: .milliseconds(50))
@@ -450,9 +451,16 @@ private func settleFinderPreview(_ window: AXUIElement, application: AXUIElement
 }
 
 @MainActor
-private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String, to path: URL) async throws {
+private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String, to path: URL,
+                              capture: SupportOSCaptureMode, claimed: URL) async throws {
     try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look no longer shows the job fixture")
     guard let target = finderBounds(window) else { throw SupportOSError("Finder preview accessibility bounds are missing") }
+    if capture == .utm {
+        try await supportOSUTMCapture(claimed: claimed, bounds: target, filename: filename, to: path)
+        try supportOSRequire(ownsFinderPreview(window, filename: filename) && finderBounds(window) == target,
+                             "Quick Look window changed during the UTM capture")
+        return
+    }
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     let matches = content.windows.filter { candidate in
         let bounds = candidate.frame
@@ -545,7 +553,8 @@ func supportOSResumeWatchdog(_ arguments: [String]) throws {
 
 @MainActor
 func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: URL,
-                        appHash: String, providerHash: String, imageUUID: String) async throws {
+                        appHash: String, providerHash: String, imageUUID: String,
+                        capture: SupportOSCaptureMode, claimed: URL) async throws {
     let results = evidence.appendingPathComponent("finder", isDirectory: true)
     let work = installed.root.appendingPathComponent("Finder fixtures " + installed.root.lastPathComponent, isDirectory: true)
     try supportOSLocalDirectory(results)
@@ -613,7 +622,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
                 let pids = try supportOSPids(executable: installed.appExecutable)
                 try supportOSRequire(pids.isEmpty, "Installed app was running during a closed-app Finder case")
             }
-            let filename = fixture.name + "-" + installed.root.lastPathComponent + ".md"
+            let filename = "mw-" + installed.root.lastPathComponent.prefix(8) + "-" + fixture.name + ".md"
             let file = work.appendingPathComponent(filename)
             try Data(fixture.markdown.utf8).write(to: file, options: .withoutOverwriting)
             let caseEvidence = results.appendingPathComponent(fixture.name, isDirectory: true)
@@ -622,7 +631,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
                 let report = try await runFinderCase(fixture, file: file, application: application, finder: finder,
                     window: ownedWindow, installed: installed, directory: caseEvidence,
                     providerHash: providerHash, imageUUID: imageUUID,
-                    app: app, previousPID: previousPID)
+                    app: app, previousPID: previousPID, capture: capture, claimed: claimed)
                 previousPID = report["pid"] as? pid_t
                 try supportOSJSON(report, to: caseEvidence.appendingPathComponent("result.json"))
                 reports.append(report)
@@ -652,7 +661,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
 private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXUIElement,
                            finder: NSRunningApplication, window: AXUIElement, installed: SupportOSInstall, directory: URL,
                            providerHash: String, imageUUID: String, app: SupportOSProcessIdentity?,
-                           previousPID: pid_t?) async throws -> [String: Any] {
+                           previousPID: pid_t?, capture: SupportOSCaptureMode, claimed: URL) async throws -> [String: Any] {
     let original = try supportOSSHA256(file)
     let before = try supportOSPids(executable: installed.extensionExecutable)
     if fixture.name == "closed-cold" {
@@ -725,7 +734,7 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
             guard events.count < expected.count && event.state == expected[events.count] &&
                   (events.first.map { $0.id == event.id && $0.pid == event.pid } ?? true) else {
                 await captureOwnedFinderFailure(application, finder: finder, filename: file.lastPathComponent,
-                                                directory: directory)
+                                                directory: directory, capture: capture, claimed: claimed)
                 throw SupportOSError("Finder interval did not contain exactly one ordered renderer request")
             }
             if events.isEmpty {
@@ -769,7 +778,7 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     }
     guard let preview = matchedWindow, let identity = dynamicIdentity, let started = events.first,
           let ended = events.last, events.count == expected.count, let visibleMilliseconds else {
-        await captureOwnedFinderFailure(application, finder: finder, filename: file.lastPathComponent, directory: directory)
+        await captureOwnedFinderFailure(application, finder: finder, filename: file.lastPathComponent, directory: directory, capture: capture, claimed: claimed)
         throw SupportOSError("Finder case did not reach the expected accessibility and renderer state: " + lastProblem)
     }
     if fixture.warm {
@@ -794,7 +803,8 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     timeline["screenshotStableContentMs"] = settledMilliseconds
     try supportOSJSON(timeline, to: selectionPath)
     try await finderScreenshot(window: preview, pid: finder.processIdentifier,
-        filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"))
+        filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"),
+        capture: capture, claimed: claimed)
     try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, sourceWindow: window,
                            verifiedWindow: preview,
                            evidence: directory.appendingPathComponent("close.json"))
@@ -818,7 +828,7 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
         "finderRevealAt": wallClock.string(from: selectionTime), "finderSpaceAt": wallClock.string(from: spaceTime),
         "finderAccessibilityLatencyMs": visibleMilliseconds,
         "finderTimingScope": "Fixture reveal to observed expected Quick Look accessibility content; screenshot time is separate",
-        "screenshotStableContentMs": settledMilliseconds,
+        "screenshotStableContentMs": settledMilliseconds, "captureMode": capture.rawValue,
         "accessibilityImages": fixture.images, "completeFallbackCount": fixture.fallbackCount,
         "visibleFallbackSha256": fallbackHashes,
         "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json", fixture.name + "/close.json",

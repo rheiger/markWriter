@@ -12,7 +12,12 @@ private let receiptLimit = 64 * 1024
 
 private enum JobMode: String, Decodable {
     case qualify
-    case failAfterInstall = "fail-after-install"
+    case timeoutAfterInstall = "timeout-after-install"
+}
+
+private enum FidelityVariant: String, Decodable {
+    case lf
+    case crlf
 }
 
 private struct Job: Decodable {
@@ -20,6 +25,11 @@ private struct Job: Decodable {
     let jobId: String
     let packageSha256: String
     let mode: JobMode
+    let source: String
+    let packageVersion: String
+    let appExecutableSha256: String
+    let capture: SupportOSCaptureMode
+    let fidelityVariant: FidelityVariant
 
     init(_ path: URL, expectedID: String) throws {
         let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -33,10 +43,15 @@ private struct Job: Decodable {
         try supportOSRequire(bytes.count <= 4096, "Request exceeds the supported size")
         let fields = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
         try supportOSRequire(Set(fields?.keys.map { $0 } ?? []) ==
-            ["schemaVersion", "jobId", "packageSha256", "mode"], "Unexpected request fields")
+            ["schemaVersion", "jobId", "packageSha256", "mode", "source", "packageVersion",
+             "appExecutableSha256", "capture", "fidelityVariant"], "Unexpected request fields")
         self = try JSONDecoder().decode(Job.self, from: bytes)
-        try supportOSRequire(schemaVersion == 1 && jobId == expectedID &&
-            packageSha256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil, "Invalid request values")
+        try supportOSRequire(schemaVersion == 2 && jobId == expectedID &&
+            [packageSha256, appExecutableSha256].allSatisfy {
+                $0.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+            } && source.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil &&
+            packageVersion.range(of: "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$",
+                                 options: .regularExpression) != nil, "Invalid request values")
     }
 }
 
@@ -50,7 +65,7 @@ struct SupportOSInstall {
     var mounted: URL { root.appendingPathComponent("mount", isDirectory: true) }
     var package: URL { root.appendingPathComponent("package.dmg") }
 
-    func install(into evidence: URL) throws -> [String: Any] {
+    func install(into evidence: URL, expectedVersion: String, expectedExecutable: String) throws -> [String: Any] {
         _ = try supportOSRun("/usr/bin/hdiutil", ["verify", package.path], seconds: 60)
         try supportOSLocalDirectory(mounted)
         try supportOSLocalDirectory(app.deletingLastPathComponent())
@@ -66,6 +81,9 @@ struct SupportOSInstall {
             version == Bundle(url: extensionBundle)?.infoDictionary?["CFBundleShortVersionString"] as? String else {
             throw SupportOSError("App and extension bundle versions differ")
         }
+        let appExecutableHash = try supportOSSHA256(appExecutable)
+        try supportOSRequire(version == expectedVersion && appExecutableHash == expectedExecutable,
+                             "Installed app version or executable does not match the reviewed hosted manifest")
         try appCode.write(to: evidence.appendingPathComponent("app-signature.txt"), atomically: true, encoding: .utf8)
         try extensionCode.write(to: evidence.appendingPathComponent("provider-signature.txt"), atomically: true, encoding: .utf8)
         _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
@@ -94,7 +112,7 @@ struct SupportOSInstall {
         return [
             "version": version,
             "appCDHash": try supportOSCodeHash(appCode),
-            "appExecutableSha256": try supportOSSHA256(appExecutable),
+            "appExecutableSha256": appExecutableHash,
             "appImageUUID": try supportOSArm64ImageUUID(appExecutable),
             "providerCDHash": try supportOSCodeHash(extensionCode),
             "providerPath": extensionExecutable.path,
@@ -246,14 +264,17 @@ struct SupportOSQualification {
                                "guestOS": ProcessInfo.processInfo.operatingSystemVersionString,
                                "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
                               to: supportOSSpool.appendingPathComponent("preflight.json"))
-            for orphan in try jobDirectories(running) {
+            let interrupted = try jobDirectories(running)
+            let pending = try jobDirectories(incoming)
+            try supportOSRequire(interrupted.count <= 1 && pending.count <= 1, "SupportOS accepts one active and one queued job")
+            for orphan in interrupted {
                 do {
                     try abandoned(orphan, completed: completed, helperHash: helperHash, boot: boot, revision: revision)
                 } catch {
                     recordPublishError(error, claimed: orphan)
                 }
             }
-            guard let next = try jobDirectories(incoming).first else { return }
+            guard let next = pending.first, try jobDirectories(running).isEmpty else { return }
             let claimed = running.appendingPathComponent(next.lastPathComponent)
             try fm.moveItem(at: next, to: claimed)
             await qualify(claimed, completed: completed, helperHash: helperHash, boot: boot, revision: revision,
@@ -309,6 +330,10 @@ struct SupportOSQualification {
         if let job = try? Job(claimed.appendingPathComponent("request.json"), expectedID: id) {
             receipt["expectedPackageSha256"] = job.packageSha256
             receipt["mode"] = job.mode.rawValue
+            receipt["source"] = job.source
+            receipt["packageVersion"] = job.packageVersion
+            receipt["captureMode"] = job.capture.rawValue
+            receipt["fidelityVariant"] = job.fidelityVariant.rawValue
         }
         receipt["failureStage"] = "interrupted"
         receipt["failureReason"] = "The previous guest helper invocation ended before publishing a receipt"
@@ -330,6 +355,10 @@ struct SupportOSQualification {
         do {
             let job = try Job(claimed.appendingPathComponent("request.json"), expectedID: id)
             report["mode"] = job.mode.rawValue
+            report["source"] = job.source
+            report["packageVersion"] = job.packageVersion
+            report["captureMode"] = job.capture.rawValue
+            report["fidelityVariant"] = job.fidelityVariant.rawValue
             report["expectedPackageSha256"] = job.packageSha256
             try supportOSLocalDirectory(evidence)
             try supportOSLocalDirectory(installed.root)
@@ -342,37 +371,50 @@ struct SupportOSQualification {
             stage = "offline-before"
             report["offlineBefore"] = try offlineEvidence(evidence.appendingPathComponent("offline-before.json"))
             stage = "gui-permission"
-            try supportOSRequire(access && screen, "Installed helper needs guest Accessibility and Screen Recording permissions")
+            try supportOSRequire(access && (job.capture == .utm || screen),
+                                 "Installed helper lacks Accessibility, event posting or the chosen capture grant")
             _ = NSApplication.shared
             try supportOSRequire(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty,
                                  "Close other MarkWriter instances in the disposable guest before qualification")
+            stage = "fixture"
+            let fidelity = try loadFidelityFixture(from: claimed, into: installed.root, variant: job.fidelityVariant)
             stage = "install"
-            let identity = try installed.install(into: evidence)
+            let identity = try installed.install(into: evidence, expectedVersion: job.packageVersion,
+                                                 expectedExecutable: job.appExecutableSha256)
             report["provider"] = identity
             cases.append(["name": "sealed-arm64-install", "passed": true])
             guard let appHash = identity["appCDHash"] as? String, let providerHash = identity["providerCDHash"] as? String,
                   let imageUUID = identity["providerImageUUID"] as? String, let fixtures = Bundle.main.resourceURL else {
                 throw SupportOSError("Missing sealed qualification identity")
             }
-            if job.mode == .failAfterInstall {
-                stage = "synthetic-setup"
+            if job.mode == .timeoutAfterInstall {
+                stage = "timeout-setup"
                 let process = try installed.launch(profile: installed.root.appendingPathComponent("failure-profile"))
                 try supportOSVerifyProcess(process, executable: installed.appExecutable, codeHash: appHash)
-                cases.append(["name": "app-running-before-synthetic-failure", "passed": true, "pid": process.pid])
-                stage = "synthetic-failure"
-                throw SupportOSError("Deliberately failed after installing, registering and launching the isolated package")
+                cases.append(["name": "app-running-before-timeout", "passed": true, "pid": process.pid])
+                do {
+                    _ = try supportOSCommand("/bin/sleep", ["15"], seconds: 1)
+                } catch let error as SupportOSError where error.errorDescription == "Timed out running /bin/sleep" {
+                    try supportOSVerifyProcess(process, executable: installed.appExecutable, codeHash: appHash)
+                    stage = "live-timeout"
+                    throw error
+                }
+                throw SupportOSError("Timeout injection did not reach the guest command deadline")
             }
             stage = "finder"
             try await runSupportOSFinder(installed: installed, fixtures: fixtures, evidence: evidence,
-                                         appHash: appHash, providerHash: providerHash, imageUUID: imageUUID)
+                                         appHash: appHash, providerHash: providerHash, imageUUID: imageUUID,
+                                         capture: job.capture, claimed: claimed)
             cases.append(["name": "actual-finder", "passed": true, "artifact": "finder/result.json"])
             stage = "app-export"
             let appEvidence = evidence.appendingPathComponent("app-export", isDirectory: true)
             try fm.createDirectory(at: appEvidence, withIntermediateDirectories: false)
             try runMacOSAppAcceptance(app: installed.app, package: installed.package, results: appEvidence,
                                       fixtures: fixtures.appendingPathComponent("editor", isDirectory: true),
-                                      workRoot: installed.root)
+                                      workRoot: installed.root, fidelity: fidelity)
             cases.append(["name": "ordinary-installed-app-and-native-export", "passed": true, "artifact": "app-export/result.json"])
+            cases.append(["name": "source-fidelity-native-save", "passed": true,
+                          "artifact": "app-export/source-fidelity.json"])
             stage = "offline-after"
             report["offlineAfter"] = try offlineEvidence(evidence.appendingPathComponent("offline-after.json"))
             report["passed"] = true
@@ -398,6 +440,24 @@ struct SupportOSQualification {
         } catch {
             recordPublishError(error, claimed: claimed)
         }
+    }
+
+    private static func loadFidelityFixture(from claimed: URL, into scratch: URL,
+                                            variant: FidelityVariant) throws -> MacOSAppFidelityFixture {
+        let knownHashes = [
+            "installed.input.md": "20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e",
+            "installed.expected.md": "fe57f096853824ce40ea42ac1883bfa2371e6b8ed26e3a175278d0a615db594e",
+        ]
+        func read(_ name: String) throws -> Data {
+            let copy = scratch.appendingPathComponent(name)
+            let hash = try supportOSCopyInput(claimed.appendingPathComponent(name), to: copy, limit: 4096)
+            try supportOSRequire(hash == knownHashes[name], "Unexpected source fidelity fixture: " + name)
+            let data = try Data(contentsOf: copy)
+            if variant == .lf { return data }
+            return Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\n", with: "\r\n").utf8)
+        }
+        return try MacOSAppFidelityFixture(original: read("installed.input.md"),
+                                          expected: read("installed.expected.md"), variant: variant.rawValue)
     }
 
     private static func recordPublishError(_ error: Error, claimed: URL) {

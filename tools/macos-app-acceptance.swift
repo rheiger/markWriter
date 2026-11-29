@@ -59,6 +59,29 @@ private struct MacOSAppAXRecord: Encodable {
     }
 }
 
+struct MacOSAppFidelityFixture {
+    let original: Data
+    let expected: Data
+    let variant: String
+
+    init(original: Data, expected: Data, variant: String) throws {
+        try macOSAppRequire(original.starts(with: Data("Intro paragraph.".utf8)) &&
+                            Data("Edited ".utf8) + original == expected,
+                            "Fidelity fixtures must differ by exactly the leading WYSIWYG edit")
+        self.original = original
+        self.expected = expected
+        self.variant = variant
+    }
+}
+
+private struct MacOSAppFidelityEvidence: Encodable {
+    let variant: String
+    let originalSha256: String
+    let expectedSha256: String
+    let savedSha256: String
+    let exactMatch: Bool
+}
+
 private struct MacOSAppCase: Encodable {
     let name: String
     let passed: Bool
@@ -445,6 +468,27 @@ private final class MacOSAppDriver {
         }
     }
 
+    func insertFidelityPrefix() throws {
+        func editor(intro: String) -> AXUIElement? {
+            let elements = self.elements
+            guard self.observedView(elements).mode == "WYSIWYG" else { return nil }
+            let candidates = elements.filter { element in
+                guard ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role(element)) else { return false }
+                return MacOSAppAX.text(element).contains(where: { $0.hasPrefix(intro) }) ||
+                    MacOSAppAX.elements(element).dropFirst().contains { MacOSAppAX.text($0).contains(intro) }
+            }
+            return candidates.count == 1 ? candidates.first : nil
+        }
+        let target = try wait("the unique WYSIWYG field containing the fixture introduction") {
+            editor(intro: "Intro paragraph.")
+        }
+        try macOSAppRequire(ownsForeground, "The owned MarkWriter app was not frontmost for the WYSIWYG edit")
+        try focus(target)
+        try keyboard(kVK_UpArrow, flags: .maskCommand)
+        try type("Edited ")
+        _ = try wait("the edited WYSIWYG introduction") { editor(intro: "Edited Intro paragraph.") }
+    }
+
     func saveAndVerify(_ path: URL, equals expected: Data) throws {
         try menu("File", "Save")
         _ = try wait("native Save writes exact \(path.lastPathComponent) bytes") {
@@ -525,7 +569,8 @@ private extension Array where Element == String {
 // Call from the GUI login's main thread with an exact app extracted by the
 // calling package lane. All mutable input and the profile stay in local scratch.
 func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
-                          workRoot: URL = FileManager.default.temporaryDirectory) throws {
+                          workRoot: URL = FileManager.default.temporaryDirectory,
+                          fidelity: MacOSAppFidelityFixture? = nil) throws {
     let fs = FileManager.default
     try fs.createDirectory(at: results, withIntermediateDirectories: true)
     let app = app.resolvingSymlinksInPath()
@@ -660,6 +705,38 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             receipt.exportSha256 = macOSAppHash(exported)
             let evidence = try verifyMacOSAppExport(artifact)
             try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("export-verification.json"))
+        }
+        if let fidelity {
+            try step("source-fidelity-native-save",
+                     ["Inserted Edited at the start of the WYSIWYG document",
+                      "One native Save wrote exactly the expected bytes, including unchanged wraps and line endings"],
+                     ["source-fidelity-before.json", "source-fidelity-edited.json",
+                      "source-fidelity-expected.md", "source-fidelity-saved.md", "source-fidelity.json"]) {
+                let sourceFile = work.appendingPathComponent("source-fidelity.md")
+                try fidelity.original.write(to: sourceFile, options: .withoutOverwriting)
+                try fidelity.expected.write(to: results.appendingPathComponent("source-fidelity-expected.md"))
+                try running.open(sourceFile)
+                try running.selectTab(sourceFile.lastPathComponent)
+                try running.selectView("WYSIWYG")
+                try running.snapshot("source-fidelity-before.json")
+                try running.insertFidelityPrefix()
+                try running.snapshot("source-fidelity-edited.json")
+                do {
+                    try running.saveAndVerify(sourceFile, equals: fidelity.expected)
+                } catch {
+                    if let actual = try? Data(contentsOf: sourceFile), actual.count <= 4096 {
+                        try actual.write(to: results.appendingPathComponent("source-fidelity-saved.md"))
+                    }
+                    throw error
+                }
+                let saved = try Data(contentsOf: sourceFile)
+                try macOSAppRequire(saved == fidelity.expected, "Saved source fidelity bytes changed after native Save")
+                try saved.write(to: results.appendingPathComponent("source-fidelity-saved.md"))
+                let comparison = MacOSAppFidelityEvidence(variant: fidelity.variant,
+                    originalSha256: macOSAppHash(fidelity.original), expectedSha256: macOSAppHash(fidelity.expected),
+                    savedSha256: macOSAppHash(saved), exactMatch: true)
+                try writeMacOSAppJSON(comparison, to: results.appendingPathComponent("source-fidelity.json"))
+            }
         }
         receipt.passed = true
         try writeMacOSAppJSON(receipt, to: resultPath)

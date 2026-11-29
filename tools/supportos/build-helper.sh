@@ -12,7 +12,7 @@ case "$1" in
   *) echo "Use an absolute bootstrap output path." >&2; exit 2 ;;
 esac
 inputs=(
-  tools/supportos/{build-helper.sh,install-guest.sh,Info.plist,qualification.swift,qualification-runtime.swift,qualification-finder.swift}
+  tools/supportos/{build-helper.sh,install-guest.sh,Info.plist,qualification.swift,qualification-runtime.swift,qualification-finder.swift,qualification-capture.swift}
   tools/{macos-app-acceptance,macos-app-export-verifier}.swift
   native/quicklook/tests/fixtures/components/{components,reverse,fallback,mixed}.md
   tools/fixtures/{plantuml-component,plantuml-component-edited,plantuml-component-tab}.md
@@ -35,16 +35,17 @@ mkdir -p "$app/Contents/MacOS" "$resources"/{finder,editor}
 git rev-parse HEAD > "$resources/source-revision.txt"
 (cd "$resources" && /usr/bin/shasum -a 256 finder/*.md editor/*.md) > "$resources/fixture-hashes.txt"
 /usr/bin/xcrun swiftc -O -parse-as-library -target arm64-apple-macos15.0 \
-  tools/supportos/qualification.swift tools/supportos/qualification-runtime.swift tools/supportos/qualification-finder.swift \
+  tools/supportos/qualification.swift tools/supportos/qualification-runtime.swift tools/supportos/qualification-finder.swift tools/supportos/qualification-capture.swift \
   tools/macos-app-acceptance.swift tools/macos-app-export-verifier.swift \
   -o "$app/Contents/MacOS/qualify"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
 /usr/bin/codesign -dvvv "$app" > "$scratch/helper-signature.txt" 2>&1
 /usr/bin/install -m 0644 "$resources/fixture-hashes.txt" "$scratch/fixture-hashes.txt"
+(cd "$scratch" && /usr/bin/shasum -a 256 "MarkWriter SupportOS Qualification.app/Contents/MacOS/qualify") > "$scratch/helper-sha256.txt"
 /usr/bin/install -m 0755 tools/supportos/install-guest.sh "$scratch/install-guest.sh"
 /usr/bin/install -m 0644 "$resources/source-revision.txt" "$scratch/source-revision.txt"
 /bin/mv "$scratch" "$output"
 trap - EXIT
 printf 'Guest bootstrap staged at %s\n' "$output"
-cat "$output/helper-signature.txt"
+cat "$output/helper-signature.txt" "$output/helper-sha256.txt"

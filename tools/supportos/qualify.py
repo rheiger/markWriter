@@ -1,204 +1,603 @@
 #!/usr/bin/env python3
-"""Submit the fixed SupportOS VM qualification request and await its evidence."""
+"""Run the reviewed arm64 MarkWriter DMG in an isolated SupportOS VM."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
+import plistlib
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
 
-SPOOL_PARTS = ("release-assets", "pi-2.24", "supportos")
+TOOL = Path(__file__).resolve().parent
+UTM = Path("/Applications/UTM.app")
 PACKAGE_LIMIT = 128 * 1024 * 1024
 RECEIPT_LIMIT = 64 * 1024
+EVIDENCE_LIMIT = 48 * 1024 * 1024
+EVIDENCE_ENTRIES = 200
+PNG_LIMIT = 8 * 1024 * 1024
 HEX = re.compile(r"[a-f0-9]{64}")
-CDHASH = re.compile(r"[a-f0-9]{40}")
+REVISION = re.compile(r"[a-f0-9]{40}")
+VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
+RUN_ID = re.compile(r"[0-9]{1,20}")
+FINDER_CASES = {
+    "closed-cold", "closed-warm-reverse", "rejected-source", "mixed-and-four-slots",
+    "aggregate-limit", "app-open", "controlled-timeout", "next-request",
+}
+FIXTURE_HASHES = {
+    "installed.input.md": "20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e",
+    "installed.expected.md": "fe57f096853824ce40ea42ac1883bfa2371e6b8ed26e3a175278d0a615db594e",
+}
 
 
-def regular(path, limit):
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def regular(path, limit, *, allow_empty=False):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         found = os.fstat(descriptor)
-        if not stat.S_ISREG(found.st_mode) or not 0 < found.st_size <= limit:
-            raise ValueError(f"Expected a bounded regular file at {path}")
+        require(stat.S_ISREG(found.st_mode) and (allow_empty or found.st_size > 0) and found.st_size <= limit,
+                f"Expected a bounded regular file at {path}")
         return os.fdopen(descriptor, "rb")
     except BaseException:
         os.close(descriptor)
         raise
 
 
-def directory(path):
-    path.mkdir(mode=0o700, exist_ok=True)
-    if not stat.S_ISDIR(path.lstat().st_mode):
-        raise ValueError(f"Expected a real spool directory at {path}")
-    return path
-
-
-def spool():
-    common = subprocess.check_output(
-        ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        text=True, timeout=5,
-    ).strip()
-    root = Path(common).parent
-    for part in SPOOL_PARTS:
-        root = directory(root / part)
-    for child in ("incoming", "running", "completed"):
-        directory(root / child)
-    return root
+def read_bytes(path, limit):
+    with regular(path, limit) as handle:
+        data = handle.read(limit + 1)
+    require(0 < len(data) <= limit, f"File length out of bounds at {path}")
+    return data
 
 
 def read_json(path):
-    with regular(path, RECEIPT_LIMIT) as handle:
-        data = handle.read(RECEIPT_LIMIT + 1)
-    if len(data) > RECEIPT_LIMIT:
-        raise ValueError(f"Oversized receipt at {path}")
-    result = json.loads(data)
-    if not isinstance(result, dict) or type(result.get("schemaVersion")) is not int or result["schemaVersion"] != 1:
-        raise ValueError(f"Unexpected schema version at {path}")
+    result = json.loads(read_bytes(path, RECEIPT_LIMIT))
+    require(isinstance(result, dict) and type(result.get("schemaVersion")) is int and result["schemaVersion"] == 1,
+            f"Unexpected schema version at {path}")
     return result
 
 
-def stage(root, source, digest, mode, negative=False):
-    job_id = str(uuid.uuid4())
-    temporary = Path(tempfile.mkdtemp(prefix=".stage-", dir=root / "incoming"))
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    require(path.is_dir() and path == path.resolve(), f"Expected a real directory at {path}")
+    return path
+
+
+def canonical_uuid(value):
     try:
-        sha = hashlib.sha256()
-        total = 0
-        with regular(source, PACKAGE_LIMIT) as candidate, (temporary / "package.dmg").open("xb") as package:
-            while data := candidate.read(64 * 1024):
-                total += len(data)
-                if total > PACKAGE_LIMIT:
-                    raise ValueError("DMG grew beyond the supported size while staging")
-                sha.update(data)
-                package.write(data)
-            package.flush()
-            os.fsync(package.fileno())
-        if sha.hexdigest() != digest:
-            raise ValueError("Local DMG does not match the reviewed SHA-256")
-        expected = "0" * 64 if negative else digest
-        request = {"schemaVersion": 1, "jobId": job_id, "packageSha256": expected, "mode": mode}
-        with (temporary / "request.json").open("x", encoding="utf-8") as handle:
-            json.dump(request, handle)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.rename(root / "incoming" / job_id)
-        return job_id, expected
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def command(*arguments, timeout=15, check=True):
+    result = subprocess.run(arguments, text=True, capture_output=True, timeout=timeout, check=False)
+    if check and result.returncode:
+        raise ValueError(f"{Path(arguments[0]).name} exited {result.returncode}: {result.stderr.strip()[-1600:]}")
+    return result
+
+
+class Guest:
+    def __init__(self, args):
+        require(platform.system() == "Darwin" and platform.machine() == "arm64",
+                "SupportOS qualification requires an arm64 macOS host")
+        self.vm_id = str(args.vm_uuid).upper()
+        self.name = args.vm_name
+        self.spool = args.spool.absolute()
+        require(self.spool.name == "MarkWriterSupportOS" and self.spool.is_dir() and
+                self.spool.resolve() == self.spool, "Use the dedicated MarkWriterSupportOS directory")
+        with (UTM / "Contents/Info.plist").open("rb") as file:
+            info = plistlib.load(file)
+        self.version = info["CFBundleShortVersionString"]
+        self.build = info["CFBundleVersion"]
+        require(VERSION.fullmatch(self.version) and tuple(map(int, self.version.split("."))) >= (5, 0, 9) and
+                (self.version != "5.0.9" or int(self.build) >= 132),
+                "Install stable UTM v5.0.9-2 (build 132) or later")
+        inspected = Path(self.send("inspect").stdout.strip()).resolve(strict=True)
+        require(inspected == self.spool, f"UTM registry shares {inspected}, expected {self.spool}")
+
+    def send(self, action, *arguments, check=True):
+        return command("/usr/bin/osascript", TOOL / "utm.applescript", action, self.vm_id, self.name,
+                       *arguments, check=check)
+
+    def state(self):
+        return self.send("status").stdout.strip()
+
+    def start(self):
+        require(self.state() == "stopped", "Qualification requires the dedicated VM to be powered off")
+        command(UTM / "Contents/MacOS/utmctl", "start", self.vm_id, timeout=25)
+
+    def capture(self, path):
+        require(not path.exists(), f"Capture target already exists: {path}")
+        self.send("capture", path)
+        data = read_bytes(path, PNG_LIMIT)
+        require(len(data) >= 33 and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"),
+                "UTM did not return a PNG")
+        width, height = struct.unpack(">II", data[16:24])
+        require(320 <= width <= 8192 and 240 <= height <= 8192 and width * height <= 24_000_000,
+                "UTM display dimensions exceed the evidence bounds")
+        return data
+
+    def stop(self, evidence, guard, report):
+        deadline = time.monotonic() + 50
+        requested = confirmed = False
+        attempt = 0
+        while time.monotonic() < deadline:
+            state = self.state()
+            if state == "stopped":
+                report.update(stopped=True, shutdownRequested=requested)
+                return
+            if state == "started" and not requested:
+                requested = True
+                report["shutdownRequested"] = True
+                self.send("power")
+            elif state == "started" and not confirmed and attempt < 8:
+                attempt += 1
+                image = evidence / f"shutdown-{attempt}.png"
+                try:
+                    self.capture(image)
+                    result = command(guard, image, timeout=4, check=False)
+                    if result.returncode == 0:
+                        coords = result.stdout.split()
+                        require(len(coords) == 2 and all(c.isdecimal() for c in coords), "Invalid shutdown coordinates")
+                        confirmed = True
+                        self.send("confirm-power", *coords)
+                        report["shutdownDialogConfirmed"] = True
+                except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+                    report["shutdownLastProbe"] = str(error)
+            time.sleep(1)
+        report["lastVMState"] = self.state()
+        raise TimeoutError("SupportOS did not reach stopped state after the bounded graceful shutdown")
+
+
+@contextmanager
+def host_lock(spool):
+    fd = os.open(spool / ".host.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDWR, 0o600)
+    try:
+        require(stat.S_ISREG(os.fstat(fd).st_mode), "Host lock must be a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("A host invocation already owns the qualification spool") from error
+        yield
     finally:
-        if temporary.exists():
-            shutil.rmtree(temporary)
+        os.close(fd)
 
 
-def wait_for_receipt(root, job_id, expected, mode, timeout, helper_hash, earlier_boot):
-    completion = root / "completed" / job_id
-    deadline = time.monotonic() + timeout
-    saw_completion = False
+def package_manifest(path, source, dmg):
+    try:
+        manifest = read_json(path)
+        asset = manifest["asset"]
+        binary = manifest["binaryInspection"]
+        version = manifest["version"]
+        run = manifest["buildRun"]
+        signing = manifest["signing"]
+        require(manifest["product"] == "MarkWriter" and manifest["platform"] == "macos-arm64" and
+                manifest["architecture"] == "arm64" and manifest["source"] == source and
+                VERSION.fullmatch(version) and RUN_ID.fullmatch(run) and
+                manifest["buildUrl"] == f"https://github.com/rheiger/markWriter/actions/runs/{run}" and
+                asset["name"] == dmg.name == f"MarkWriter-{version}-macos-arm64.dmg" and
+                type(asset["size"]) is int and 0 < asset["size"] <= PACKAGE_LIMIT and
+                HEX.fullmatch(asset["sha256"]) and binary["format"] == "Mach-O" and
+                binary["architecture"] == "arm64" and HEX.fullmatch(binary["sha256"]) and
+                signing["status"] == "ad-hoc" and signing["strictVerified"] is True,
+                "Manifest does not identify the exact reviewed hosted macOS package")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("Invalid hosted package manifest") from error
+    return manifest
+
+
+def load_fixtures(root):
+    fixtures = {name: read_bytes(root / name, 4096) for name in FIXTURE_HASHES}
+    require(all(hashlib.sha256(data).hexdigest() == FIXTURE_HASHES[name] for name, data in fixtures.items()),
+            "The source-fidelity files differ from the approved fixture")
+    return fixtures
+
+
+def copy_verified_package(dmg, output, asset):
+    total = 0
+    digest = hashlib.sha256()
+    with regular(dmg, PACKAGE_LIMIT) as source, output.open("xb") as destination:
+        while data := source.read(64 * 1024):
+            total += len(data)
+            require(total <= asset["size"], "Package exceeded the reviewed size")
+            digest.update(data)
+            destination.write(data)
+        destination.flush()
+        os.fsync(destination.fileno())
+    require(total == asset["size"] and digest.hexdigest() == asset["sha256"],
+            "Local DMG does not match the reviewed hosted manifest")
+
+
+def stage(spool, package, manifest, fixtures, args, mode, negative):
+    job_id = str(uuid.uuid4())
+    expected = "0" * 64 if negative else manifest["asset"]["sha256"]
+    request = {
+        "schemaVersion": 2, "jobId": job_id, "packageSha256": expected, "mode": mode,
+        "packageVersion": manifest["version"], "source": manifest["source"],
+        "appExecutableSha256": manifest["binaryInspection"]["sha256"],
+        "capture": args.capture, "fidelityVariant": args.fidelity_variant,
+    }
+    incoming = spool / "incoming"
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=incoming) as stage_root:
+        temporary = Path(stage_root)
+        copy_verified_package(package, temporary / "package.dmg", manifest["asset"])
+        for name, data in fixtures.items():
+            (temporary / name).write_bytes(data)
+        write_json(temporary / "request.json", request)
+        temporary.rename(incoming / job_id)
+    return request
+
+
+def read_preflight(spool, args, started, earlier_boots):
+    result = read_json(spool / "preflight.json")
+    try:
+        stamp = datetime.fromisoformat(result["updatedAt"].replace("Z", "+00:00"))
+        boot = uuid.UUID(result["bootSession"])
+        now = datetime.now(timezone.utc)
+        require((now - stamp).total_seconds() <= 45 and
+                (stamp - now).total_seconds() <= 15 and
+                (started is None or stamp >= started) and boot not in earlier_boots,
+                "Preflight did not come from the freshly started guest")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("Guest preflight lacks a valid time or boot session") from error
+    grants = ["accessibility", "eventPosting"] + (["screenRecording"] if args.capture == "guest" else [])
+    require(result.get("helperCDHash") == args.helper_cdhash and result.get("guestShare") == "VirtioFS" and
+            all(result.get(grant) is True for grant in grants),
+            "Fresh guest preflight lacks the reviewed helper or required GUI grants")
+    return result
+
+
+def serve_capture(guest, claimed, evidence, served):
+    job_id = claimed.name
+    try:
+        require(claimed == claimed.resolve(), "Capture claim points outside the spool")
+        request = read_json(claimed / "capture-request.json")
+    except FileNotFoundError:
+        return
+    capture_id = request.get("captureId")
+    filename = request.get("filename")
+    require(set(request) == {"schemaVersion", "jobId", "captureId", "filename"} and
+            request.get("jobId") == job_id and canonical_uuid(capture_id) and isinstance(filename, str) and
+            filename in {f"mw-{job_id[:8]}-{case}.md" for case in FINDER_CASES}, "Invalid UTM capture request")
+    if capture_id in served:
+        return
+    require(len(served) < len(FINDER_CASES) + 1, "Guest exceeded the bounded UTM capture count")
+    data = guest.capture(evidence / (capture_id + ".png"))
+    temporary = claimed / (".capture-" + capture_id)
+    try:
+        with temporary.open("xb") as file:
+            file.write(data)
+        temporary.rename(claimed / ("capture-" + capture_id + ".png"))
+    finally:
+        temporary.unlink(missing_ok=True)
+    served[capture_id] = hashlib.sha256(data).hexdigest()
+
+
+def expect_provider(value, manifest):
+    require(isinstance(value, dict) and value.get("version") == manifest["version"] and
+            value.get("appExecutableSha256") == manifest["binaryInspection"]["sha256"] and
+            all(REVISION.fullmatch(str(value.get(field, ""))) for field in ("appCDHash", "providerCDHash")) and
+            all(HEX.fullmatch(str(value.get(field, ""))) for field in ("providerExecutableSha256", "rendererSha256")) and
+            isinstance(value.get("providerPath"), str) and value["providerPath"].endswith(
+                "/MarkWriter.app/Contents/PlugIns/MarkWriterQuickLook.appex/Contents/MacOS/QuickLookPrototype"),
+            "Guest did not report the exact reviewed installed app and provider identities")
+
+
+def retain_guest_evidence(source, target):
+    remaining = EVIDENCE_LIMIT
+    seen = 0
+    for entry in source.rglob("*"):
+        seen += 1
+        require(seen <= EVIDENCE_ENTRIES and entry == entry.resolve(), "Guest evidence tree exceeds its bounds")
+        output = target / entry.relative_to(source)
+        require(len(str(output.relative_to(target)).encode()) <= 200, "Guest evidence path exceeds its bounds")
+        if entry.is_dir():
+            output.mkdir(mode=0o700)
+        else:
+            with regular(entry, remaining, allow_empty=True) as handle:
+                data = handle.read(remaining + 1)
+            require(len(data) <= remaining, "Guest evidence grew beyond its bounds")
+            remaining -= len(data)
+            output.write_bytes(data)
+
+
+def verify_success(evidence, result, request, served, manifest, fixtures):
+    require(result["packageSha256"] == request["packageSha256"] and
+            result["cleanup"].get("passed") is True and result.get("evidence") == "evidence" and
+            all(result.get(phase, {}).get("passed") is True for phase in ("offlineBefore", "offlineAfter")),
+            "Receipt is missing exact package, offline or cleanup evidence")
+    expect_provider(result.get("provider"), manifest)
+    finder_root = evidence / "evidence/finder"
+    finder = read_json(finder_root / "result.json")
+    cases = finder.get("cases", [])
+    require(finder.get("passed") is True and finder.get("packageSha256") == request["packageSha256"] and
+            len(cases) == len(FINDER_CASES) and {case["name"] for case in cases} == FINDER_CASES,
+            "Missing complete Finder qualification evidence")
+    used_captures = set()
+    for case in cases:
+        name = case["name"]
+        require(case.get("passed") is True and case.get("captureMode") == request["capture"] and
+                all(case.get(field) == result["provider"].get(field) for field in (
+                    "providerCDHash", "providerImageUUID", "providerPath")),
+                f"Finder case {name} did not use the expected installed provider")
+        if request["capture"] == "utm":
+            capture = json.loads(read_bytes(finder_root / name / "preview.capture.json", RECEIPT_LIMIT))
+            capture_id = capture.get("captureId")
+            require(capture.get("jobId") == request["jobId"] and
+                    capture.get("fixture") == case["fixture"] and capture.get("matchedRunMarker") is True and
+                    capture_id in served and capture_id not in used_captures and
+                    served[capture_id] == capture.get("frameSha256"), f"Uncorrelated UTM capture for {name}")
+            used_captures.add(capture_id)
+    require(len(set(served.values())) == len(served), "Different UTM capture requests reused a display frame")
+    app = evidence / "evidence/app-export"
+    editor = read_json(app / "result.json")
+    require(editor.get("passed") is True and editor.get("packageSha256") == request["packageSha256"] and
+            editor.get("executableSha256") == result["provider"]["appExecutableSha256"], "Missing exact native editor evidence")
+    expected = fixtures["installed.expected.md"]
+    original = fixtures["installed.input.md"]
+    if request["fidelityVariant"] == "crlf":
+        expected = expected.replace(b"\n", b"\r\n")
+        original = original.replace(b"\n", b"\r\n")
+    hashes = {
+        "originalSha256": hashlib.sha256(original).hexdigest(),
+        "expectedSha256": hashlib.sha256(expected).hexdigest(),
+        "savedSha256": hashlib.sha256(expected).hexdigest(),
+    }
+    comparison = json.loads(read_bytes(app / "source-fidelity.json", RECEIPT_LIMIT))
+    require(comparison == {"variant": request["fidelityVariant"], "exactMatch": True, **hashes} and
+            read_bytes(app / "source-fidelity-expected.md", 4096) == expected and
+            read_bytes(app / "source-fidelity-saved.md", 4096) == expected, "Native Save did not persist exact fixture bytes")
+
+
+def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures):
+    spool = guest.spool
+    job_id = request["jobId"]
+    completion = spool / "completed" / job_id
+    claimed = spool / "running" / job_id
+    served = {}
+    capture_failure = None
+    deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         try:
-            if not stat.S_ISDIR(completion.lstat().st_mode):
-                raise ValueError("Guest completion is not a directory")
-            saw_completion = True
+            require(completion == completion.resolve(), "Completion path points outside the spool")
             result = read_json(completion / "result.json")
             break
         except FileNotFoundError:
-            diagnostic = root / "running" / job_id / "publish-error.json"
+            pass
+        if request["capture"] == "utm" and not capture_failure:
             try:
-                failed = read_json(diagnostic)
-            except FileNotFoundError:
-                time.sleep(0.5)
-            else:
-                if failed.get("jobId") == job_id and isinstance(failed.get("failureReason"), str):
-                    raise ValueError(f"Guest could not publish the retained job {job_id}: {failed['failureReason']}")
-                raise ValueError(f"Invalid guest publication diagnostic for {job_id}")
+                serve_capture(guest, claimed, evidence, served)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                capture_failure = str(error)
+                print(f"UTM capture failed for {job_id}: {error}. Waiting for guest cleanup.", file=sys.stderr)
+        try:
+            failed = read_json(claimed / "publish-error.json")
+        except FileNotFoundError:
+            time.sleep(0.25)
+        else:
+            raise ValueError(f"Guest could not publish {job_id}: {failed.get('failureReason')}")
     else:
-        if saw_completion:
-            raise TimeoutError(f"SupportOS published {completion} without result.json within {timeout}s")
-        raise TimeoutError(f"No bounded SupportOS receipt for {job_id} after {timeout}s. The published request remains available.")
-    if (result.get("jobId") != job_id or result.get("expectedPackageSha256") != expected or
-            result.get("mode") != mode or result.get("surface") != "offline-supportos" or
-            type(result.get("passed")) is not bool or not isinstance(result.get("cleanup"), dict) or
-            not isinstance(result.get("cases"), list) or
-            result.get("helperCDHash") != helper_hash):
-        raise ValueError(f"Receipt identity or result fields differ for {job_id}")
-    try:
-        boot = uuid.UUID(result.get("bootSession"))
-    except (ValueError, TypeError, AttributeError) as error:
-        raise ValueError(f"Receipt lacks a guest boot session ID for {job_id}") from error
-    if earlier_boot is not None and boot == earlier_boot:
-        raise ValueError(f"The SupportOS VM did not freshly boot for {job_id}")
-    if result["passed"] and (result.get("packageSha256") != expected or
-            result["cleanup"].get("passed") is not True or result.get("evidence") != "evidence"):
-        raise ValueError(f"Successful receipt lacks exact package or cleanup evidence for {job_id}")
+        raise TimeoutError(f"No bounded SupportOS receipt for {job_id} after {args.timeout}s")
+    expected = {
+        "surface": "offline-supportos", "jobId": job_id, "expectedPackageSha256": request["packageSha256"],
+        "mode": request["mode"], "source": request["source"], "packageVersion": request["packageVersion"],
+        "captureMode": request["capture"], "fidelityVariant": request["fidelityVariant"],
+        "helperCDHash": args.helper_cdhash,
+    }
+    require(all(result.get(field) == expected_value for field, expected_value in expected.items()) and
+            str(result.get("bootSession", "")).lower() == str(boot) and type(result.get("passed")) is bool and
+            isinstance(result.get("cleanup"), dict) and isinstance(result.get("cases"), list),
+            f"Receipt identity or result fields differ for {job_id}")
+    write_json(evidence / "guest-receipt.json", result)
     print(completion / "result.json", flush=True)
-    print(json.dumps(result, indent=2, sort_keys=True), flush=True)
+    if result.get("evidence") == "evidence":
+        source = completion / "evidence"
+        require(source.is_dir() and source == source.resolve(), "Guest evidence directory is missing or redirected")
+        retain_guest_evidence(source, directory(evidence / "evidence"))
+    if result["passed"]:
+        verify_success(evidence, result, request, served, manifest, fixtures)
+    if capture_failure:
+        raise ValueError(f"UTM capture failed for {job_id}: {capture_failure}")
     return result
 
 
-def run_job(root, args, mode="qualify", negative=False):
-    job_id, expected = stage(root, args.dmg, args.sha256, mode, negative=negative)
-    print(f"Staged {job_id} ({'negative digest' if negative else mode}); waiting for SupportOS.", flush=True)
-    return wait_for_receipt(root, job_id, expected, mode, args.timeout, args.helper_cdhash, args.different_boot)
+def validate_negative(result, stage, manifest):
+    require(not result["passed"] and result.get("failureStage") == stage and
+            result.get("packageSha256") == manifest["asset"]["sha256"] and result["cleanup"].get("passed") is True,
+            f"Expected a clean guest failure at {stage}")
+    if stage == "digest":
+        require("provider" not in result and "offlineBefore" not in result and
+                not any(case.get("passed") is True for case in result["cases"]),
+                "Bad digest ran past the pre-install verification")
+    else:
+        expect_provider(result.get("provider"), manifest)
+        require(result.get("failureReason") == "Timed out running /bin/sleep" and any(
+            case.get("name") == "app-running-before-timeout" and case.get("passed") is True and
+            type(case.get("pid")) is int and case["pid"] > 1 for case in result["cases"]),
+                "Live timeout did not prove a verified installed app was running")
 
 
-def assert_negative(result, stage_name, package_digest):
-    if (result["passed"] or result.get("failureStage") != stage_name or
-            result.get("packageSha256") != package_digest or result["cleanup"].get("passed") is not True):
-        raise ValueError(f"Expected a clean guest failure at {stage_name}")
-    if stage_name == "synthetic-failure" and not any(
-        isinstance(case, dict) and case.get("name") == "app-running-before-synthetic-failure"
-        and case.get("passed") is True and type(case.get("pid")) is int and case["pid"] > 1
-        for case in result["cases"]
-    ):
-        raise ValueError("Synthetic failure did not prove a verified installed app was running before cleanup")
+def queue(spool, name):
+    root = directory(spool / name)
+    return [child for child in root.iterdir() if canonical_uuid(child.name) and
+            child.is_dir() and child.resolve() == child]
+
+
+def wait_for_guest(guest, args, started, earlier_boots):
+    deadline = time.monotonic() + 90
+    last_error = "no preflight yet"
+    while time.monotonic() < deadline:
+        try:
+            result = read_preflight(guest.spool, args, started, earlier_boots)
+            if guest.state() == "started" and not queue(guest.spool, "running"):
+                return result
+            last_error = "the guest is still recovering a prior work item"
+        except (OSError, ValueError) as error:
+            last_error = str(error)
+        time.sleep(0.5)
+    raise TimeoutError(f"Guest did not become ready: {last_error}")
+
+
+def stop_after_work(guest, evidence, guard, host_report):
+    # Cancel only an unclaimed request. A live job cleans itself, or is
+    # recovered by the guest LaunchAgent after the guest watchdog expires.
+    for pending in queue(guest.spool, "incoming"):
+        with tempfile.TemporaryDirectory(prefix=".cancel-", dir=guest.spool / "incoming") as folder:
+            try:
+                pending.rename(Path(folder) / pending.name)
+            except FileNotFoundError:
+                continue
+            host_report.setdefault("cancelledUnclaimedJobs", []).append(pending.name)
+    deadline = time.monotonic() + 35
+    while queue(guest.spool, "running") and time.monotonic() < deadline:
+        time.sleep(0.5)
+    active = queue(guest.spool, "running")
+    if active:
+        host_report["activeJobsBeforeShutdown"] = [path.name for path in active]
+    guest.stop(evidence, guard, host_report)
+    require(not active, "Guest shut down with an interrupted work item; the next cold boot must recover it")
+
+
+def qualify(guest, args):
+    manifest = package_manifest(args.manifest, args.source, args.dmg)
+    fixtures = load_fixtures(args.fixture_dir)
+    require(args.evidence_dir.absolute() == args.evidence_dir.resolve() and
+            not args.evidence_dir.resolve().is_relative_to(guest.spool),
+            "Store host evidence outside the guest-writable share")
+    evidence = args.evidence_dir.resolve()
+    evidence.mkdir(mode=0o700, parents=True)
+    package = evidence / manifest["asset"]["name"]
+    try:
+        copy_verified_package(args.dmg, package, manifest["asset"])
+    except BaseException:
+        package.unlink(missing_ok=True)
+        raise
+    write_json(evidence / "package-manifest.json", manifest)
+    host_report = {"schemaVersion": 1, "passed": False, "vmUUID": guest.vm_id, "vmName": guest.name,
+                   "hostOS": platform.mac_ver()[0], "utmVersion": guest.version, "utmBuild": guest.build,
+                   "spool": str(guest.spool), "source": args.source, "packageVersion": manifest["version"],
+                   "packageSha256": manifest["asset"]["sha256"], "packageBuildUrl": manifest["buildUrl"],
+                   "captureMode": args.capture, "fidelityVariant": args.fidelity_variant, "jobs": [],
+                   "startedAt": datetime.now(timezone.utc).isoformat()}
+    try:
+        with host_lock(guest.spool):
+            require(guest.state() == "stopped", "Qualification requires the dedicated VM to be powered off")
+            require(not queue(guest.spool, "incoming"), "Review the existing unclaimed request before starting SupportOS")
+            directory(guest.spool / "completed")
+            try:
+                previous_boot = uuid.UUID(read_json(guest.spool / "preflight.json")["bootSession"])
+            except FileNotFoundError:
+                previous_boot = None
+            earlier_boots = {boot for boot in (previous_boot, args.different_boot) if boot}
+            with tempfile.TemporaryDirectory(prefix="markwriter-supportos-host-") as scratch:
+                guard = Path(scratch) / "shutdown-dialog"
+                command("/usr/bin/xcrun", "swiftc", TOOL / "shutdown-dialog.swift", "-o", guard, timeout=35)
+                with subprocess.Popen(["/usr/bin/caffeinate", "-dis", "-w", str(os.getpid())]) as wake:
+                    try:
+                        started = datetime.now(timezone.utc).replace(microsecond=0)
+                        guest.start()
+                        preflight = wait_for_guest(guest, args, started, earlier_boots)
+                        write_json(evidence / "guest-preflight.json", preflight)
+                        boot = uuid.UUID(preflight["bootSession"])
+                        host_report["bootSession"] = str(boot)
+                        if previous_boot:
+                            host_report["previousBootSession"] = str(previous_boot)
+                        guest.capture(evidence / "guest-ready.png")
+                        scenarios = []
+                        if args.task == "verify-recovery":
+                            scenarios.extend((("qualify", True, "digest"), ("timeout-after-install", False, "live-timeout")))
+                        scenarios.append(("qualify", False, None))
+                        for mode, negative, failure_stage in scenarios:
+                            request = stage(guest.spool, package, manifest, fixtures, args, mode, negative)
+                            job_id = request["jobId"]
+                            host_report["jobs"].append({"jobId": job_id, "mode": mode, "expectedFailure": failure_stage})
+                            print(f"Staged {job_id}. Waiting for the installed SupportOS helper.", flush=True)
+                            job_evidence = directory(evidence / job_id)
+                            write_json(job_evidence / "request.json", request)
+                            result = wait_for_receipt(guest, args, request, job_evidence, boot, manifest, fixtures)
+                            if failure_stage:
+                                validate_negative(result, failure_stage, manifest)
+                            else:
+                                require(result["passed"], f"Guest job {job_id} failed: {result.get('failureReason')}")
+                    finally:
+                        had_failure = sys.exc_info()[0] is not None
+                        try:
+                            stop_after_work(guest, evidence, guard, host_report)
+                        except (OSError, ValueError, subprocess.SubprocessError) as error:
+                            host_report["shutdownError"] = str(error)
+                            if not had_failure:
+                                raise
+                        finally:
+                            wake.terminate()
+            host_report["passed"] = host_report.get("stopped") is True and "shutdownError" not in host_report
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        host_report["failure"] = str(error)
+        raise
+    finally:
+        package.unlink(missing_ok=True)
+        write_json(evidence / "host-receipt.json", host_report)
+        print(evidence / "host-receipt.json", flush=True)
+    return 0 if host_report["passed"] else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     tasks = parser.add_subparsers(dest="task", required=True)
-    preflight = tasks.add_parser("preflight", help="Read fresh helper identity, GUI permissions and guest boot session")
-    preflight.add_argument("--helper-cdhash", required=True, help="Reviewed CDHash printed at helper build")
     for task, purpose in (
-        ("run", "Submit the production qualification"),
-        ("verify-recovery", "Require clean digest failure, clean synthetic failure, then full qualification"),
+        ("preflight", "Check the setup of an already running VM"),
+        ("run", "Cold start, run the production qualification, and shut down"),
+        ("verify-recovery", "Reject a bad digest, recover from a live timeout, qualify, and shut down"),
     ):
         sub = tasks.add_parser(task, help=purpose)
+        sub.add_argument("--spool", required=True, type=Path, help="Absolute path to the dedicated MarkWriterSupportOS share")
+        sub.add_argument("--vm-uuid", required=True, type=uuid.UUID, help="Dedicated qualification VM UUID")
+        sub.add_argument("--vm-name", required=True, help="Dedicated qualification VM name")
+        sub.add_argument("--helper-cdhash", required=True, help="Reviewed helper CDHash")
+        sub.add_argument("--capture", choices=("utm", "guest"), default="utm",
+                         help="Finder capture path (default: UTM, guest requires Screen Recording)")
+        if task == "preflight":
+            continue
         sub.add_argument("dmg", type=Path)
-        sub.add_argument("sha256", help="Independently reviewed SHA-256 for this exact DMG")
-        sub.add_argument("--helper-cdhash", required=True, help="Reviewed CDHash printed at helper build")
-        sub.add_argument("--different-boot", type=uuid.UUID, metavar="BOOT_UUID",
-                         help="Require a guest boot UUID different from the supplied earlier session")
-        sub.add_argument("--timeout", type=int, choices=range(30, 901), metavar="30..900", default=720,
-                         help="Maximum seconds to wait for each receipt (default: 720)")
+        sub.add_argument("manifest", type=Path, help="Hosted macos-arm64.manifest.json for this run")
+        sub.add_argument("--source", required=True, help="Independently reviewed 40-character source revision")
+        sub.add_argument("--evidence-dir", required=True, type=Path, help="A new host-only directory for this invocation")
+        sub.add_argument("--fixture-dir", type=Path, default=TOOL.parent / "fixtures/source-fidelity")
+        sub.add_argument("--fidelity-variant", choices=("lf", "crlf"), default="lf")
+        sub.add_argument("--different-boot", type=uuid.UUID, metavar="BOOT_UUID")
+        sub.add_argument("--timeout", type=int, choices=range(60, 901), metavar="60..900", default=720,
+                         help="Maximum seconds to wait for each guest receipt (default: 720)")
     args = parser.parse_args()
-    if not CDHASH.fullmatch(args.helper_cdhash):
-        parser.error("expected a 40-character lowercase hex helper CDHash")
-    root = spool()
+    if not REVISION.fullmatch(args.helper_cdhash) or (
+            args.task != "preflight" and not REVISION.fullmatch(args.source)):
+        parser.error("expected 40 lowercase hex characters for source revision and helper CDHash")
+    require(args.spool.is_absolute(), "Use an absolute path to the dedicated spool")
+    guest = Guest(args)
     if args.task == "preflight":
-        result = read_json(root / "preflight.json")
-        print(json.dumps(result, indent=2, sort_keys=True))
-        try:
-            stamp = datetime.fromisoformat(result["updatedAt"].replace("Z", "+00:00"))
-            boot = uuid.UUID(result["bootSession"])
-            age = (datetime.now(timezone.utc) - stamp).total_seconds()
-        except (KeyError, TypeError, AttributeError, ValueError) as error:
-            raise ValueError("Guest preflight lacks a valid time or boot session") from error
-        if result.get("helperCDHash") != args.helper_cdhash or not -15 <= age <= 45:
-            raise ValueError(f"Preflight is from a different helper build or is stale for boot {boot}")
-        return 0 if all(result.get(grant) is True for grant in ("accessibility", "eventPosting", "screenRecording")) else 1
-    if not HEX.fullmatch(args.sha256):
-        parser.error("expected a 64-character lowercase hex SHA-256")
-    if args.task == "verify-recovery":
-        assert_negative(run_job(root, args, negative=True), "digest", args.sha256)
-        assert_negative(run_job(root, args, mode="fail-after-install"), "synthetic-failure", args.sha256)
-    return 0 if run_job(root, args)["passed"] else 1
+        require(guest.state() == "started", "Start the dedicated VM for the one-time preflight")
+        print(json.dumps(read_preflight(guest.spool, args, None, set()), indent=2, sort_keys=True))
+        return 0
+    return qualify(guest, args)
 
 
 if __name__ == "__main__":
