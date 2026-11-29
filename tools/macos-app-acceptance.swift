@@ -464,7 +464,8 @@ private extension Array where Element == String {
 
 // Call from the GUI login's main thread with an exact app extracted by the
 // calling package lane. All mutable input and the profile stay in local scratch.
-func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL) throws {
+func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
+                          workRoot: URL = FileManager.default.temporaryDirectory) throws {
     let fs = FileManager.default
     try fs.createDirectory(at: results, withIntermediateDirectories: true)
     let app = app.resolvingSymlinksInPath()
@@ -472,7 +473,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL) 
     let resultPath = results.appendingPathComponent("result.json")
     var receipt = MacOSAppReceipt(executablePath: executable.path)
     var driver: MacOSAppDriver?
-    let work = fs.temporaryDirectory.appendingPathComponent("markwriter-app-acceptance-\(UUID().uuidString)", isDirectory: true)
+    let work = workRoot.appendingPathComponent("markwriter-app-acceptance-\(UUID().uuidString)", isDirectory: true)
     defer {
         driver?.stop()
         try? fs.removeItem(at: work)
