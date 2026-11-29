@@ -46,6 +46,9 @@ export interface Document {
   viewState?: Partial<Record<'sourceAnchor' | 'sourceHead' | 'sourceScroll' | 'previewScroll' | 'renderedAnchor' | 'renderedHead' | 'renderedScroll', number>>
   sourceViewportAnchor?: number
   savedContent?: string
+  // Legacy recovery may observe empty disk bytes for guarding a later Save,
+  // even though the checkpoint omitted the bytes of the last actual Save.
+  unknownSavedBaseline?: boolean
   lastModified: Date
 }
 
@@ -224,7 +227,7 @@ export const useAppStore = create<AppState>((set, get) => {
         replace(snapshot.id, latest => latest.path !== owner.path ? latest : ({ ...latest, path: result?.path || canonical,
           title: result?.title || canonical.split(/[\\/]/).pop() || 'Untitled',
           conflictPath: undefined, diskContent: undefined, diskIssue: undefined, diskRevision: (latest.diskRevision ?? 0) + 1,
-          savedContent: snapshot.content, isDirty: latest.content !== snapshot.content,
+          savedContent: snapshot.content, unknownSavedBaseline: undefined, isDirty: latest.content !== snapshot.content,
         }))
         return true
       } catch (error) {
@@ -434,7 +437,7 @@ export const useAppStore = create<AppState>((set, get) => {
         }
         // Commit the reviewed revision in memory before replacing its persisted
         // recovery copy. A failed, stale, or interrupted read keeps the draft.
-        replace(id, doc => ({ ...doc, content, savedContent: content, isDirty: false,
+        replace(id, doc => ({ ...doc, content, savedContent: content, unknownSavedBaseline: undefined, isDirty: false,
           diskIssue: undefined, diskRevision: (doc.diskRevision ?? 0) + 1, revision: (doc.revision ?? 0) + 1,
           reloadCount: (doc.reloadCount ?? 0) + 1, viewState: undefined, sourceViewportAnchor: undefined,
           lastModified: new Date(),

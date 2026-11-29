@@ -3,7 +3,7 @@ import { baseline, type Document } from '../store/useAppStore'
 export function captureComparison(doc: Document) {
   return {
     id: doc.id, title: doc.title, revision: doc.revision ?? 0, current: doc.content,
-    original: baseline(doc), diskIssue: doc.diskIssue, recoveryConflict: !!doc.conflictPath,
+    original: doc.unknownSavedBaseline ? undefined : baseline(doc), diskIssue: doc.diskIssue, recoveryConflict: !!doc.conflictPath,
   }
 }
 export type ComparisonSnapshot = ReturnType<typeof captureComparison>

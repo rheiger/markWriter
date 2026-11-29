@@ -483,6 +483,7 @@ impl Windows {
                 document["title"] = json!(name);
             }
             let fields = document.as_object_mut().unwrap();
+            fields.remove("unknownSavedBaseline");
             fields.remove("conflictPath");
             fields.remove("diskContent");
         }

@@ -33,6 +33,13 @@ describe('raw Markdown comparison', () => {
       expect(captured).toMatchObject({ current: 'unsaved', original: savedContent, recoveryConflict: true })
       if (savedContent === undefined) expect(compareMarkdown(captured.original, captured.current)).toHaveProperty('message')
     }
+    // An empty disk matches the legacy recovery guard even if the original was externally truncated.
+    // Preserve the existing file ownership and guard while reporting the missing saved bytes.
+    const restored = await restoreSnapshot({ version: 1, documents: [dirty] }, true, async () => ({ content: '' }))
+    expect(restored.documents[0]).toMatchObject({ path: dirty.path, savedContent: '', content: 'unsaved', isDirty: true })
+    expect(captureComparison(restored.documents[0]).original).toBeUndefined()
+    const again = await restoreSnapshot({ version: 1, documents: restored.documents }, true, async () => ({ content: '' }))
+    expect(captureComparison(again.documents[0]).original).toBeUndefined()
     expect(captureComparison({ ...dirty, isDirty: false }).original).toBe(dirty.content)
     expect(captureComparison({ ...dirty, path: undefined, savedContent: '' }).original).toBe('')
   })
