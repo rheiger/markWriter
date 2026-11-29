@@ -7,7 +7,7 @@ import {
 import { createHtmlExport } from '../lib/htmlExport'
 import { rememberFileView, type FileView } from '../lib/session'
 import { dialogFolderOptions } from '../lib/dialogFolders'
-import { editorIsComposing } from '../lib/editorComposition'
+import { editorHasPendingSourceEdit, editorIsComposing } from '../lib/editorComposition'
 
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) return error.message
@@ -126,6 +126,12 @@ export interface DocumentOwner { label: string, id: string }
 type OpenOwnedDocument = { document: { id: string, path: string, title?: string, content?: string }, owner?: never } |
   { owner: DocumentOwner, document?: never }
 
+function blockedBySourceEdit(id: string) {
+  if (!editorHasPendingSourceEdit(id)) return false
+  useAppStore.getState().setError('Review the pending Markdown edit before continuing.')
+  return true
+}
+
 export function canStartWindowOperation() {
   const state = useAppStore.getState()
   return !checkpointing && !hasPendingDocumentOperation(state) && !state.documents.some(doc => editorIsComposing(doc.id))
@@ -173,7 +179,7 @@ export const useAppStore = create<AppState>((set, get) => {
     }))
   }
   const saveSnapshot = (snapshot: Document, path: string, as: boolean): Promise<boolean> => {
-    if (get().windowBusy && !windowReviewingSaves) return Promise.resolve(false)
+    if ((get().windowBusy && !windowReviewingSaves) || blockedBySourceEdit(snapshot.id)) return Promise.resolve(false)
     const run = async () => {
       set({ error: null, isLoading: true })
       let canonical = path
@@ -240,7 +246,7 @@ export const useAppStore = create<AppState>((set, get) => {
     return pending
   }
   const closeDocuments = async (ids: string[]): Promise<boolean> => {
-    if (closing || get().windowBusy) return false
+    if (closing || get().windowBusy || ids.some(blockedBySourceEdit)) return false
     closing = true
     try {
       for (const id of ids) {
@@ -254,7 +260,7 @@ export const useAppStore = create<AppState>((set, get) => {
         // Discard refers to the content the user reviewed. Save may leave newer edits.
         const canClose = () => {
           const latest = find(id)
-          return latest && (decision === 'discard' ? latest.content === doc.content : !latest.isDirty)
+          return latest && !blockedBySourceEdit(id) && (decision === 'discard' ? latest.content === doc.content : !latest.isDirty)
         }
         if (!canClose()) return false
         if (get().currentDocument?.id === id && activeViewCapture?.id === id) activeViewCapture.capture()
@@ -309,7 +315,7 @@ export const useAppStore = create<AppState>((set, get) => {
       return workspace(docs, state.currentDocument?.id)
     }),
     updateDocumentContent: (content, id = get().currentDocument?.id, reloadCount) => {
-      if (get().windowBusy || !id || (reloadCount !== undefined && (find(id)?.reloadCount ?? 0) !== reloadCount)) return
+      if (get().windowBusy || !id || editorHasPendingSourceEdit(id) || (reloadCount !== undefined && (find(id)?.reloadCount ?? 0) !== reloadCount)) return
       replace(id, doc => doc.content === content ? doc : ({ ...doc, content,
         savedContent: doc.savedContent ?? (doc.isDirty ? undefined : doc.content),
         revision: (doc.revision ?? 0) + 1,
@@ -406,7 +412,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const id = captured.id
       const eligible = (latest: Document | undefined) => sameDiskOwner(captured, latest) &&
         latest.revision === captured.revision && latest.content === captured.content && (!latest.isDirty || discardEdits) &&
-        !saving.has(id) && !closing && !get().windowBusy
+        !saving.has(id) && !closing && !get().windowBusy && !editorHasPendingSourceEdit(id)
+      if (blockedBySourceEdit(id)) return false
       if (!captured.path || reloading.has(id) || !eligible(find(id))) {
         set({ error: 'The document changed while preparing to reload. Review it and try again.' })
         return false
@@ -439,7 +446,7 @@ export const useAppStore = create<AppState>((set, get) => {
       } finally { reloading.delete(id) }
     },
     saveDocumentCopy: async (captured, path) => {
-      if (get().windowBusy) return false
+      if (get().windowBusy || blockedBySourceEdit(captured.id)) return false
       fileOperations++
       let canonical = path
       let reserved = false
@@ -462,7 +469,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
     saveAll: async () => {
-      if (get().windowBusy) return false
+      if (get().windowBusy || get().documents.some(doc => blockedBySourceEdit(doc.id))) return false
       fileOperations++
       try {
         const docs = get().documents.filter(d => d.isDirty)
@@ -477,7 +484,7 @@ export const useAppStore = create<AppState>((set, get) => {
       return closeDocuments(documents.filter(doc => doc.id !== keepId).map(doc => doc.id))
     },
     exportDocument: async (path, format, snapshot = get().currentDocument) => {
-      if (!snapshot || get().windowBusy) return
+      if (!snapshot || get().windowBusy || blockedBySourceEdit(snapshot.id)) return
       fileOperations++
       try {
         if (format !== 'html') throw new Error(`Unsupported export format: ${format}`)
@@ -519,7 +526,7 @@ export function openDocumentWithDialog() {
 }
 
 export function saveWithDialog(doc: Document, as = false): Promise<boolean> {
-  if (useAppStore.getState().windowBusy && !windowReviewingSaves) return Promise.resolve(false)
+  if ((useAppStore.getState().windowBusy && !windowReviewingSaves) || blockedBySourceEdit(doc.id)) return Promise.resolve(false)
   if (!as && doc.path) return useAppStore.getState().saveToPath(doc, doc.path)
   return withDocumentDialog(async () => {
     const folder = useAppStore.getState().config.defaultDocumentFolder
@@ -529,7 +536,7 @@ export function saveWithDialog(doc: Document, as = false): Promise<boolean> {
 }
 
 export async function saveCopyWithDialog(doc: Document): Promise<boolean> {
-  if (useAppStore.getState().windowBusy) return false
+  if (useAppStore.getState().windowBusy || blockedBySourceEdit(doc.id)) return false
   try {
     return await withDocumentDialog(async () => {
       const folder = useAppStore.getState().config.defaultDocumentFolder
@@ -563,7 +570,8 @@ export function watchOpenDocuments() {
 
 function hasPendingDocumentOperation(state: AppState) {
   return state.windowBusy || closing || fileOperations > 0 || loadingDocuments > 0 || pendingDocumentDialogs > 0 || saving.size > 0 || reloading.size > 0 ||
-    state.isLoading || state.pendingClose !== null || state.pendingDiskReload !== null
+    state.isLoading || state.pendingClose !== null || state.pendingDiskReload !== null ||
+    state.documents.some(doc => editorHasPendingSourceEdit(doc.id))
 }
 
 // The acceptance bridge can exercise this guard without installing or exiting.

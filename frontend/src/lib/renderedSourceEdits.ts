@@ -1,0 +1,190 @@
+import { getHTMLFromFragment } from '@tiptap/core'
+import { Fragment, type Node } from '@tiptap/pm/model'
+import type { Transaction } from '@tiptap/pm/state'
+import { ReplaceStep } from '@tiptap/pm/transform'
+import { escapeWysiwygText, fromWysiwygHtml, wysiwygInlineSources, wysiwygSemanticHtml, wysiwygSourceBlocks } from './markdown'
+
+type SourceSplice = { from: number; to: number; text: string }
+
+function applySplices(source: string, splices: SourceSplice[]) {
+  let cursor = 0
+  const chunks: string[] = []
+  for (const { from, to, text } of splices) {
+    chunks.push(source.slice(cursor, from), text)
+    cursor = to
+  }
+  chunks.push(source.slice(cursor))
+  return chunks.join('')
+}
+
+function serialize(nodes: Node[], schema: Node['type']['schema']) {
+  return fromWysiwygHtml(getHTMLFromFragment(Fragment.fromArray(nodes), schema))
+}
+
+function documentNodes(doc: Node) {
+  const nodes: Node[] = []
+  doc.forEach(node => nodes.push(node))
+  return nodes
+}
+
+// Use object identity only for unique immutable ProseMirror nodes. Matching
+// identical text would choose the wrong source block when text is repeated.
+function unchangedNodes(before: Node[], after: Node[]) {
+  const count = new Map<Node, number>()
+  const position = new Map<Node, number>()
+  for (const node of before) count.set(node, (count.get(node) ?? 0) + 1)
+  after.forEach((node, index) => position.set(node, position.has(node) ? -1 : index))
+  const anchors: { old: number; next: number }[] = []
+  let previous = -1
+  before.forEach((node, old) => {
+    const next = position.get(node)
+    if (count.get(node) !== 1 || next === undefined || next <= previous) return
+    anchors.push({ old, next })
+    previous = next
+  })
+  anchors.push({ old: before.length, next: after.length })
+  return anchors
+}
+
+function sourceEnding(source: string) {
+  return /\r\n|[\r\n]/.exec(source)?.[0] ?? '\n'
+}
+
+function convertNewlines(text: string, ending: string) {
+  return text.replace(/\r\n|[\r\n]/g, ending)
+}
+
+// Patch a single unambiguous textual difference before resorting to a block
+// rewrite. Context is matched on either side without skipping raw markup.
+function patchWithinBlock(raw: string, before: string, after: string): string | undefined {
+  let prefix = 0, suffix = 0
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++
+  while (suffix < before.length - prefix && suffix < after.length - prefix &&
+         before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+  const removed = before.slice(prefix, before.length - suffix)
+  const added = after.slice(prefix, after.length - suffix)
+  const left = before.slice(Math.max(0, prefix - 16), prefix)
+  const right = before.slice(before.length - suffix, before.length - suffix + 16)
+
+  // Try the closest source context first. A soft wrap or a different markup
+  // delimiter can shorten it, but a tied match is never resolved by position.
+  for (const [leftSize, rightSize] of [[left.length, right.length], [left.length, 0], [0, right.length]]) {
+    const needle = left.slice(left.length - leftSize) + removed + right.slice(0, rightSize)
+    if (!needle || (!leftSize && !rightSize)) continue
+    const position = raw.indexOf(needle)
+    if (position < 0 || raw.indexOf(needle, position + 1) >= 0) continue
+    const from = position + leftSize
+    return raw.slice(0, from) + added + raw.slice(from + removed.length)
+  }
+}
+
+// Map the actual transaction offsets, including edits in repeated text whose
+// longest common prefix would put the change on the wrong source line.
+function patchText(source: string, transaction: Transaction, after: Node, blocks: ReturnType<typeof wysiwygSourceBlocks>, represented: Node[]) {
+  const step = transaction.steps[0]
+  if (transaction.steps.length !== 1 || !(step instanceof ReplaceStep) ||
+      step.slice.openStart || step.slice.openEnd || transaction.doc !== after) return undefined
+  const $from = transaction.before.resolve(step.from), $to = transaction.before.resolve(step.to)
+  if (!$from.depth || !$from.sameParent($to) || !$from.parent.isTextblock) return undefined
+  const top = $from.node(1)
+  const index = represented.indexOf(top)
+  const range = blocks[index]
+  if (!range || represented.lastIndexOf(top) !== index) return undefined
+
+  const leaves: Node[] = []
+  if (top.isTextblock) leaves.push(top)
+  else top.descendants(node => { if (node.isTextblock) leaves.push(node) })
+  const inline = wysiwygInlineSources(source.slice(range.from, range.to))
+  if (inline.length !== leaves.length) return undefined
+  const projection = inline[leaves.indexOf($from.parent)]
+  if (!projection || projection.text !== $from.parent.textBetween(0, $from.parent.content.size, '', '\n')) return undefined
+
+  let inserted = '', onlyText = true
+  step.slice.content.forEach(node => {
+    onlyText &&= node.isText
+    inserted += node.text ?? ''
+  })
+  if (!onlyText) return undefined
+  const { positions } = projection
+  const left = $from.parentOffset, right = $to.parentOffset
+  const first = positions[left]?.from, previous = positions[left - 1]?.to
+  const rawStart = first !== undefined && first >= 0 ? first : previous
+  const rawEnd = left === right ? rawStart : positions[right - 1]?.to
+  if (rawStart === undefined || rawEnd === undefined || rawStart < 0 || rawEnd < rawStart) return undefined
+  // Source prefixes, markers, escaped entities and hard breaks may contain
+  // independent syntax. Only replace contiguous mapped characters here.
+  for (let i = left; i < right; i++) {
+    if (positions[i].from < 0 || (i > left && positions[i - 1].to !== positions[i].from)) return undefined
+  }
+  return { from: range.from + rawStart, to: range.from + rawEnd, text: escapeWysiwygText(inserted) }
+}
+
+/**
+ * Keep source outside the blocks owned by the edit, including Markdown-only
+ * gaps such as reference definitions. Try a narrower text splice before
+ * reserializing a changed block. Validate against the full rendered result to
+ * catch interactions at source boundaries that local syntax cannot predict.
+ */
+export function preserveRenderedSource(source: string, transaction: Transaction, afterDoc: Node, rendered: string) {
+  const beforeDoc = transaction.before
+  const blocks = wysiwygSourceBlocks(source)
+  const schema = beforeDoc.type.schema
+  const before = documentNodes(beforeDoc)
+  const after = documentNodes(afterDoc)
+  // Empty paragraphs (including the blank editor's placeholder paragraph) may
+  // have no source representation. They do not own a source range.
+  const represented = before.filter(node => {
+    if (node.type.name === 'paragraph' && node.content.size === 0) return false
+    return true
+  })
+  if (blocks.length !== represented.length) return undefined
+
+  const expected = wysiwygSemanticHtml(rendered)
+  const direct = patchText(source, transaction, afterDoc, blocks, represented)
+  if (direct) {
+    const candidate = applySplices(source, [direct])
+    if (wysiwygSemanticHtml(candidate) === expected) return candidate
+  }
+
+  const ending = sourceEnding(source)
+  const splices: SourceSplice[] = []
+  const exact: SourceSplice[] = []
+  let old = 0, next = 0
+  for (const anchor of unchangedNodes(represented, after)) {
+    const removed = represented.slice(old, anchor.old)
+    const inserted = after.slice(next, anchor.next)
+    if (removed.length === inserted.length) {
+      for (const [index, node] of removed.entries()) {
+        const range = blocks[old + index]
+        const text = convertNewlines(serialize([inserted[index]], schema), ending)
+        const prior = convertNewlines(serialize([node], schema), ending)
+        splices.push({ ...range, text })
+        exact.push({ ...range, text: patchWithinBlock(source.slice(range.from, range.to), prior, text) ?? text })
+      }
+    } else {
+      const text = convertNewlines(serialize(inserted, schema), ending)
+      if (removed.length) {
+        // Apply the replacement to the first block and remove the remainder
+        // individually to leave any non-rendering source between them alone.
+        for (let index = old; index < anchor.old; index++) {
+          const splice = { ...blocks[index], text: index === old ? text : '' }
+          splices.push(splice)
+          exact.push(splice)
+        }
+      } else if (text) {
+        const previous = blocks[old - 1]
+        const following = blocks[old]
+        const at = following?.from ?? previous?.to ?? 0
+        const splice = { from: at, to: at, text: following ? text + ending + ending : previous ? ending + ending + text : text }
+        splices.push(splice)
+        exact.push(splice)
+      }
+    }
+    old = anchor.old + 1
+    next = anchor.next + 1
+  }
+  const candidate = applySplices(source, exact)
+  if (wysiwygSemanticHtml(candidate) === expected) return candidate
+  const fallback = applySplices(source, splices)
+  if (fallback !== candidate && wysiwygSemanticHtml(fallback) === expected) return fallback
+}

@@ -246,3 +246,12 @@
 .search-group-3 { text-decoration-color: #a0009b; text-decoration-style: double; }
 .search-group-4 { text-decoration-color: #8a5900; text-decoration-style: wavy; }
 .search-group-5 { text-decoration-color: #006f76; text-decoration-style: dashed; }
+
+.source-edit-resolution {
+  padding: 10px 16px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.source-edit-resolution p { margin: 0 0 8px; }
+.source-edit-resolution button + button { margin-left: 8px; }

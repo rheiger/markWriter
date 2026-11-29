@@ -18,7 +18,8 @@ import { captureRenderedEngine, restoreRenderedEngine } from '../lib/renderedHis
 import { registerEditorTransfer } from '../lib/editorComposition'
 import './EditorView.css'
 import { useEditor, EditorContent } from '@tiptap/react'
-import type { Editor, JSONContent } from '@tiptap/core'
+import { Extension, type Editor, type JSONContent } from '@tiptap/core'
+import { Plugin, type EditorState as RenderedState, type Transaction } from '@tiptap/pm/state'
 import { closeHistory, isHistoryTransaction, undoDepth } from '@tiptap/pm/history'
 import mermaid from 'mermaid'
 import { codeHighlightKey, sourceCodeHighlighting } from '../lib/editorCodeHighlight'
@@ -26,6 +27,7 @@ import { useResolvedDark } from '../lib/theme'
 import { cancelAutomaticReplacement } from '../lib/technicalInput'
 import '../lib/codeHighlight.css'
 import { appendDbmlFence, toWysiwygHtml, fromWysiwygHtml, renderMappedMarkdown } from '../lib/markdown'
+import { preserveRenderedSource } from '../lib/renderedSourceEdits'
 import { parseInlineCodeDocument, createInlineCodeClipboardParser } from '../lib/inlineCodeParser'
 import { TableTools } from './TableTools'
 import { dbmlRenderer } from '../lib/dbmlRenderer'
@@ -55,6 +57,9 @@ function synchronizeRendered(editor: Editor, source: string) {
     .setContent(parseInlineCodeDocument(toWysiwygHtml(source), editor.schema).toJSON(), { emitUpdate: false })
     .run()
 }
+
+type RenderedBaseline = { editorState: RenderedState; journal: RenderedJournal }
+type PendingSourceEdit = { markdown: string; baseline: RenderedBaseline }
 
 type EditingMode = 'markdown' | 'wysiwyg'
 export type EditorMode = EditingMode | 'source' | 'preview'
@@ -164,7 +169,10 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const viewMode = presentation ?? editorMode
   const liveViewMode = useRef(viewMode)
   liveViewMode.current = viewMode
-  const canEdit = () => liveViewMode.current !== 'preview' &&
+  const beforeRendered = useRef(new WeakMap<Transaction, RenderedBaseline>())
+  const pendingSourceEdit = useRef<PendingSourceEdit>()
+  const [reviewSourceEdit, setReviewSourceEdit] = useState(false)
+  const canEdit = () => !pendingSourceEdit.current && liveViewMode.current !== 'preview' &&
     useAppStore.getState().currentDocument?.id === documentId
   const showSource = viewMode === 'source' || viewMode === 'markdown'
   const showPreview = viewMode === 'preview' || viewMode === 'markdown'
@@ -207,7 +215,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   // Store the serialized Markdown for exact validation plus its source delta.
   // Older checkpoints are limited to 128 entries and 2,000,000 UTF-16 units; a single current
   // external baseline remains pinned. Evicted/oversized older patches fall
-  // back to serialization rather than being matched by text at another depth.
+  // back to a transaction-owned source splice rather than using another depth.
   const renderedHistory = useRef<RenderedJournal>({ depth: 0, previous: 0, patches: new Map(), anchor: null })
   function trimCheckpoints() {
     const journal = renderedHistory.current, patches = journal.patches
@@ -225,7 +233,6 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     const journal = renderedHistory.current, patches = journal.patches
     patches.delete(depth)
     if (journal.anchor?.depth === depth) { journal.anchor = null; trimCheckpoints() }
-    if (semantic === canonical) return
     let prefix = 0, suffix = 0
     while (prefix < semantic.length && prefix < canonical.length && semantic[prefix] === canonical[prefix]) prefix++
     while (suffix < semantic.length - prefix && suffix < canonical.length - prefix && semantic[semantic.length - 1 - suffix] === canonical[canonical.length - 1 - suffix]) suffix++
@@ -240,7 +247,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   function restoreCheckpoint(depth: number, semantic: string) {
     const journal = renderedHistory.current
     const patch = journal.patches.get(depth) ?? (journal.anchor?.depth === depth ? journal.anchor.patch : undefined)
-    return restoreSourcePatch(patch, semantic)
+    return patch?.semantic === semantic ? restoreSourcePatch(patch, semantic) : undefined
   }
   function rememberRenderedSource(html: string, canonical: string, depth = 0) {
     const semantic = fromWysiwygHtml(html)
@@ -251,9 +258,28 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   if (!transfer && lastTiptapSemantic.current === null) rememberRenderedSource(initialHtml, lastTiptapSource.current)
   // Tiptap editor instance (WYSIWYG)
   const tiptap = useEditor({
-    extensions: renderedEditorExtensions(documentId, config.syntaxHighlighting),
+    extensions: [...renderedEditorExtensions(documentId, config.syntaxHighlighting),
+      Extension.create({
+        name: 'pendingSourceEdit',
+        addProseMirrorPlugins() {
+          return [new Plugin({
+            filterTransaction: transaction => !pendingSourceEdit.current || !transaction.docChanged || this.editor.view.composing,
+          })]
+        },
+      }),
+    ],
     content: initialHtml,
     onBeforeCreate: ({ editor }) => {
+      editor.on('beforeTransaction', ({ transaction, nextState }) => {
+        if (!editor.isInitialized || isUpdatingFromMarkdown.current || pendingSourceEdit.current ||
+            transaction.getMeta('preventUpdate') || nextState.doc.eq(editor.state.doc) ||
+            lastTiptapSource.current === lastTiptapSemantic.current) return
+        const journal = renderedHistory.current
+        beforeRendered.current.set(transaction, {
+          editorState: editor.state,
+          journal: { ...journal, patches: new Map(journal.patches), anchor: journal.anchor && { ...journal.anchor } },
+        })
+      })
       // Schema exists before Tiptap parses initial content. Preserve inline code
       // through a scoped parser; keep live DOM/IME parsing on the default path.
       editor.setOptions({ content: transfer?.data.rendered.editor.doc ?? parseInlineCodeDocument(initialHtml, editor.schema).toJSON(),
@@ -280,6 +306,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       setRenderedReady(true)
     },
     onTransaction: ({ editor, transaction, appendedTransactions }) => {
+      if (pendingSourceEdit.current) return
       const journal = renderedHistory.current, previous = journal.depth, next = undoDepth(editor.state)
       journal.previous = previous
       const changed = transaction.docChanged || appendedTransactions.some(tr => tr.docChanged)
@@ -311,7 +338,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       if (changed && editor.isInitialized && !isUpdatingFromMarkdown.current && lastTiptapSemantic.current !== null &&
           transaction.before.content.size === editor.state.doc.content.size && transaction.before.eq(editor.state.doc)) {
         if (isHistoryTransaction(transaction)) {
-          const canonical = restoreCheckpoint(next, lastTiptapSemantic.current)
+          const canonical = restoreCheckpoint(next, lastTiptapSemantic.current) ?? lastTiptapSource.current
           if (canonical !== lastTiptapSource.current) {
             lastTiptapSource.current = canonical
             updateDocumentContent(canonical)
@@ -325,14 +352,32 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       if (!editor.isInitialized || isUpdatingFromMarkdown.current) return
       const html = editor.getHTML()
       const markdownFromHtml = fromWysiwygHtml(html)
+      if (pendingSourceEdit.current) {
+        // ProseMirror may finish a native composition after staging its first
+        // update. Retain the complete composition in the proposal.
+        pendingSourceEdit.current.markdown = markdownFromHtml
+        return
+      }
       const history = isHistoryTransaction(transaction)
       const journal = renderedHistory.current
       const unchanged = markdownFromHtml === lastTiptapSemantic.current
-      const canonical = history ? restoreCheckpoint(journal.depth, markdownFromHtml) : unchanged ? lastTiptapSource.current : markdownFromHtml
+      const previousSource = lastTiptapSource.current
+      const restored = history ? restoreCheckpoint(journal.depth, markdownFromHtml) : undefined
+      const preserved = restored ?? (unchanged ? previousSource :
+        preserveRenderedSource(previousSource, transaction, editor.state.doc, markdownFromHtml))
+      const baseline = beforeRendered.current.get(transaction)
+      beforeRendered.current.delete(transaction)
+      if (preserved === undefined && baseline) {
+        pendingSourceEdit.current = { markdown: markdownFromHtml, baseline }
+        if (!editor.view.composing) editor.setEditable(false, false)
+        setReviewSourceEdit(true)
+        return
+      }
+      const canonical = preserved ?? markdownFromHtml
       if (!history && unchanged && journal.depth !== journal.previous) {
         copyCheckpoint(journal.previous, journal.depth)
       } else if (!history && !unchanged) rememberCheckpoint(journal.depth, markdownFromHtml, canonical)
-      if (!history && unchanged && !journal.anchor && !journal.patches.size && canonical !== markdownFromHtml) rememberCheckpoint(journal.depth, markdownFromHtml, canonical, true)
+      if (!history && unchanged && !journal.anchor && !journal.patches.size) rememberCheckpoint(journal.depth, markdownFromHtml, canonical, true)
       if (markdownFromHtml === lastTiptapSemantic.current && canonical === lastTiptapSource.current) return
       lastTiptapSemantic.current = markdownFromHtml
       lastTiptapSource.current = canonical
@@ -343,6 +388,28 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     enableInputRules: false,
     enablePasteRules: false,
   })
+
+  function resolveSourceEdit(apply: boolean) {
+    const pending = pendingSourceEdit.current
+    if (!pending || !tiptap || tiptap.isDestroyed || tiptap.view.composing) return
+    pendingSourceEdit.current = undefined
+    if (apply) {
+      const canonical = pending.markdown
+      lastTiptapSemantic.current = canonical
+      lastTiptapSource.current = canonical
+      const depth = undoDepth(tiptap.state)
+      renderedHistory.current.depth = depth
+      rememberCheckpoint(depth, canonical, canonical)
+      updateDocumentContent(canonical)
+    } else {
+      renderedHistory.current = pending.baseline.journal
+      tiptap.view.updateState(pending.baseline.editorState)
+    }
+    tiptap.setEditable(true, false)
+    setReviewSourceEdit(false)
+    useAppStore.getState().setError(null)
+    tiptap.view.focus()
+  }
 
   useEffect(() => {
     if (transfer && renderedReady && (!transfer.data.source || sourceView)) {
@@ -401,6 +468,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     if (documentId) return registerEditorTransfer(documentId, {
       capture: doc => captureForTransfer.current(doc),
       isComposing: () => isComposing.current(),
+      hasPendingSourceEdit: () => Boolean(pendingSourceEdit.current),
     })
   }, [documentId])
 
@@ -511,7 +579,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     }
   }, [active, focusRequest])
   const changeMode = (mode: EditorMode) => {
-    if (!active || isComposing.current()) return
+    if (!active || isComposing.current() || pendingSourceEdit.current) return
     const request = ++modeRequest.current
     const apply = () => {
       // Keep the same visual line even when the source pane's width changes.
@@ -1312,8 +1380,13 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
 
     return (
     <div className="document-editor-session">
+    {reviewSourceEdit && <div className="source-edit-resolution" role="group" aria-label="Review Markdown formatting">
+      <p role="alert">This rendered edit requires Markdown formatting changes outside the edited block.</p>
+      <button type="button" onClick={() => resolveSourceEdit(true)}>Apply edit and formatting changes</button>
+      <button type="button" onClick={() => resolveSourceEdit(false)}>Discard rendered edit</button>
+    </div>}
     <FindReplace documentId={documentId} source={currentDocument.content} view={sourceView} editor={tiptap}
-      mode={editorMode} active={active && viewMode !== 'preview'} open={find.open} replace={find.replace} request={find.request}
+      mode={editorMode} active={active && viewMode !== 'preview' && !reviewSourceEdit} open={find.open} replace={find.replace} request={find.request}
       onClose={() => { setFind(current => ({ ...current, open: false })); if (editorMode === 'markdown') sourceView?.focus(); else tiptap?.commands.focus() }}
       onSource={() => changeMode('markdown')} />
     <div
@@ -1328,7 +1401,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       }}
       ref={containerRef}
     >
-      {viewMode === 'wysiwyg' && active && <TableTools editor={tiptap} />}
+      {viewMode === 'wysiwyg' && active && !reviewSourceEdit && <TableTools editor={tiptap} />}
       <div style={{ display: viewMode === 'wysiwyg' ? 'none' : 'flex', flex: 1, minWidth: 0 }}>
           {/* Editor Pane */}
           <div style={{

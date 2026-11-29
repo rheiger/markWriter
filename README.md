@@ -13,7 +13,7 @@ MarkWriter renders a bounded set of offline PlantUML sequence, class and flat co
 - Offline syntax highlighting, Mermaid, [PlantUML sequence, class and flat component diagrams](docs/supported-markdown.md), [DOT](docs/dot-security.md), [DBML](docs/dbml-2.7.md), explicit math fences and [SQL DDL import preview](docs/sql-import-preview.md).
 - Searchable offline **Help → User Guide**.
 
-Markdown is canonical. Navigation and view changes preserve its bytes; actual WYSIWYG edits may normalize syntax. Rendering is bounded and falls back to source when limits are exceeded. See [editing conventions](docs/supported-markdown.md) and [regex search](docs/regex-search.md). Plugins, draw.io and PDF export are not implemented.
+Markdown is canonical. Navigation and view changes preserve its bytes. WYSIWYG preserves untouched source and may regenerate the syntax of edited blocks. Rendering is bounded and falls back to source when limits are exceeded. See [editing conventions](docs/supported-markdown.md) and [regex search](docs/regex-search.md). Plugins, draw.io and PDF export are not implemented.
 
 ## Build and develop
 

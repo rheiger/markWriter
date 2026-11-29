@@ -1,3 +1,4 @@
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { foldedRanges } from '@codemirror/language'
 import { EditorView as CMView } from '@codemirror/view'
 import { SearchQuery, setSearchQuery, findNext, openSearchPanel } from '@codemirror/search'
@@ -7,7 +8,7 @@ import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { EditorView, restoreSourcePatch, type EditorViewRef } from './EditorView'
 import { toWysiwygHtml } from '../lib/markdown'
-import { useAppStore } from '../store/useAppStore'
+import { saveWithDialog, useAppStore } from '../store/useAppStore'
 
 const chart = 'flowchart TD\n  A["<b>Start</b> & finish"] --> B[End]'
 const fixture = '# Document\n\nA paragraph.\n\n```mermaid\n' + chart + '\n```\n\n| Name | Value |\n| --- | --- |\n| **Bold** | a \\| b |\n\n- [x] Done\n- [ ] Pending\n'
@@ -34,6 +35,167 @@ async function wysiwyg(ref: React.RefObject<EditorViewRef>) {
 
 describe('document fidelity with real editors', () => {
   beforeEach(() => useAppStore.setState({ documents: [], currentDocument: null, error: null }))
+
+  it('preserves the untouched paragraph and final LF in the #201 reproduction', async () => {
+    const source = 'Intro paragraph.\n\nFirst wrapped line\ncontinues on the second line\nand ends on the third.\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.commands.insertContentAt(1, 'Edited '))
+    expect(ref.current!.getMarkdown()).toBe('Edited ' + source)
+    expect(useAppStore.getState().currentDocument?.content).toBe('Edited ' + source)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe('Edited ' + source)
+  })
+
+  it('places an edit in the selected occurrence of wrapped repeated text', async () => {
+    const source = 'repeat\r\nrepeat\r\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('repeat ', 1)))
+    expect(ref.current!.getMarkdown()).toBe('repeat repeat\r\nrepeat\r\n')
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('preserves wraps, mixed line endings, hard breaks and indent inside a changed block', async () => {
+    const source = '> First line.  \r\n> Middle wrapped\n>   and continued.\\\r\n> Last line.'
+    const { ref, editor } = await mount(source)
+    let position = -1
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text!.startsWith('Middle')) position = pos
+    })
+    expect(position).toBeGreaterThan(0)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('Edited ', position)))
+    const edited = source.replace('Middle wrapped', 'Edited Middle wrapped')
+    expect(ref.current!.getMarkdown()).toBe(edited)
+    await markdown(ref)
+    await wysiwyg(ref)
+    expect(ref.current!.getMarkdown()).toBe(edited)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('rewrites only the touched block when a replacement crosses a source wrap', async () => {
+    const source = 'Alpha first\r\n  continuation beta.\r\n\r\n[site]: https://example.com\r\n\r\nUnchanged\r\n  [site].\r\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('edited', 7, 25)))
+    expect(ref.current!.getMarkdown()).toBe(
+      'Alpha edited beta.\r\n\r\n[site]: https://example.com\r\n\r\nUnchanged\r\n  [site].\r\n',
+    )
+    expect(useAppStore.getState().error).toBeNull()
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('stages an unprovable edit until explicitly applied or discarded', async () => {
+    const source = 'Before.\n\nKeep these\nwraps.\n\n~~~~js\nconst a = 1;\n'
+    const { ref, editor } = await mount(source)
+    const { closeHistory } = await import('@tiptap/pm/history')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('Prior ', 1))))
+    const prior = 'Prior ' + source
+    expect(ref.current!.getMarkdown()).toBe(prior)
+    const append = () => act(() => editor.view.dispatch(closeHistory(
+      editor.state.tr.insert(editor.state.doc.content.size,
+        editor.schema.nodes.paragraph.create(null, editor.schema.text('New paragraph.'))),
+    )))
+    append()
+    expect(screen.getByRole('group', { name: 'Review Markdown formatting' })).toBeVisible()
+    expect(editor.getText()).toContain('New paragraph.')
+    expect(ref.current!.getMarkdown()).toBe(prior)
+    expect(editor.isEditable).toBe(false)
+    const store = useAppStore.getState()
+    await act(async () => {
+      expect(await store.saveDocument()).toBe(false)
+      expect(await store.saveDocumentAs('/copy.md')).toBe(false)
+      expect(await store.saveAll()).toBe(false)
+      expect(await store.closeDocument('doc-1')).toBe(false)
+    })
+    act(() => ref.current!.setMode('markdown'))
+    expect(ref.current!.getEditorView()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard rendered edit' }))
+    expect(editor.getText()).not.toContain('New paragraph.')
+    expect(ref.current!.getMarkdown()).toBe(prior)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(prior)
+
+    append()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply edit and formatting changes' }))
+    expect(ref.current!.getMarkdown()).toBe('Prior Before.\n\nKeep these wraps.\n\n```js\nconst a = 1;\n```\n\nNew paragraph.')
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(prior)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toMatch(/New paragraph\.$/)
+  })
+
+  it('saves captured exact bytes through desktop IPC, preserves newer edits, and reopens Save As', async () => {
+    const path = '/test.md', copy = '/copy.md'
+    const source = 'Intro paragraph.\r\n\r\nKeep these\r\nwrapped lines.'
+    const disk = new Map([[path, source]])
+    let finishWrite: (() => void) | undefined
+    vi.stubGlobal('isTauri', true)
+    mockIPC(async (command, raw) => {
+      const args = raw as { id: string; content: string; path: string; expected?: string }
+      if (command === 'save_document') {
+        if (disk.get(args.path) !== args.expected) throw { diskState: 'changed' }
+        await new Promise<void>(resolve => { finishWrite = resolve })
+        disk.set(args.path, args.content)
+        return { path: args.path }
+      }
+      if (command === 'plugin:dialog|save') return copy
+      if (command === 'canonical_document_path') return args.path
+      if (command === 'save_document_as') {
+        disk.set(args.path, args.content)
+        return { path: args.path }
+      }
+      if (command === 'open_owned_document') return {
+        owner: { id: 'reopened', label: 'main' },
+        document: { id: 'reopened', path: args.path, content: disk.get(args.path) },
+      }
+      if (command === 'save_workspace' || command === 'release_document_claim') return undefined
+      throw new Error('Unexpected desktop command ' + command)
+    })
+    try {
+      const { ref, editor } = await mount(source)
+      act(() => editor.commands.insertContentAt(1, 'Edited '))
+      const captured = 'Edited ' + source
+      let write: Promise<boolean>
+      act(() => { write = useAppStore.getState().saveDocument() })
+      await waitFor(() => expect(finishWrite).toBeTypeOf('function'))
+
+      await markdown(ref)
+      act(() => ref.current!.getEditorView()!.dispatch({ changes: { from: 0, insert: 'Source ' } }))
+      const newer = 'Source ' + captured
+      expect(ref.current!.getMarkdown()).toBe(newer)
+      act(() => useAppStore.getState().setCurrentDocument({
+        id: 'separate', path: '/separate.md', title: 'Separate', content: 'Other\n', isDirty: false, lastModified: new Date(),
+      }))
+      await act(async () => { finishWrite!(); expect(await write!).toBe(true) })
+      expect(disk.get(path)).toBe(captured)
+      expect(ref.current!.getMarkdown()).toBe('Other\n')
+      expect(useAppStore.getState().documents.find(doc => doc.id === 'doc-1')).toMatchObject({
+        content: newer, savedContent: captured, isDirty: true,
+      })
+
+      act(() => useAppStore.getState().activateDocument('doc-1'))
+      disk.set(path, 'External change.\r\n')
+      await act(async () => { expect(await useAppStore.getState().saveDocument()).toBe(false) })
+      expect(disk.get(path)).toBe('External change.\r\n')
+      expect(ref.current!.getMarkdown()).toBe(newer)
+      expect(useAppStore.getState().currentDocument?.diskIssue).toBe('changed')
+
+      await act(async () => { expect(await saveWithDialog(useAppStore.getState().currentDocument!, true)).toBe(true) })
+      expect(disk.get(copy)).toBe(newer)
+      await act(async () => { expect(await useAppStore.getState().closeDocument('doc-1')).toBe(true) })
+      await act(async () => useAppStore.getState().openDocument(copy))
+      expect(ref.current!.getMarkdown()).toBe(newer)
+      expect(useAppStore.getState().currentDocument).toMatchObject({ path: copy, isDirty: false })
+    } finally {
+      clearMocks()
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('keeps PlantUML source and Undo across WYSIWYG and Preview fallbacks', async () => {
     const { plantumlRenderer } = await import('../lib/plantumlRenderer')
@@ -1103,7 +1265,7 @@ describe('rendered canonical history positions', () => {
     act(() => useAppStore.getState().setCurrentDocument({id:'other', title:'Other', content:'Foo\r\n', isDirty:false, lastModified:new Date()}))
     await waitFor(() => expect(ref.current!.getMarkdown()).toBe('Foo\r\n'))
     act(() => useAppStore.getState().activateDocument('doc-1'))
-    await waitFor(() => expect(ref.current!.getMarkdown()).toBe('FooX'))
+    await waitFor(() => expect(ref.current!.getMarkdown()).toBe('FooX\n'))
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
     expect(useAppStore.getState().documents.find(d => d.id === 'other')!.content).toBe('Foo\r\n')
@@ -1114,11 +1276,11 @@ describe('rendered canonical history positions', () => {
     const { editor, ref } = await mount('Foo\n')
     act(() => { editor.view.dispatch(editor.state.tr.insertText('X', 4)); editor.view.dispatch(editor.state.tr.insertText('Y', 5)) })
     expect(undoDepth(editor.state)).toBe(1)
-    expect(ref.current!.getMarkdown()).toBe('FooXY')
+    expect(ref.current!.getMarkdown()).toBe('FooXY\n')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
     act(() => ref.current!.redo())
-    expect(ref.current!.getMarkdown()).toBe('FooXY')
+    expect(ref.current!.getMarkdown()).toBe('FooXY\n')
   })
 
   it('keeps an imported source checkpoint through history pruning', async () => {
@@ -1144,35 +1306,26 @@ describe('rendered canonical history positions', () => {
   }, 15000)
 
   it('distinguishes equal rendered content at different history positions', async () => {
-    const { closeHistory, undoDepth, redoDepth } = await import('@tiptap/pm/history')
-    const { editor, ref } = await mount('Foo\n')
-    const isolated = (from: number, to: number, text: string) => act(() => {
-      editor.view.dispatch(closeHistory(editor.state.tr.insertText(text, from, to)))
-      editor.view.dispatch(closeHistory(editor.state.tr).setMeta('addToHistory', false))
-    })
-    isolated(4,4,'X')
-    isolated(4,5,'')
-    expect(ref.current!.getMarkdown()).toBe('Foo')
+    const { closeHistory } = await import('@tiptap/pm/history')
+    const { editor, ref } = await mount('__Foo__\n')
+    const bold = editor.schema.marks.bold
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.removeMark(1, 4, bold))))
+    expect(ref.current!.getMarkdown()).toBe('Foo\n')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.addMark(1, 4, bold.create()))))
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(true)
-    isolated(4,4,'Y')
-    expect(undoDepth(editor.state)).toBe(3)
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('Y', 2))))
+    expect(ref.current!.getMarkdown()).toBe('**FYoo**\n')
     act(() => ref.current!.undo())
-    expect(undoDepth(editor.state)).toBe(2)
-    expect(ref.current!.getMarkdown()).toBe('Foo')
-    expect(useAppStore.getState().currentDocument!.isDirty).toBe(true)
-    expect(redoDepth(editor.state)).toBe(1)
-    act(() => ref.current!.redo())
-    expect(ref.current!.getMarkdown()).toBe('FooY')
-    act(() => ref.current!.undo())
-    isolated(4,4,'Z')
-    expect(redoDepth(editor.state)).toBe(0)
-    act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('Foo')
-    act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('FooX')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe('__Foo__\n')
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(false)
+    act(() => ref.current!.redo())
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
   })
 })
 
@@ -1186,32 +1339,33 @@ describe('equal-model rendered history events', () => {
   })
   it('tracks equal-model transactions at dirty positions and truncates redo on a new branch', async () => {
     const { closeHistory, undoDepth, redoDepth } = await import('@tiptap/pm/history')
-    const { editor, ref } = await mount('Foo\n')
-    const isolated = (from: number, to: number, text: string) => act(() => {
-      editor.view.dispatch(closeHistory(editor.state.tr.insertText(text, from, to)))
-      editor.view.dispatch(closeHistory(editor.state.tr).setMeta('addToHistory', false))
-    })
-    isolated(4, 4, 'X'); isolated(4, 5, '')
-    expect(ref.current!.getMarkdown()).toBe('Foo')
-    isolated(1, 4, 'Foo') // Equal final model still advances real history.
+    const { editor, ref } = await mount('__Foo__\n')
+    const bold = editor.schema.marks.bold.create()
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.removeMark(1, 4, bold))))
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.addMark(1, 4, bold))))
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
+    // The replacement is equal to the current model but advances the history.
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.replaceWith(1, 4, editor.schema.text('Foo', [bold])))))
     expect(undoDepth(editor.state)).toBe(3)
-    isolated(4, 4, 'Y')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('Y', 2))))
     act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('Foo')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('Foo')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(true)
     act(() => ref.current!.redo())
-    expect(ref.current!.getMarkdown()).toBe('Foo')
-    isolated(4, 4, 'Z')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('Z', 2))))
     expect(redoDepth(editor.state)).toBe(0)
     act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('Foo')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     act(() => ref.current!.undo())
-    act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('FooX')
+    expect(ref.current!.getMarkdown()).toBe('**Foo**\n')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe('__Foo__\n')
+    expect(useAppStore.getState().currentDocument!.isDirty).toBe(false)
   })
 
   it('keeps equal-model checkpoints aligned when ProseMirror prunes history', async () => {
@@ -1238,7 +1392,7 @@ describe('equal-model rendered history events', () => {
     act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('X', 4))))
     act(() => editor.view.dispatch(editor.state.tr.insertText('Bar', 1, 4).setMeta('addToHistory', false)))
     act(() => ref.current!.undo())
-    expect(ref.current!.getMarkdown()).toBe('Bar')
+    expect(ref.current!.getMarkdown()).toBe('Bar\n')
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(true)
   })
 
@@ -1257,7 +1411,7 @@ describe('equal-model rendered history events', () => {
     expect(undoDepth(editor.state)).toBe(1)
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
     await replace('Foo', 'FooX')
-    expect(ref.current!.getMarkdown()).toBe('FooX')
+    expect(ref.current!.getMarkdown()).toBe('FooX\n')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(false)
@@ -1266,7 +1420,7 @@ describe('equal-model rendered history events', () => {
     act(() => ref.current!.redo())
     expect(ref.current!.getMarkdown()).toBe('Foo\n')
     act(() => ref.current!.redo())
-    expect(ref.current!.getMarkdown()).toBe('FooX')
+    expect(ref.current!.getMarkdown()).toBe('FooX\n')
   })
 })
 
@@ -1308,7 +1462,7 @@ describe('rendered Find and Replace after equal-model transactions', () => {
       await waitFor(() => expect(screen.getByText('1 matches · wraps')).toBeVisible())
       fireEvent.click(screen.getByRole('button', { name: 'Replace All' }))
       expect(editor.getText()).toBe('Hello')
-      expect(ref.current!.getMarkdown()).toBe('Hello')
+      expect(ref.current!.getMarkdown()).toBe('Hello\n')
       act(() => ref.current!.undo())
       expect(ref.current!.getMarkdown()).toBe('Foo\n')
       expect(useAppStore.getState().currentDocument!.isDirty).toBe(false)
