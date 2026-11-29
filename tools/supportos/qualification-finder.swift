@@ -368,6 +368,7 @@ private func captureOwnedFinderFailure(_ application: AXUIElement, finder: NSRun
 
 @MainActor
 private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String, to path: URL) async throws {
+    try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look no longer shows the job fixture")
     guard let position = finderAttribute(window, kAXPositionAttribute),
           let size = finderAttribute(window, kAXSizeAttribute),
           CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
@@ -396,6 +397,7 @@ private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String,
     configuration.showsCursor = false
     let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: preview),
                                                             configuration: configuration)
+    try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look switched fixtures during capture")
     guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
         throw SupportOSError("Could not encode Finder screenshot")
     }
@@ -669,16 +671,20 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
             events.append(event)
         }
         if (!timeout || events.count == expected.count), let preview = try quickLookWindow(application) {
-            let snapshot = finderTree(preview)
-            tree = snapshot
-            do {
-                fallbackHashes = try verifyFinderTree(snapshot, filename: file.lastPathComponent, fixture: fixture)
-                matchedWindow = preview
-                if visibleMilliseconds == nil {
-                    visibleMilliseconds = Int((ProcessInfo.processInfo.systemUptime - requestStarted) * 1000)
+            if ownsFinderPreview(preview, filename: file.lastPathComponent) {
+                let snapshot = finderTree(preview)
+                tree = snapshot
+                do {
+                    fallbackHashes = try verifyFinderTree(snapshot, filename: file.lastPathComponent, fixture: fixture)
+                    matchedWindow = preview
+                    if visibleMilliseconds == nil {
+                        visibleMilliseconds = Int((ProcessInfo.processInfo.systemUptime - requestStarted) * 1000)
+                    }
+                } catch {
+                    lastProblem = error.localizedDescription
                 }
-            } catch {
-                lastProblem = error.localizedDescription
+            } else {
+                lastProblem = "The Quick Look card does not belong to the job fixture"
             }
         }
         if matchedWindow != nil && events.count == expected.count { break }
