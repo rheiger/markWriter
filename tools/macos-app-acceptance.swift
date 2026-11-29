@@ -39,16 +39,22 @@ private enum MacOSAppAX {
 
     static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
 
-    static func hit(_ point: CGPoint, belongsTo expected: AXUIElement) -> Bool {
+    static func menuHit(_ point: CGPoint, belongsTo expected: AXUIElement, in system: AXUIElement) -> MacOSAppMenuHit {
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
-              var candidate = hit else { return false }
+        let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
+        var candidate = status == .success ? hit : nil
         for _ in 0..<8 {
-            if same(candidate, expected) { return true }
-            guard let parent: AXUIElement = value(candidate, kAXParentAttribute) else { return false }
-            candidate = parent
+            guard let element = candidate else { break }
+            if same(element, expected) {
+                return MacOSAppMenuHit(x: point.x, y: point.y, status: status.rawValue,
+                                       pid: nil, role: nil, matched: true)
+            }
+            candidate = value(element, kAXParentAttribute)
         }
-        return false
+        var pid: pid_t = 0
+        let hasPID = hit.map { AXUIElementGetPid($0, &pid) == .success } ?? false
+        return MacOSAppMenuHit(x: point.x, y: point.y, status: status.rawValue,
+                               pid: hasPID ? pid : nil, role: hit.map(role), matched: false)
     }
 
     static func frame(_ element: AXUIElement) -> CGRect? {
@@ -170,6 +176,21 @@ private struct MacOSAppViewRetry: Encodable {
     let ownedAppFrontmost: Bool
 }
 
+private struct MacOSAppMenuHit: Encodable {
+    let x: CGFloat
+    let y: CGFloat
+    let status: Int32
+    let pid: pid_t?
+    let role: String?
+    let matched: Bool
+}
+
+private struct MacOSAppMenuProbe: Encodable {
+    let target: String
+    let ownedAppFrontmost: Bool
+    let hits: [MacOSAppMenuHit]
+}
+
 private final class MacOSAppDriver {
     let app: URL
     let work: URL
@@ -178,6 +199,7 @@ private final class MacOSAppDriver {
     let process = Process()
     private var log: FileHandle?
     private var viewRetries: [MacOSAppViewRetry] = []
+    private var menuProbes: [MacOSAppMenuProbe] = []
     private lazy var application = AXUIElementCreateApplication(process.processIdentifier)
     private var window: AXUIElement? {
         MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
@@ -344,10 +366,39 @@ private final class MacOSAppDriver {
               let bounds = MacOSAppAX.frame(element), CGDisplayBounds(CGMainDisplayID()).contains(bounds) else {
             throw MacOSAppAcceptanceError("Cannot click \(description) in the verified app's visible primary display")
         }
-        let point = CGPoint(x: bounds.midX, y: bounds.midY)
-        try macOSAppRequire(MacOSAppAX.hit(point, belongsTo: element) && ownsForeground,
-                            "The verified app's \(description) is not the topmost control at its click point")
-        try click(point, description) { $0.post(tap: .cghidEventTap) }
+        let system = AXUIElementCreateSystemWide()
+        var hits: [MacOSAppMenuHit] = []
+        var clicked = false
+        defer {
+            if hits.count > 1 || !clicked {
+                menuProbes.append(MacOSAppMenuProbe(target: description, ownedAppFrontmost: ownsForeground, hits: hits))
+                try? writeMacOSAppJSON(menuProbes, to: results.appendingPathComponent("native-menu-hit-tests.json"))
+            }
+        }
+        // A menu can expose its AX rows before the window server stacks the
+        // popup. Try only points inside the selected row and require an exact hit.
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.25
+        for _ in 0..<6 {
+            for widthFraction in [0.5, 0.25, 0.75] {
+                try macOSAppRequire(ownsForeground && process.isRunning,
+                                    "Verified MarkWriter PID lost the foreground before \(description)")
+                let point = CGPoint(x: bounds.minX + bounds.width * widthFraction, y: bounds.midY)
+                let hit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
+                hits.append(hit)
+                if hit.matched && ProcessInfo.processInfo.systemUptime < deadline {
+                    try macOSAppRequire(ownsForeground && process.isRunning,
+                                        "Verified MarkWriter PID lost the foreground before \(description)")
+                    try click(point, description) { $0.post(tap: .cghidEventTap) }
+                    clicked = true
+                    return
+                }
+                if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+        }
+        throw MacOSAppAcceptanceError("The verified app's \(description) never became the topmost control at a tested point")
     }
 
     private static func normalizedMenuTitle(_ title: String) -> String {
