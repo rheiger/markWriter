@@ -145,7 +145,8 @@ func supportOSGuestGuard() throws {
     let type = withUnsafeBytes(of: &filesystem.f_fstypename) { bytes in
         String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
     }
-    try supportOSRequire(mounted == 0 && type == "virtiofs", "The fixed writable VirtioFS share is unavailable (\(type))")
+    try supportOSRequire(mounted == 0 && ["AppleVirtIOFS", "virtiofs"].contains(type),
+                         "The fixed writable VirtioFS share is unavailable (\(type))")
     try supportOSRequire(Bundle.main.bundleIdentifier == supportOSID &&
         Bundle.main.bundleURL.resolvingSymlinksInPath().path == supportOSBundlePath.resolvingSymlinksInPath().path,
         "Use the installed, sealed SupportOS qualification app")
