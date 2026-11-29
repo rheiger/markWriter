@@ -1,8 +1,10 @@
 import { getHTMLFromFragment } from '@tiptap/core'
 import { Fragment, type Node } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
-import { ReplaceStep } from '@tiptap/pm/transform'
-import { escapeWysiwygText, fromWysiwygHtml, wysiwygInlineSources, wysiwygSemanticHtml, wysiwygSourceBlocks } from './markdown'
+import { AddMarkStep, ReplaceStep } from '@tiptap/pm/transform'
+import { escapeWysiwygText, fromWysiwygHtml, toWysiwygHtml, wysiwygInlineSources, wysiwygSemanticHtml, wysiwygSourceBlocks } from './markdown'
+
+import { parseInlineCodeDocument } from './inlineCodeParser'
 
 type SourceSplice = { from: number; to: number; text: string }
 
@@ -68,7 +70,11 @@ function patchWithinBlock(raw: string, before: string, after: string): string | 
 
   // Try the closest source context first. A soft wrap or a different markup
   // delimiter can shorten it, but a tied match is never resolved by position.
-  for (const [leftSize, rightSize] of [[left.length, right.length], [left.length, 0], [0, right.length]]) {
+  for (const [leftSize, rightSize] of [
+    [left.length, right.length], [left.length, 0], [0, right.length],
+    [Math.min(left.length, 6), Math.min(right.length, 6)],
+    [Math.min(left.length, 6), 0], [0, Math.min(right.length, 6)],
+  ]) {
     const needle = left.slice(left.length - leftSize) + removed + right.slice(0, rightSize)
     if (!needle || (!leftSize && !rightSize)) continue
     const position = raw.indexOf(needle)
@@ -82,8 +88,8 @@ function patchWithinBlock(raw: string, before: string, after: string): string | 
 // longest common prefix would put the change on the wrong source line.
 function patchText(source: string, transaction: Transaction, after: Node, blocks: ReturnType<typeof wysiwygSourceBlocks>, represented: Node[]) {
   const step = transaction.steps[0]
-  if (transaction.steps.length !== 1 || !(step instanceof ReplaceStep) ||
-      step.slice.openStart || step.slice.openEnd || transaction.doc !== after) return undefined
+  if (transaction.steps.length !== 1 || transaction.doc !== after ||
+      (!(step instanceof ReplaceStep) && !(step instanceof AddMarkStep))) return undefined
   const $from = transaction.before.resolve(step.from), $to = transaction.before.resolve(step.to)
   if (!$from.depth || !$from.sameParent($to) || !$from.parent.isTextblock) return undefined
   const top = $from.node(1)
@@ -99,12 +105,6 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
   const projection = inline[leaves.indexOf($from.parent)]
   if (!projection || projection.text !== $from.parent.textBetween(0, $from.parent.content.size, '', '\n')) return undefined
 
-  let inserted = '', onlyText = true
-  step.slice.content.forEach(node => {
-    onlyText &&= node.isText
-    inserted += node.text ?? ''
-  })
-  if (!onlyText) return undefined
   const { positions } = projection
   const left = $from.parentOffset, right = $to.parentOffset
   const first = positions[left]?.from, previous = positions[left - 1]?.to
@@ -116,7 +116,42 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
   for (let i = left; i < right; i++) {
     if (positions[i].from < 0 || (i > left && positions[i - 1].to !== positions[i].from)) return undefined
   }
-  return { from: range.from + rawStart, to: range.from + rawEnd, text: escapeWysiwygText(inserted) }
+  const from = range.from + rawStart, to = range.from + rawEnd
+  if (step instanceof AddMarkStep) {
+    const schema = after.type.schema
+    const markdown = (doc: Node) => fromWysiwygHtml(getHTMLFromFragment(doc.slice(step.from, step.to).content, schema))
+    const prior = markdown(transaction.before), next = markdown(after)
+    const at = next.indexOf(prior)
+    if (!prior || at < 0 || next.indexOf(prior, at + 1) >= 0 || prior === next) return undefined
+    return { from, to, text: next.slice(0, at) + source.slice(from, to) + next.slice(at + prior.length) }
+  }
+  if (step.slice.openStart || step.slice.openEnd) return undefined
+  let inserted = '', onlyText = true
+  step.slice.content.forEach(node => {
+    onlyText &&= node.isText
+    inserted += node.text ?? ''
+  })
+  if (!onlyText) return undefined
+  return { from, to, text: escapeWysiwygText(inserted) }
+}
+
+// A serializer can normalize unrelated layout, for example a loose list
+// that is loose only because of an embedded reference definition. Allow an
+// exact editor-model match as well. Source-fence metadata is provenance and
+// can differ while the rendered chart, marks and block structure are equal.
+function sameEditorModel(candidate: Node, actual: Node): boolean {
+  if (candidate === actual || candidate.eq(actual)) return true
+  if (candidate.type !== actual.type || candidate.text !== actual.text || candidate.childCount !== actual.childCount) return false
+  if (!candidate.sameMarkup(actual)) {
+    if (candidate.attrs.sourceFence === undefined ||
+        !candidate.type.create({ ...candidate.attrs, sourceFence: actual.attrs.sourceFence }, candidate.content, candidate.marks).sameMarkup(actual)) {
+      return false
+    }
+  }
+  for (let i = 0; i < candidate.childCount; i++) {
+    if (!sameEditorModel(candidate.child(i), actual.child(i))) return false
+  }
+  return true
 }
 
 /**
@@ -140,10 +175,12 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
   if (blocks.length !== represented.length) return undefined
 
   const expected = wysiwygSemanticHtml(rendered)
+  const matches = (candidate: string) => wysiwygSemanticHtml(candidate) === expected ||
+    sameEditorModel(parseInlineCodeDocument(toWysiwygHtml(candidate), schema), afterDoc)
   const direct = patchText(source, transaction, afterDoc, blocks, represented)
   if (direct) {
     const candidate = applySplices(source, [direct])
-    if (wysiwygSemanticHtml(candidate) === expected) return candidate
+    if (matches(candidate)) return candidate
   }
 
   const ending = sourceEnding(source)
@@ -175,7 +212,12 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
         const previous = blocks[old - 1]
         const following = blocks[old]
         const at = following?.from ?? previous?.to ?? 0
-        const splice = { from: at, to: at, text: following ? text + ending + ending : previous ? ending + ending + text : text }
+        // Appending outside an unfinished fence requires its closing delimiter.
+        // Preserve the opener and body and validate the new boundary below.
+        const closeFence = previous?.unclosedFence && !following ? ending + previous.unclosedFence : ''
+        const separator = ending + ending
+        const addition = previous && !following ? closeFence + separator + text : source ? text + separator : text
+        const splice = { from: at, to: at, text: addition }
         splices.push(splice)
         exact.push(splice)
       }
@@ -184,7 +226,7 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
     next = anchor.next + 1
   }
   const candidate = applySplices(source, exact)
-  if (wysiwygSemanticHtml(candidate) === expected) return candidate
+  if (matches(candidate)) return candidate
   const fallback = applySplices(source, splices)
-  if (fallback !== candidate && wysiwygSemanticHtml(fallback) === expected) return fallback
+  if (fallback !== candidate && matches(fallback)) return fallback
 }

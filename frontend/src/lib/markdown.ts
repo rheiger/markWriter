@@ -23,19 +23,27 @@ const sourceLines = (source: string) => source.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\
 const withoutLastNewline = (text: string) => text.replace(/(?:\r\n|\r|\n)$/, '')
 type MarkdownToken = ReturnType<typeof markdown.parse>[number]
 
+function isClosingFence(line: string, opener: string) {
+  const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
+  return !!marker && marker[0] === opener[0] && marker.length >= opener.length
+}
+
 // Markdown-it ranges own whole lines. Keep their line endings and trailing
 // blank lines outside editable block text so a local replacement preserves them.
 export function wysiwygSourceBlocks(source: string) {
   const lines = sourceLines(source)
   const starts = [0]
   for (const line of lines) starts.push(starts[starts.length - 1] + line.length)
-  const blocks: { from: number; to: number }[] = []
+  const blocks: { from: number; to: number; unclosedFence?: string }[] = []
   for (const token of markdown.parse(source, {})) {
     if (token.level || token.type === 'inline' || token.nesting === -1 || !token.map) continue
     const [first, last] = token.map
+    const unclosedFence = token.type === 'fence' && last === lines.length &&
+      (last === first + 1 || !isClosingFence(withoutLastNewline(lines[last - 1]), token.markup))
+      ? token.markup : undefined
     let end = last
-    while (end > first + 1 && !lines[end - 1].trim()) end--
-    blocks.push({ from: starts[first], to: starts[end - 1] + withoutLastNewline(lines[end - 1]).length })
+    if (!unclosedFence) while (end > first + 1 && !lines[end - 1].trim()) end--
+    blocks.push({ from: starts[first], to: starts[end - 1] + withoutLastNewline(lines[end - 1]).length, unclosedFence })
   }
   return blocks
 }
@@ -230,11 +238,10 @@ function embeddedFence(node: HTMLElement): string {
       const sourceFence = JSON.parse(raw)
       if (typeof sourceFence === 'string' && sourceFence) {
         const tokens = markdown.parse(sourceFence, {}), token = tokens[0]
-        const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(sourceFence.split(/\r\n?|\n/).at(-1) ?? '')
         // Reuse only a complete, semantically matching fence. Unmatched or stale
         // pasted metadata must not swallow subsequently inserted rendered prose.
         if (tokens.length === 1 && token.type === 'fence' && token.info.trim() === notation && token.content === chart &&
-          closer && closer[1][0] === token.markup[0] && closer[1].length >= token.markup.length) return `\n\n${sourceFence}\n\n`
+          isClosingFence(sourceFence.split(/\r\n?|\n/).at(-1) ?? '', token.markup)) return `\n\n${sourceFence}\n\n`
       }
     } catch { /* Invalid metadata falls back to a safely closed source fence. */ }
   }

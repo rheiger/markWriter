@@ -75,6 +75,25 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe(source)
   })
 
+  it('preserves list markers, sibling wraps and blank lines during inline formatting', async () => {
+    const source = '*   Format this line\n    and keep the wrap.\n\n*   Keep this item\n    with its spacing.\n'
+    const { ref, editor } = await mount(source)
+    let position = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text!.startsWith('Format')) position = pos
+    })
+    expect(position).toBeGreaterThan(0)
+    act(() => editor.view.dispatch(editor.state.tr.addMark(position, position + 6, editor.schema.marks.bold.create())))
+    expect(ref.current!.getMarkdown()).toBe(source.replace('Format', '**Format**'))
+  })
+
+  it('inserts the first rendered paragraph without consuming unrendered source', async () => {
+    const source = '[site]: https://example.com\r\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.commands.insertContentAt(1, 'New paragraph.'))
+    expect(ref.current!.getMarkdown()).toBe('New paragraph.\r\n\r\n' + source)
+  })
+
   it('rewrites only the touched block when a replacement crosses a source wrap', async () => {
     const source = 'Alpha first\r\n  continuation beta.\r\n\r\n[site]: https://example.com\r\n\r\nUnchanged\r\n  [site].\r\n'
     const { ref, editor } = await mount(source)
@@ -88,17 +107,18 @@ describe('document fidelity with real editors', () => {
   })
 
   it('stages an unprovable edit until explicitly applied or discarded', async () => {
-    const source = 'Before.\n\nKeep these\nwraps.\n\n~~~~js\nconst a = 1;\n'
+    const source = 'Before.\n\n- List item.\n\n  [inside]: https://example.com\n\n  Its next paragraph.\n\nOutside keeps\n[inside].\n'
     const { ref, editor } = await mount(source)
     const { closeHistory } = await import('@tiptap/pm/history')
     act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('Prior ', 1))))
     const prior = 'Prior ' + source
     expect(ref.current!.getMarkdown()).toBe(prior)
-    const append = () => act(() => editor.view.dispatch(closeHistory(
-      editor.state.tr.insert(editor.state.doc.content.size,
-        editor.schema.nodes.paragraph.create(null, editor.schema.text('New paragraph.'))),
-    )))
-    append()
+    const replaceList = () => act(() => {
+      const first = editor.state.doc.child(0), list = editor.state.doc.child(1)
+      const paragraph = editor.schema.nodes.paragraph.create(null, editor.schema.text('New paragraph.'))
+      editor.view.dispatch(closeHistory(editor.state.tr.replaceWith(first.nodeSize, first.nodeSize + list.nodeSize, paragraph)))
+    })
+    replaceList()
     expect(screen.getByRole('group', { name: 'Review Markdown formatting' })).toBeVisible()
     expect(editor.getText()).toContain('New paragraph.')
     expect(ref.current!.getMarkdown()).toBe(prior)
@@ -120,13 +140,13 @@ describe('document fidelity with real editors', () => {
     act(() => ref.current!.redo())
     expect(ref.current!.getMarkdown()).toBe(prior)
 
-    append()
+    replaceList()
     fireEvent.click(screen.getByRole('button', { name: 'Apply edit and formatting changes' }))
-    expect(ref.current!.getMarkdown()).toBe('Prior Before.\n\nKeep these wraps.\n\n```js\nconst a = 1;\n```\n\nNew paragraph.')
+    expect(ref.current!.getMarkdown()).toBe('Prior Before.\n\nNew paragraph.\n\nOutside keeps [inside](https://example.com).')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe(prior)
     act(() => ref.current!.redo())
-    expect(ref.current!.getMarkdown()).toMatch(/New paragraph\.$/)
+    expect(ref.current!.getMarkdown()).toContain('New paragraph.')
   })
 
   it('saves captured exact bytes through desktop IPC, preserves newer edits, and reopens Save As', async () => {
@@ -427,12 +447,13 @@ describe('document fidelity with real editors', () => {
   })
 
   it('retains an unmatched fence during view changes but safely closes it before a new rendered paragraph', async () => {
-    const source='Before\n\n~~~~graphviz\ndigraph {a -> b}\n'
+    const source='Before\n\nMore wrapped\ntext.\n\n~~~~graphviz\ndigraph {a -> b}\n'
     const {ref,editor}=await mount(source)
     await markdown(ref);await wysiwyg(ref)
     expect(ref.current!.getMarkdown()).toBe(source)
     expect(useAppStore.getState().currentDocument!.isDirty).toBe(false)
     act(()=>editor.commands.insertContentAt(editor.state.doc.content.size,'<p>After diagram.</p>'))
+    expect(ref.current!.getMarkdown()).toBe(source + '~~~~\n\nAfter diagram.\n')
     const doc=new DOMParser().parseFromString(toWysiwygHtml(ref.current!.getMarkdown()),'text/html')
     expect(doc.querySelector('[data-type=dot]')?.getAttribute('data-chart')).toBe('digraph {a -> b}\n')
     expect(Array.from(doc.querySelectorAll('p')).map(p=>p.textContent)).toContain('After diagram.')

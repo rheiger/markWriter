@@ -391,7 +391,11 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
 
   function resolveSourceEdit(apply: boolean) {
     const pending = pendingSourceEdit.current
-    if (!pending || !tiptap || tiptap.isDestroyed || tiptap.view.composing) return
+    const workspace = useAppStore.getState()
+    const owner = workspace.currentDocument
+    if (!pending || !tiptap || tiptap.isDestroyed || tiptap.view.composing || workspace.windowBusy ||
+        owner?.id !== documentId || (owner?.reloadCount ?? 0) !== reloadCount ||
+        owner?.content !== lastTiptapSource.current) return
     pendingSourceEdit.current = undefined
     if (apply) {
       const canonical = pending.markdown
@@ -407,7 +411,6 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     }
     tiptap.setEditable(true, false)
     setReviewSourceEdit(false)
-    useAppStore.getState().setError(null)
     tiptap.view.focus()
   }
 

@@ -10,7 +10,7 @@ const bridge = vi.hoisted(() => ({
   composing: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }))
-vi.mock('./editorComposition', () => ({ editorIsComposing: bridge.composing }))
+vi.mock(import('./editorComposition'), async original => ({ ...await original(), editorIsComposing: bridge.composing }))
 vi.mock('./editorTransfer', () => ({ captureEditorTransfer: bridge.capture, stageEditorTransfer: bridge.stage }))
 
 const native = vi.mocked(invoke)
