@@ -311,24 +311,68 @@ private func ownsFinderPreview(_ preview: AXUIElement, filename: String) -> Bool
 
 @MainActor
 private func closeFinderPreview(_ application: AXUIElement, finder: NSRunningApplication,
-                                filename: String, waitForOpening: Bool) throws {
-    let deadline = ProcessInfo.processInfo.systemUptime + 3
-    var closing = false
+                                filename: String, sourceWindow: AXUIElement,
+                                verifiedWindow: AXUIElement? = nil, evidence: URL? = nil) throws {
+    let began = ProcessInfo.processInfo.systemUptime
+    let deadline = began + 4
+    var ownedWindow = verifiedWindow
+    var actionTime: TimeInterval?
+    var absentSince: TimeInterval?
+    var attemptedButton = false
+    var sentEscape = false
+    var confirmed = false
+    var actions: [[String: Any]] = []
+    func record(_ absent: Bool) throws {
+        if let evidence {
+            try supportOSJSON(["fixture": filename, "hadVerifiedWindow": verifiedWindow != nil,
+                               "actions": actions, "confirmedAbsent": absent], to: evidence)
+        }
+    }
+    defer { if !confirmed { try? record(false) } }
     while ProcessInfo.processInfo.systemUptime < deadline {
-        if let preview = try quickLookWindow(application), ownsFinderPreview(preview, filename: filename) {
-            if !closing {
-                if let button = finderElement(preview, kAXCloseButtonAttribute),
-                   AXUIElementPerformAction(button, kAXPressAction as CFString) == .success {
-                    closing = true
-                } else {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let windows = finderAttribute(application, kAXWindowsAttribute) as? [AXUIElement] {
+            let cards = windows.filter { finderAttribute($0, kAXTitleAttribute) as? String == "Quick Look" }
+            if cards.count == 1, let card = cards.first,
+               ownsFinderPreview(card, filename: filename),
+               ownedWindow.map({ CFEqual($0, card) }) ?? true {
+                ownedWindow = card
+                absentSince = nil
+                if !attemptedButton {
+                    attemptedButton = true
+                    let button = finderElement(card, kAXCloseButtonAttribute) ?? finderChildren(card).first {
+                        finderAttribute($0, kAXSubroleAttribute) as? String == kAXCloseButtonSubrole
+                    }
+                    if let button {
+                        let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
+                        actions.append(["action": "AXPress", "status": status.rawValue, "atMs": Int((now - began) * 1000)])
+                        if status == .success { actionTime = now }
+                    } else {
+                        actions.append(["action": "AXCloseButtonUnavailable", "atMs": Int((now - began) * 1000)])
+                    }
+                } else if !sentEscape && (actionTime.map { now - $0 >= 0.5 } ?? true) &&
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == finder.processIdentifier,
+                          let focused = finderElement(application, kAXFocusedWindowAttribute),
+                          CFEqual(focused, card) || CFEqual(focused, sourceWindow) {
                     try finderKey(53, finder: finder)
-                    closing = true
+                    actions.append(["action": "Escape", "atMs": Int((now - began) * 1000)])
+                    sentEscape = true
+                    actionTime = now
                 }
+            } else if actionTime != nil, let ownedWindow,
+                      !windows.contains(where: { CFEqual($0, ownedWindow) }),
+                      cards.isEmpty {
+                if absentSince == nil { absentSince = now }
+                if let absentSince, now - absentSince >= 0.2 {
+                    try record(true)
+                    confirmed = true
+                    return
+                }
+            } else {
+                absentSince = nil
             }
-        } else if closing {
-            return
-        } else if !waitForOpening {
-            break
+        } else {
+            absentSince = nil
         }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
     }
@@ -367,26 +411,56 @@ private func captureOwnedFinderFailure(_ application: AXUIElement, finder: NSRun
 }
 
 @MainActor
-private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String, to path: URL) async throws {
-    try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look no longer shows the job fixture")
+private func finderBounds(_ window: AXUIElement) -> CGRect? {
     guard let position = finderAttribute(window, kAXPositionAttribute),
           let size = finderAttribute(window, kAXSizeAttribute),
           CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else {
-        throw SupportOSError("Finder preview accessibility bounds are missing")
+        return nil
     }
     var origin = CGPoint.zero
     var dimensions = CGSize.zero
-    try supportOSRequire(AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &origin) &&
-                         AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &dimensions),
-                         "Invalid Finder preview accessibility bounds")
+    guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &origin),
+          AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &dimensions),
+          dimensions.width > 0, dimensions.height > 0 else { return nil }
+    return CGRect(origin: origin, size: dimensions)
+}
+
+@MainActor
+private func settleFinderPreview(_ window: AXUIElement, application: AXUIElement, file: URL,
+                                 fixture: FinderFixture) async throws -> Int {
+    let deadline = ProcessInfo.processInfo.systemUptime + 4
+    var lastBounds: CGRect?
+    var stableSince: TimeInterval?
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let visible = try quickLookWindow(application), CFEqual(visible, window),
+           ownsFinderPreview(visible, filename: file.lastPathComponent),
+           let bounds = finderBounds(visible),
+           (try? verifyFinderTree(finderTree(visible), filename: file.lastPathComponent, fixture: fixture)) != nil {
+            if lastBounds != bounds { stableSince = now }
+            lastBounds = bounds
+            if let stableSince, now - stableSince >= 0.75 { return Int((now - stableSince) * 1000) }
+        } else {
+            lastBounds = nil
+            stableSince = nil
+        }
+        try await Task.sleep(for: .milliseconds(80))
+    }
+    throw SupportOSError("Owned Quick Look content and bounds did not stabilize for the screenshot")
+}
+
+@MainActor
+private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String, to path: URL) async throws {
+    try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look no longer shows the job fixture")
+    guard let target = finderBounds(window) else { throw SupportOSError("Finder preview accessibility bounds are missing") }
     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     let matches = content.windows.filter { candidate in
         let bounds = candidate.frame
         let title = candidate.title ?? ""
         return candidate.owningApplication?.processID == pid &&
             (title.isEmpty || title == "Quick Look" || title == filename) &&
-            abs(bounds.origin.x - origin.x) < 20 && abs(bounds.origin.y - origin.y) < 20 &&
-            abs(bounds.width - dimensions.width) < 20 && abs(bounds.height - dimensions.height) < 20
+            abs(bounds.origin.x - target.origin.x) < 20 && abs(bounds.origin.y - target.origin.y) < 20 &&
+            abs(bounds.width - target.width) < 20 && abs(bounds.height - target.height) < 20
     }
     try supportOSRequire(matches.count == 1, "Could not isolate the actual Finder preview window for screenshot")
     let preview = matches[0]
@@ -624,7 +698,7 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     var previewClosed = false
     defer {
         if !previewClosed {
-            try? closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, waitForOpening: true)
+            try? closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, sourceWindow: window)
         }
     }
     timeline["finderSpaceAt"] = wallClock.string(from: spaceTime)
@@ -710,9 +784,20 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     if timeout {
         try supportOSRequire(resume != nil && (ended.elapsedMs ?? 0) >= 8000, "Missing native timeout and watchdog resume evidence")
     }
+    timeline["firstMatchingAccessibilityMs"] = visibleMilliseconds
+    timeline["observedRendererRequestId"] = started.id
+    timeline["observedRendererElapsedMs"] = ended.elapsedMs
+    timeline["observedProviderPid"] = identity.pid
+    if let resume { timeline["watchdog"] = resume }
+    try supportOSJSON(timeline, to: selectionPath)
+    let settledMilliseconds = try await settleFinderPreview(preview, application: application, file: file, fixture: fixture)
+    timeline["screenshotStableContentMs"] = settledMilliseconds
+    try supportOSJSON(timeline, to: selectionPath)
     try await finderScreenshot(window: preview, pid: finder.processIdentifier,
         filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"))
-    try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, waitForOpening: false)
+    try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, sourceWindow: window,
+                           verifiedWindow: preview,
+                           evidence: directory.appendingPathComponent("close.json"))
     previewClosed = true
     try await Task.sleep(for: .milliseconds(250))
     let late = try stream.events(executable: installed.extensionExecutable, imageUUID: imageUUID)
@@ -733,9 +818,10 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
         "finderRevealAt": wallClock.string(from: selectionTime), "finderSpaceAt": wallClock.string(from: spaceTime),
         "finderAccessibilityLatencyMs": visibleMilliseconds,
         "finderTimingScope": "Fixture reveal to observed expected Quick Look accessibility content; screenshot time is separate",
+        "screenshotStableContentMs": settledMilliseconds,
         "accessibilityImages": fixture.images, "completeFallbackCount": fixture.fallbackCount,
         "visibleFallbackSha256": fallbackHashes,
-        "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json",
+        "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json", fixture.name + "/close.json",
                       fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
     ]
     if let resume { report["watchdog"] = resume }

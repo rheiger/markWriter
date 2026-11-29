@@ -109,7 +109,15 @@ def wait_for_receipt(root, job_id, expected, mode, timeout, helper_hash, earlier
             result = read_json(completion / "result.json")
             break
         except FileNotFoundError:
-            time.sleep(0.5)
+            diagnostic = root / "running" / job_id / "publish-error.json"
+            try:
+                failed = read_json(diagnostic)
+            except FileNotFoundError:
+                time.sleep(0.5)
+            else:
+                if failed.get("jobId") == job_id and isinstance(failed.get("failureReason"), str):
+                    raise ValueError(f"Guest could not publish the retained job {job_id}: {failed['failureReason']}")
+                raise ValueError(f"Invalid guest publication diagnostic for {job_id}")
     else:
         if saw_completion:
             raise TimeoutError(f"SupportOS published {completion} without result.json within {timeout}s")

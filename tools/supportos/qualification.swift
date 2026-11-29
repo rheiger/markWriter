@@ -8,6 +8,7 @@ private let fm = FileManager.default
 private let schemaVersion = 1
 private let identifier = "com.markwriter.app"
 private let extensionIdentifier = "com.markwriter.app.quicklook"
+private let receiptLimit = 64 * 1024
 
 private enum JobMode: String, Decodable {
     case qualify
@@ -69,9 +70,27 @@ struct SupportOSInstall {
         try extensionCode.write(to: evidence.appendingPathComponent("provider-signature.txt"), atomically: true, encoding: .utf8)
         _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
         _ = try supportOSRun("/usr/bin/pluginkit", ["-a", extensionBundle.path], seconds: 20)
-        let registration = try supportOSRun("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier], seconds: 15)
-        try registration.write(to: evidence.appendingPathComponent("provider-registration.txt"), atomically: true, encoding: .utf8)
-        try supportOSRequire(registration.contains(extensionBundle.path), "PlugInKit did not report the installed provider")
+        var attempts: [[String: Any]] = []
+        defer {
+            try? supportOSJSON(attempts, to: evidence.appendingPathComponent("provider-registration-attempts.json"))
+        }
+        let expectedPath = extensionBundle.resolvingSymlinksInPath().path
+        let registrationDeadline = ProcessInfo.processInfo.systemUptime + 5
+        var found = false
+        repeat {
+            let remaining = registrationDeadline - ProcessInfo.processInfo.systemUptime
+            let query = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier],
+                                             seconds: min(2, remaining))
+            found = query.status == 0 && query.output.components(separatedBy: .newlines).contains { row in
+                let property = row.trimmingCharacters(in: .whitespaces)
+                guard property.hasPrefix("Path = ") else { return false }
+                return URL(fileURLWithPath: String(property.dropFirst(7))).resolvingSymlinksInPath().path == expectedPath
+            }
+            try query.output.write(to: evidence.appendingPathComponent("provider-registration.txt"), atomically: true, encoding: .utf8)
+            attempts.append(["status": query.status, "matchedExactPath": found, "output": String(query.output.prefix(2000))])
+            if !found { Thread.sleep(forTimeInterval: 0.25) }
+        } while !found && ProcessInfo.processInfo.systemUptime < registrationDeadline
+        try supportOSRequire(found, "PlugInKit did not report the exact installed provider within five seconds")
         return [
             "version": version,
             "appCDHash": try supportOSCodeHash(appCode),
@@ -228,7 +247,11 @@ struct SupportOSQualification {
                                "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
                               to: supportOSSpool.appendingPathComponent("preflight.json"))
             for orphan in try jobDirectories(running) {
-                try abandoned(orphan, completed: completed, helperHash: helperHash, boot: boot, revision: revision)
+                do {
+                    try abandoned(orphan, completed: completed, helperHash: helperHash, boot: boot, revision: revision)
+                } catch {
+                    recordPublishError(error, claimed: orphan)
+                }
             }
             guard let next = try jobDirectories(incoming).first else { return }
             let claimed = running.appendingPathComponent(next.lastPathComponent)
@@ -273,10 +296,15 @@ struct SupportOSQualification {
     private static func abandoned(_ claimed: URL, completed: URL, helperHash: String, boot: String, revision: String) throws {
         let id = claimed.lastPathComponent
         let published = completed.appendingPathComponent(id)
-        if supportOSFileType(published) == S_IFDIR {
+        if let publishedType = supportOSFileType(published) {
+            try supportOSRequire(publishedType == S_IFDIR, "Completed job path is not a directory")
+            _ = try readPublishedReceipt(published, id: id)
             try fm.removeItem(at: claimed)
             return
         }
+        // A failed publication preserves the original decision's diagnostics and
+        // evidence. A later agent invocation must not qualify that job again.
+        if supportOSFileType(claimed.appendingPathComponent("publish-error.json")) != nil { return }
         var receipt = baseReceipt(id, helperHash: helperHash, boot: boot, revision: revision)
         if let job = try? Job(claimed.appendingPathComponent("request.json"), expectedID: id) {
             receipt["expectedPackageSha256"] = job.packageSha256
@@ -368,32 +396,77 @@ struct SupportOSQualification {
             try publish(report, evidence: supportOSFileType(evidence) == S_IFDIR ? evidence : nil,
                         claimed: claimed, completed: completed)
         } catch {
-            FileHandle.standardError.write(Data(("Could not publish job \(id): " + error.localizedDescription + "\n").utf8))
+            recordPublishError(error, claimed: claimed)
         }
+    }
+
+    private static func recordPublishError(_ error: Error, claimed: URL) {
+        let message = String(error.localizedDescription.prefix(1500))
+        let id = claimed.lastPathComponent
+        let path = claimed.appendingPathComponent("publish-error.json")
+        guard supportOSFileType(path) == nil else { return }
+        try? supportOSJSON(["schemaVersion": schemaVersion, "jobId": id, "failureReason": message],
+                           to: path)
+        FileHandle.standardError.write(Data(("Could not publish job \(id): " + message + "\n").utf8))
+    }
+
+    private static func readPublishedReceipt(_ directory: URL, id: String) throws -> Data {
+        let path = directory.appendingPathComponent("result.json")
+        let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        try supportOSRequire(fd >= 0, "Completed job is missing its readable receipt")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        try supportOSRequire(fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
+                             info.st_size > 0 && info.st_size <= receiptLimit, "Completed job has an invalid receipt file")
+        let bytes = try handle.read(upToCount: receiptLimit + 1) ?? Data()
+        try supportOSRequire(!bytes.isEmpty && bytes.count <= receiptLimit, "Completed job has an invalid receipt length")
+        let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        try supportOSRequire(value?["schemaVersion"] as? Int == schemaVersion && value?["jobId"] as? String == id,
+                             "Completed job receipt identity differs")
+        return bytes
     }
 
     private static func publish(_ receipt: [String: Any], evidence: URL?, claimed: URL, completed: URL) throws {
         let id = claimed.lastPathComponent
+        let published = completed.appendingPathComponent(id, isDirectory: true)
+        try supportOSRequire(supportOSFileType(published) == nil, "Completed job path already exists")
         let temporary = completed.appendingPathComponent("." + id + "-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: temporary) }
         try fm.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var boundedReceipt = receipt
+        var evidenceCopied = false
         if let evidence {
             do {
                 let output = temporary.appendingPathComponent("evidence")
                 try copyEvidence(evidence, to: output)
                 boundedReceipt["evidence"] = "evidence"
+                evidenceCopied = true
             } catch {
                 try? fm.removeItem(at: temporary.appendingPathComponent("evidence"))
                 boundedReceipt["evidenceError"] = String(error.localizedDescription.prefix(1500))
                 boundedReceipt["passed"] = false
             }
-            try? fm.removeItem(at: evidence)
         }
         boundedReceipt["shareReceipt"] = "Written atomically to the fixed VirtioFS spool"
-        try supportOSJSON(boundedReceipt, to: temporary.appendingPathComponent("result.json"))
-        try fm.moveItem(at: temporary, to: completed.appendingPathComponent(id))
+        let bytes = try JSONSerialization.data(withJSONObject: boundedReceipt, options: [.prettyPrinted, .sortedKeys])
+        try supportOSRequire(bytes.count <= receiptLimit, "Guest receipt exceeds its size limit")
+        let file = temporary.appendingPathComponent("result.json")
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        try supportOSRequire(fd >= 0, "Cannot create the private staged receipt")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: bytes)
+        try handle.synchronize()
+        try handle.close()
+        // A raw rename between sibling directories cannot fall back to copy and delete.
+        guard Darwin.rename(temporary.path, published.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let actual = try readPublishedReceipt(published, id: id)
+        try supportOSRequire(actual == bytes, "Published receipt bytes differ from the staged decision")
         try fm.removeItem(at: claimed)
+        if evidenceCopied, let evidence { try? fm.removeItem(at: evidence) }
     }
 
     private static func copyEvidence(_ source: URL, to target: URL) throws {
