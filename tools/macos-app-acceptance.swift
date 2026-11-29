@@ -118,12 +118,20 @@ private final class MacOSAppOpenOutcome: @unchecked Sendable {
     }
 }
 
+private struct MacOSAppViewRetry: Encodable {
+    let requested: String
+    let observed: String
+    let attempt: Int
+    let ownedAppFrontmost: Bool
+}
+
 private final class MacOSAppDriver {
     let app: URL
     let work: URL
     let results: URL
     let process = Process()
     private var log: FileHandle?
+    private var viewRetries: [MacOSAppViewRetry] = []
     private lazy var application = AXUIElementCreateApplication(process.processIdentifier)
     private var window: AXUIElement? {
         MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
@@ -138,6 +146,13 @@ private final class MacOSAppDriver {
     }
 
     func wait<T>(_ description: String, timeout: TimeInterval = 12, _ check: () throws -> T?) throws -> T {
+        guard let result = try observe(description, timeout: timeout, check) else {
+            throw MacOSAppAcceptanceError("Timed out waiting for \(description)")
+        }
+        return result
+    }
+
+    private func observe<T>(_ description: String, timeout: TimeInterval, _ check: () throws -> T?) throws -> T? {
         let start = ProcessInfo.processInfo.systemUptime
         repeat {
             if let result = try check() { return result }
@@ -146,7 +161,7 @@ private final class MacOSAppDriver {
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         } while ProcessInfo.processInfo.systemUptime < start + timeout
-        throw MacOSAppAcceptanceError("Timed out waiting for \(description)")
+        return nil
     }
 
     func launch(_ executable: URL) throws {
@@ -238,17 +253,29 @@ private final class MacOSAppDriver {
         _ = try wait("close tab \(name)") { self.tab(name) == nil ? true : nil }
     }
 
+    private var ownsForeground: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == process.processIdentifier
+    }
+
     func menu(_ name: String, _ title: String) throws {
+        if !ownsForeground {
+            _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
+            _ = try wait("verified MarkWriter PID in the foreground", timeout: 4) {
+                self.ownsForeground ? true : nil
+            }
+        }
         let top: AXUIElement = try wait("native \(name) menu") {
             guard let bar: AXUIElement = MacOSAppAX.value(self.application, kAXMenuBarAttribute) else { return nil }
             return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
         }
         try action(top, kAXPressAction, "native \(name) menu")
-        let item = try wait("native \(name) → \(title)") {
+        let item = try wait("enabled native \(name) → \(title)") {
             MacOSAppAX.elements(top).first {
-                MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title
+                MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title &&
+                MacOSAppAX.value($0, kAXEnabledAttribute) as Bool? == true
             }
         }
+        try macOSAppRequire(ownsForeground, "Verified MarkWriter PID lost the foreground before \(name) → \(title)")
         try action(item, kAXPressAction, "native \(name) → \(title)")
     }
 
@@ -370,27 +397,40 @@ private final class MacOSAppDriver {
         }
     }
 
+    private func observedView(_ elements: [AXUIElement]) -> (mode: String, preview: AXUIElement?) {
+        let preview = elements.first { MacOSAppAX.text($0).contains("Read-only Markdown preview") }
+        let wysiwyg = containsText("WYSIWYG Editor", in: elements)
+        let editing = elements.contains { ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role($0)) }
+        if wysiwyg && preview == nil { return ("WYSIWYG", nil) }
+        if !wysiwyg, let preview { return (editing ? "Split" : "Preview", preview) }
+        return ("unrecognized", nil)
+    }
+
+    func selectView(_ mode: String) throws {
+        // Native mode commands may arrive while the app is acknowledging a
+        // new active document. Retry only an idempotent mode selection whose
+        // pane has not appeared. The renderer has its own subsequent wait.
+        for attempt in 1...3 {
+            try menu("View", mode)
+            var observed = "unrecognized"
+            let appeared = try observe("native View → \(mode) pane", timeout: 3) {
+                observed = self.observedView(self.elements).mode
+                return observed == mode ? true : nil
+            }
+            if appeared != nil { return }
+            viewRetries.append(MacOSAppViewRetry(requested: mode, observed: observed,
+                                                  attempt: attempt, ownedAppFrontmost: ownsForeground))
+            try writeMacOSAppJSON(viewRetries, to: results.appendingPathComponent("view-retries.json"))
+        }
+        throw MacOSAppAcceptanceError("Native View → \(mode) did not expose the corresponding pane after three attempts")
+    }
+
     func verifyView(_ mode: String, diagram: [String], rejected: Bool) throws {
         _ = try wait("\(mode) accessibly exposes \(diagram.joined(separator: ", "))") {
             let elements = self.elements
-            let preview = elements.first { MacOSAppAX.text($0).contains("Read-only Markdown preview") }
-            let selectedElements: [AXUIElement]
-            switch mode {
-            case "WYSIWYG":
-                guard self.containsText("WYSIWYG Editor", in: elements), preview == nil else { return nil as Bool? }
-                selectedElements = elements
-            case "Preview", "Split":
-                guard let preview else { return nil as Bool? }
-                if mode == "Preview" {
-                    guard !self.containsText("WYSIWYG Editor", in: elements),
-                          !elements.contains(where: { ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role($0)) }) else {
-                        return nil as Bool?
-                    }
-                }
-                selectedElements = MacOSAppAX.elements(preview)
-            default:
-                throw MacOSAppAcceptanceError("Unknown view \(mode)")
-            }
+            let observed = self.observedView(elements)
+            guard observed.mode == mode else { return nil as Bool? }
+            let selectedElements = observed.preview.map { MacOSAppAX.elements($0) } ?? elements
             let names = selectedElements.flatMap(MacOSAppAX.text)
             guard diagram.allSatisfy({ names.contains($0) }) else { return nil as Bool? }
             if rejected {
@@ -560,13 +600,13 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try running.open(file)
         }
         try step("wysiwyg", ["WYSIWYG shows component and dependency labels plus complete rejected PlantUML source"], ["wysiwyg.json"]) {
-            try running.menu("View", "WYSIWYG")
+            try running.selectView("WYSIWYG")
             try running.verifyView("WYSIWYG", diagram: forwardDiagram, rejected: true)
             try running.snapshot("wysiwyg.json")
         }
         try step("read-only-preview", ["Preview exposes the named read-only region, no edit field, the diagram labels and complete rejected source",
                                        "Switching views preserves exact Markdown bytes on native Save"], ["preview.json"]) {
-            try running.menu("View", "Preview")
+            try running.selectView("Preview")
             try running.verifyView("Preview", diagram: forwardDiagram, rejected: true)
             try running.snapshot("preview.json")
             try running.saveAndVerify(file, equals: original)
@@ -575,10 +615,10 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                                              "Switched between both document tabs and checked distinct rendered diagram labels",
                                              "Native Save persisted exactly the expected edited Markdown"]) {
             try running.open(other)
-            try running.menu("View", "Split")
+            try running.selectView("Split")
             try running.verifyView("Split", diagram: otherDiagram, rejected: false)
             try running.selectTab(file.lastPathComponent)
-            try running.menu("View", "Split")
+            try running.selectView("Split")
             try running.verifyView("Split", diagram: forwardDiagram, rejected: true)
             try running.reverseDependency()
             try running.selectTab(other.lastPathComponent)
@@ -600,7 +640,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                                       "Reopened Markdown and the other tab's source matched expected bytes"], ["reopened.json", "saved.md"]) {
             try running.closeTab(file.lastPathComponent)
             try running.open(file)
-            try running.menu("View", "WYSIWYG")
+            try running.selectView("WYSIWYG")
             try running.verifyView("WYSIWYG", diagram: editedDiagram, rejected: true)
             let bytes = try Data(contentsOf: file)
             let untouched = try Data(contentsOf: other)
