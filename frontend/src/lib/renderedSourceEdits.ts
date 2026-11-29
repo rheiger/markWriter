@@ -2,7 +2,7 @@ import { getHTMLFromFragment } from '@tiptap/core'
 import { Fragment, type Node } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 import { AddMarkStep, ReplaceStep } from '@tiptap/pm/transform'
-import { escapeWysiwygText, fromWysiwygHtml, toWysiwygHtml, wysiwygInlineSources, wysiwygSemanticHtml, wysiwygSourceBlocks } from './markdown'
+import { escapeWysiwygText, fromWysiwygHtml, toWysiwygHtml, wysiwygInlinePositions, wysiwygSemanticHtml, wysiwygSourceBlocks } from './markdown'
 
 import { parseInlineCodeDocument } from './inlineCodeParser'
 
@@ -100,12 +100,9 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
   const leaves: Node[] = []
   if (top.isTextblock) leaves.push(top)
   else top.descendants(node => { if (node.isTextblock) leaves.push(node) })
-  const inline = wysiwygInlineSources(source.slice(range.from, range.to))
-  if (inline.length !== leaves.length) return undefined
-  const projection = inline[leaves.indexOf($from.parent)]
-  if (!projection || projection.text !== $from.parent.textBetween(0, $from.parent.content.size, '', '\n')) return undefined
-
-  const { positions } = projection
+  const text = $from.parent.textBetween(0, $from.parent.content.size, '', '\n')
+  const positions = wysiwygInlinePositions(source.slice(range.from, range.to), leaves.indexOf($from.parent), leaves.length, text)
+  if (!positions) return undefined
   const left = $from.parentOffset, right = $to.parentOffset
   const first = positions[left]?.from, previous = positions[left - 1]?.to
   const rawStart = first !== undefined && first >= 0 ? first : previous
@@ -160,7 +157,7 @@ function sameEditorModel(candidate: Node, actual: Node): boolean {
  * reserializing a changed block. Validate against the full rendered result to
  * catch interactions at source boundaries that local syntax cannot predict.
  */
-export function preserveRenderedSource(source: string, transaction: Transaction, afterDoc: Node, rendered: string) {
+export function preserveRenderedSource(source: string, transaction: Transaction, afterDoc: Node, rendered: string, serializedUnchanged: boolean) {
   const beforeDoc = transaction.before
   const blocks = wysiwygSourceBlocks(source)
   const schema = beforeDoc.type.schema
@@ -172,16 +169,21 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
     if (node.type.name === 'paragraph' && node.content.size === 0) return false
     return true
   })
-  if (blocks.length !== represented.length) return undefined
+  if (blocks.length !== represented.length) return serializedUnchanged ? source : undefined
 
+  const direct = patchText(source, transaction, afterDoc, blocks, represented)
+  if (!direct && serializedUnchanged) return source
   const expected = wysiwygSemanticHtml(rendered)
   const matches = (candidate: string) => wysiwygSemanticHtml(candidate) === expected ||
     sameEditorModel(parseInlineCodeDocument(toWysiwygHtml(candidate), schema), afterDoc)
-  const direct = patchText(source, transaction, afterDoc, blocks, represented)
   if (direct) {
     const candidate = applySplices(source, [direct])
     if (matches(candidate)) return candidate
   }
+
+  // Model-only changes such as adding an empty paragraph need no source edit.
+  // An exact direct splice may still have changed bytes before this check.
+  if (serializedUnchanged) return source
 
   const ending = sourceEnding(source)
   const splices: SourceSplice[] = []

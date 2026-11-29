@@ -65,34 +65,53 @@ export function wysiwygSemanticHtml(source: string) {
   return markdown.renderer.render(tokens, markdown.options, {})
 }
 
-export function wysiwygInlineSources(source: string) {
+export function wysiwygInlinePositions(source: string, leaf: number, leafCount: number, renderedText: string) {
   const tokens = markdown.parse(source, {})
+  const inlines = tokens.filter(token => token.type === 'inline')
+  const inline = inlines[leaf]
+  if (!inline || inlines.length !== leafCount) return undefined
   const { segments } = mapTokenPositions(source, tokens, text => markdown.utils.unescapeAll(text))
-  return tokens.filter(token => token.type === 'inline').map(token => {
-    const positions: { from: number; to: number }[] = []
-    let text = ''
-    for (const child of token.children ?? []) {
-      if (child.type === 'softbreak' || child.type === 'hardbreak') {
-        text += child.type === 'softbreak' ? ' ' : '\n'
-        positions.push({ from: -1, to: -1 })
-      } else if (child.type === 'text' || child.type === 'code_inline') {
-        const id = child.meta?.navigationText
-        const segment = typeof id === 'number' ? segments[id] : undefined
-        if (!segment || segment.text !== child.content) {
-          if (child.content) return undefined
-          continue
-        }
-        const chunks = child.type === 'code_inline' ? /[\s\S]/g : /[ \t\r\n\f]+|[\s\S]/g
-        for (const match of segment.text.matchAll(chunks)) {
-          const from = segment.starts[match.index], to = segment.ends[match.index + match[0].length - 1]
-          if (!Number.isInteger(from) || !Number.isInteger(to)) return undefined
-          text += child.type === 'text' && /^[ \t\r\n\f]+$/.test(match[0]) ? ' ' : match[0]
+  const positions: { from: number; to: number }[] = []
+  const whitespace = /[ \t\r\n\f]+/y
+  let offset = 0
+  for (const child of inline.children ?? []) {
+    if (child.type === 'softbreak' || child.type === 'hardbreak') {
+      if (renderedText[offset++] !== (child.type === 'softbreak' ? ' ' : '\n')) return undefined
+      positions.push({ from: -1, to: -1 })
+    } else if (child.type === 'text' || child.type === 'code_inline') {
+      const id = child.meta?.navigationText
+      const segment = typeof id === 'number' ? segments[id] : undefined
+      if (!segment || segment.text !== child.content) {
+        if (child.content) return undefined
+        continue
+      }
+      const chunks = child.type === 'code_inline' ? /[\s\S]/g : /[ \t\r\n\f]+|[\s\S]/g
+      for (const match of segment.text.matchAll(chunks)) {
+        const start = match.index, raw = match[0], end = start + raw.length
+        const from = segment.starts[start], to = segment.ends[end - 1]
+        if (!Number.isInteger(from) || !Number.isInteger(to)) return undefined
+        if (child.type === 'text' && /^[ \t\r\n\f]+$/.test(raw)) {
+          whitespace.lastIndex = offset
+          const renderedRun = whitespace.exec(renderedText)?.[0]
+          if (!renderedRun || renderedRun.length > raw.length) return undefined
+          if (renderedRun === raw) {
+            for (let i = start; i < end; i++) positions.push({ from: segment.starts[i], to: segment.ends[i] })
+          } else {
+            // Reopened prose collapses whitespace, but recent edits can still
+            // contain it literally. A partially collapsed run maps only at its edges.
+            for (let i = 0; i < renderedRun.length; i++) {
+              positions.push({ from: i === 0 ? from : -1, to: i === renderedRun.length - 1 ? to : -1 })
+            }
+          }
+          offset += renderedRun.length
+        } else {
+          if (renderedText[offset++] !== raw) return undefined
           positions.push({ from, to })
         }
-      } else if (!child.nesting && child.type !== 'html_inline') return undefined
-    }
-    return { text, positions }
-  })
+      }
+    } else if (!child.nesting && child.type !== 'html_inline') return undefined
+  }
+  return offset === renderedText.length ? positions : undefined
 }
 
 function enclosingContainer(tokens: MarkdownToken[], index: number) {

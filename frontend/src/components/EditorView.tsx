@@ -363,8 +363,8 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       const unchanged = markdownFromHtml === lastTiptapSemantic.current
       const previousSource = lastTiptapSource.current
       const restored = history ? restoreCheckpoint(journal.depth, markdownFromHtml) : undefined
-      const preserved = restored ?? (unchanged ? previousSource :
-        preserveRenderedSource(previousSource, transaction, editor.state.doc, markdownFromHtml))
+      const preserved = restored ??
+        preserveRenderedSource(previousSource, transaction, editor.state.doc, markdownFromHtml, unchanged)
       const baseline = beforeRendered.current.get(transaction)
       beforeRendered.current.delete(transaction)
       if (preserved === undefined && baseline) {
@@ -374,9 +374,11 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         return
       }
       const canonical = preserved ?? markdownFromHtml
-      if (!history && unchanged && journal.depth !== journal.previous) {
+      if (!history && (!unchanged || canonical !== previousSource)) {
+        rememberCheckpoint(journal.depth, markdownFromHtml, canonical)
+      } else if (!history && journal.depth !== journal.previous) {
         copyCheckpoint(journal.previous, journal.depth)
-      } else if (!history && !unchanged) rememberCheckpoint(journal.depth, markdownFromHtml, canonical)
+      }
       if (!history && unchanged && !journal.anchor && !journal.patches.size) rememberCheckpoint(journal.depth, markdownFromHtml, canonical, true)
       if (markdownFromHtml === lastTiptapSemantic.current && canonical === lastTiptapSource.current) return
       lastTiptapSemantic.current = markdownFromHtml
