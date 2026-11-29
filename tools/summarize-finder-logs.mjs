@@ -9,9 +9,10 @@ export function summarizeFinderLogs(lines, executable, samePath = (left, right) 
     if (!line.startsWith('{')) continue
     let value
     try { value = JSON.parse(line) } catch { continue }
-    if (typeof value.processImagePath !== 'string' || !samePath(value.processImagePath, executable) || typeof value.eventMessage !== 'string') continue
+    if (typeof value.eventMessage !== 'string') continue
     const match = /^request=([0-9a-fA-F-]{36}) (start|completed|fallback|timeout)(?: elapsed_ms=(\d+))?$/.exec(value.eventMessage)
     if (!match) continue
+    if (typeof value.processImagePath !== 'string' || !samePath(value.processImagePath, executable)) throw new Error('Renderer request from a different or unidentified provider')
     if (!Number.isInteger(value.processID) || value.processID <= 0 || !Number.isFinite(Date.parse(value.timestamp))) throw new Error('Renderer event lacks valid identity or timestamp')
     const [, id, state, elapsed] = match
     if ((['start', 'timeout'].includes(state)) !== (elapsed === undefined)) throw new Error('Malformed renderer event')
