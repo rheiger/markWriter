@@ -144,7 +144,7 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
     if (!prior || at < 0 || next.indexOf(prior, at + 1) >= 0 || prior === next) return undefined
     return { from, to, text: next.slice(0, at) + source.slice(from, to) + next.slice(at + prior.length) }
   }
-  return { from, to, text: escapeWysiwygText(inserted) }
+  return { from, to, text: inserted, escapedText: escapeWysiwygText(inserted) }
 }
 
 // A serializer can normalize unrelated layout, for example a loose list
@@ -194,6 +194,11 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
   if (direct) {
     const candidate = applySplices(source, [direct])
     if (matches(candidate)) return candidate
+    // Only introduce escapes if literal input changes the parsed document.
+    if (direct.escapedText !== undefined && direct.escapedText !== direct.text) {
+      const escaped = applySplices(source, [{ ...direct, text: direct.escapedText }])
+      if (matches(escaped)) return escaped
+    }
   }
 
   // Model-only changes such as adding an empty paragraph need no source edit.
