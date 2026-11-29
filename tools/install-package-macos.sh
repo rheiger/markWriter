@@ -174,10 +174,20 @@ result = {
         'Verified existing source-file defaults and recorded fixture content types and preview declaration matches',
         *(['Observed the installed extension path in PlugInKit'] if plugin_observed else []),
     ],
-    'qualification': 'Hosted macOS installed-package smoke test. Finder provider selection and interactive native file dialogs require desktop qualification.',
+    'qualification': 'Hosted macOS installed-package launch and Launch Services smoke test.',
 }
 pathlib.Path('package-acceptance-results/result.json').write_text(json.dumps(result, indent=2) + '\n')
 PYTHON
 
 # Capture actual Finder observations from the exact sealed DMG extraction.
-tools/test-finder-dbml-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-dbml
+acceptance_status=0
+tools/test-finder-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-dbml dbml || acceptance_status=1
+tools/test-finder-package.sh "$package_app" "$package_dmg" package-acceptance-results/finder-plantuml plantuml || acceptance_status=1
+
+# The editor journey owns its process and isolated profile. Close the smoke
+# process first so Launch Services cannot route the fixture back into it.
+kill "$package_pid"
+wait "$package_pid" 2>/dev/null || true
+trap - EXIT
+tools/test-macos-app-export.sh "$package_app" "$package_dmg" package-acceptance-results/editor-export || acceptance_status=1
+exit "$acceptance_status"

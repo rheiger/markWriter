@@ -61,7 +61,30 @@ if(args.includes('--collect')){
   binaryInspection={format:'Mach-O',architecture:'arm64',sha256:sha(await readFile(binary)),details:command('file',['-b',binary])}
   baseline={os:command('sw_vers',[]),webview:command('/usr/bin/defaults',['read','/System/Library/Frameworks/WebKit.framework/Resources/Info','CFBundleVersion'])}
   const app=join(acceptance.installed,'MarkWriter.app')
-  assert.equal(acceptance.packageSha256,sha(data),'Final macOS DMG must match the installed receipt')
+  const packageSha256=sha(data)
+  assert.equal(acceptance.packageSha256,packageSha256,'Final macOS DMG must match the installed receipt')
+  async function verifyReceipt(path, expectedHashes) {
+   const receiptBytes=await readFile(join(root,'package-acceptance-results',path))
+   const receipt=JSON.parse(receiptBytes)
+   assert.equal(receipt.passed,true,'Required macOS qualification: '+path)
+   for(const [field,hash] of Object.entries(expectedHashes)){
+    assert.equal(receipt[field],hash,`Qualification hash mismatch for ${path} (${field})`)
+   }
+   return { path, sha256:sha(receiptBytes) }
+  }
+  const renderer=join(app,'Contents/PlugIns/MarkWriterQuickLook.appex/Contents/Resources/quicklook-render.js')
+  const exportedHtml=await readFile(join(root,'package-acceptance-results/editor-export/export.html'))
+  assert.ok(exportedHtml.length,'Retained native HTML export required')
+  const exportSha256=sha(exportedHtml)
+  acceptance.hostedMacOS={
+   directQuickLook:await verifyReceipt('quicklook-plantuml-package.json',{rendererSha256:sha(await readFile(renderer))}),
+   finderDbml:await verifyReceipt('finder-dbml/result.json',{packageSha256}),
+   finderPlantUml:await verifyReceipt('finder-plantuml/result.json',{packageSha256}),
+   installedAppExport:{
+    ...await verifyReceipt('editor-export/result.json',{packageSha256,executableSha256:binaryInspection.sha256,exportSha256}),
+    html:{path:'editor-export/export.html',sha256:exportSha256},
+   },
+  }
   const details=await readFile(join(root,'package-acceptance-results/signature.txt'),'utf8')
   const quickLookDetails=await readFile(join(root,'package-acceptance-results/quicklook-signature.txt'),'utf8')
   for(const signature of [details,quickLookDetails]){

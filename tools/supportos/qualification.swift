@@ -1,0 +1,496 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Darwin
+import Foundation
+
+private let fm = FileManager.default
+private let schemaVersion = 1
+private let identifier = "com.markwriter.app"
+private let extensionIdentifier = "com.markwriter.app.quicklook"
+private let receiptLimit = 64 * 1024
+
+private enum JobMode: String, Decodable {
+    case qualify
+    case failAfterInstall = "fail-after-install"
+}
+
+private struct Job: Decodable {
+    let schemaVersion: Int
+    let jobId: String
+    let packageSha256: String
+    let mode: JobMode
+
+    init(_ path: URL, expectedID: String) throws {
+        let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        try supportOSRequire(fd >= 0, "Cannot open fixed request")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        try supportOSRequire(fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
+            info.st_size > 0 && info.st_size <= 4096, "Invalid fixed request file")
+        let bytes = try handle.read(upToCount: 4097) ?? Data()
+        try supportOSRequire(bytes.count <= 4096, "Request exceeds the supported size")
+        let fields = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        try supportOSRequire(Set(fields?.keys.map { $0 } ?? []) ==
+            ["schemaVersion", "jobId", "packageSha256", "mode"], "Unexpected request fields")
+        self = try JSONDecoder().decode(Job.self, from: bytes)
+        try supportOSRequire(schemaVersion == 1 && jobId == expectedID &&
+            packageSha256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil, "Invalid request values")
+    }
+}
+
+struct SupportOSInstall {
+    let root: URL
+    var app: URL { root.appendingPathComponent("installed/MarkWriter.app", isDirectory: true) }
+    var appExecutable: URL { app.appendingPathComponent("Contents/MacOS/markwriter") }
+    var extensionBundle: URL { app.appendingPathComponent("Contents/PlugIns/MarkWriterQuickLook.appex") }
+    var extensionExecutable: URL { extensionBundle.appendingPathComponent("Contents/MacOS/QuickLookPrototype") }
+    var renderer: URL { extensionBundle.appendingPathComponent("Contents/Resources/quicklook-render.js") }
+    var mounted: URL { root.appendingPathComponent("mount", isDirectory: true) }
+    var package: URL { root.appendingPathComponent("package.dmg") }
+
+    func install(into evidence: URL) throws -> [String: Any] {
+        _ = try supportOSRun("/usr/bin/hdiutil", ["verify", package.path], seconds: 60)
+        try supportOSLocalDirectory(mounted)
+        try supportOSLocalDirectory(app.deletingLastPathComponent())
+        _ = try supportOSRun("/usr/bin/hdiutil", ["attach", package.path, "-readonly", "-nobrowse",
+                                                "-mountpoint", mounted.path], seconds: 45)
+        let mountedApp = mounted.appendingPathComponent("MarkWriter.app", isDirectory: true)
+        try supportOSRequire(supportOSFileType(mountedApp) == S_IFDIR, "DMG does not contain a regular MarkWriter app bundle")
+        _ = try supportOSRun("/usr/bin/ditto", [mountedApp.path, app.path], seconds: 30)
+        _ = try supportOSRun("/usr/bin/hdiutil", ["detach", mounted.path], seconds: 25)
+        let appCode = try supportOSCodeDetails(app, identifier: identifier)
+        let extensionCode = try supportOSCodeDetails(extensionBundle, identifier: extensionIdentifier)
+        guard let version = Bundle(url: app)?.infoDictionary?["CFBundleShortVersionString"] as? String,
+            version == Bundle(url: extensionBundle)?.infoDictionary?["CFBundleShortVersionString"] as? String else {
+            throw SupportOSError("App and extension bundle versions differ")
+        }
+        try appCode.write(to: evidence.appendingPathComponent("app-signature.txt"), atomically: true, encoding: .utf8)
+        try extensionCode.write(to: evidence.appendingPathComponent("provider-signature.txt"), atomically: true, encoding: .utf8)
+        _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
+        _ = try supportOSRun("/usr/bin/pluginkit", ["-a", extensionBundle.path], seconds: 20)
+        var attempts: [[String: Any]] = []
+        defer {
+            try? supportOSJSON(attempts, to: evidence.appendingPathComponent("provider-registration-attempts.json"))
+        }
+        let expectedPath = extensionBundle.resolvingSymlinksInPath().path
+        let registrationDeadline = ProcessInfo.processInfo.systemUptime + 5
+        var found = false
+        repeat {
+            let remaining = registrationDeadline - ProcessInfo.processInfo.systemUptime
+            let query = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier],
+                                             seconds: min(2, remaining))
+            found = query.status == 0 && query.output.components(separatedBy: .newlines).contains { row in
+                let property = row.trimmingCharacters(in: .whitespaces)
+                guard property.hasPrefix("Path = ") else { return false }
+                return URL(fileURLWithPath: String(property.dropFirst(7))).resolvingSymlinksInPath().path == expectedPath
+            }
+            try query.output.write(to: evidence.appendingPathComponent("provider-registration.txt"), atomically: true, encoding: .utf8)
+            attempts.append(["status": query.status, "matchedExactPath": found, "output": String(query.output.prefix(2000))])
+            if !found { Thread.sleep(forTimeInterval: 0.25) }
+        } while !found && ProcessInfo.processInfo.systemUptime < registrationDeadline
+        try supportOSRequire(found, "PlugInKit did not report the exact installed provider within five seconds")
+        return [
+            "version": version,
+            "appCDHash": try supportOSCodeHash(appCode),
+            "appExecutableSha256": try supportOSSHA256(appExecutable),
+            "appImageUUID": try supportOSArm64ImageUUID(appExecutable),
+            "providerCDHash": try supportOSCodeHash(extensionCode),
+            "providerPath": extensionExecutable.path,
+            "providerExecutableSha256": try supportOSSHA256(extensionExecutable),
+            "providerImageUUID": try supportOSArm64ImageUUID(extensionExecutable),
+            "rendererSha256": try supportOSSHA256(renderer),
+        ]
+    }
+
+    func launch(profile: URL, document: URL? = nil) throws -> SupportOSProcessIdentity {
+        try supportOSLocalDirectory(profile)
+        let result = try supportOSRun("/usr/bin/open",
+            ["-n", "-a", app.path, "--env", "MARKWRITER_PROFILE_DIR=" + profile.path] + (document.map { [$0.path] } ?? []),
+            seconds: 15)
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let pids = try supportOSPids(executable: appExecutable)
+            if pids.count == 1, let process = SupportOSProcessIdentity(pid: pids[0]) { return process }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        throw SupportOSError("Installed app launch was not observed: " + result)
+    }
+
+    func cleanup() -> [String: Any] {
+        var errors: [String] = []
+        func check(_ label: String, _ action: () throws -> Void) {
+            do { try action() } catch { errors.append(label + ": " + error.localizedDescription) }
+        }
+        let resume = root.appendingPathComponent("resume-watchdog")
+        if supportOSFileType(resume.appendingPathComponent("armed")) == S_IFREG {
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            while supportOSFileType(resume.appendingPathComponent("resumed")) == nil &&
+                    ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        if supportOSFileType(app) == S_IFDIR {
+            check("application termination") {
+                for pid in try supportOSPids(executable: appExecutable) {
+                    if let process = SupportOSProcessIdentity(pid: pid), process.path == appExecutable.path {
+                        try supportOSStop(process)
+                    }
+                }
+                try supportOSRequire(tryPidsAreEmpty(appExecutable), "Application process remains")
+            }
+            check("application deregistration") { _ = try supportOSRun(supportOSRegistration, ["-u", app.path], seconds: 15) }
+            check("provider removal") {
+                let result = try supportOSCommand("/usr/bin/pluginkit", ["-r", extensionBundle.path], seconds: 15)
+                let registration = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier], seconds: 15)
+                try supportOSRequire(!registration.output.contains(extensionBundle.path),
+                                     "PlugInKit still reports the temporary provider: " + result.output)
+            }
+            check("provider termination") {
+                for pid in try supportOSPids(executable: extensionExecutable) {
+                    if let process = SupportOSProcessIdentity(pid: pid), process.path == extensionExecutable.path {
+                        try supportOSStop(process)
+                    }
+                }
+                try supportOSRequire(tryPidsAreEmpty(extensionExecutable), "Provider process remains")
+            }
+        }
+        var info = statfs()
+        let mountActive = statfs(mounted.path, &info) == 0 && withUnsafeBytes(of: &info.f_mntonname) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self) == mounted.path
+        }
+        if mountActive {
+            check("DMG detach") { _ = try supportOSRun("/usr/bin/hdiutil", ["detach", mounted.path], seconds: 25) }
+        }
+        if !errors.contains(where: { $0.hasPrefix("DMG detach:") }) && supportOSFileType(root) == S_IFDIR {
+            check("guest-local scratch removal") { try fm.removeItem(at: root) }
+        }
+        return ["passed": errors.isEmpty && supportOSFileType(root) == nil, "errors": errors]
+    }
+
+    private func tryPidsAreEmpty(_ executable: URL) -> Bool {
+        (try? supportOSPids(executable: executable).isEmpty) == true
+    }
+}
+
+private func offlineEvidence(_ target: URL) throws -> [String: Any] {
+    var observations: [[String: Any]] = []
+    for (family, routeFlags, address, url) in [
+        ("IPv4", [String](), "1.1.1.1", "https://1.1.1.1/"),
+        ("IPv6", ["-inet6"], "2606:4700:4700::1111", "https://[2606:4700:4700::1111]/"),
+    ] {
+        let defaultRoute = try supportOSCommand("/sbin/route", ["-n", "get"] + routeFlags + ["default"])
+        let publicRoute = try supportOSCommand("/sbin/route", ["-n", "get"] + routeFlags + [address])
+        let probe = try supportOSCommand("/usr/bin/curl",
+            ["-q", "--globoff", "--noproxy", "*", "--silent", "--show-error", "--output", "/dev/null",
+             "--connect-timeout", "3", "--max-time", "4", url], seconds: 6)
+        let probeFailed = [7, 28].contains(probe.status)
+        observations.append([
+            "family": family,
+            "defaultRouteExit": defaultRoute.status,
+            "defaultRoute": defaultRoute.output,
+            "defaultRouteAbsent": defaultRoute.reportsNoRoute,
+            "publicRouteExit": publicRoute.status,
+            "publicRoute": publicRoute.output,
+            "publicRouteAbsent": publicRoute.reportsNoRoute,
+            "publicProbeExit": probe.status,
+            "publicProbe": probe.output,
+            "publicProbeFailed": probeFailed,
+            "passed": defaultRoute.reportsNoRoute && publicRoute.reportsNoRoute && probeFailed,
+        ])
+    }
+    let result: [String: Any] = ["observations": observations, "passed": observations.allSatisfy { $0["passed"] as? Bool == true }]
+    try supportOSJSON(result, to: target)
+    try supportOSRequire(result["passed"] as? Bool == true, "Guest has a usable route or public probe did not establish isolation")
+    return result
+}
+
+@main
+struct SupportOSQualification {
+    @MainActor static func main() async {
+        do {
+            try supportOSGuestGuard()
+            try supportOSLocalDirectory(supportOSCache)
+            // Only launchd and the recovery watchdog invoke the installed app.
+            if CommandLine.arguments.dropFirst().first == "--resume-watchdog" {
+                try supportOSResumeWatchdog(Array(CommandLine.arguments.dropFirst(2)))
+                return
+            }
+            try supportOSRequire(CommandLine.arguments.count == 1, "Unexpected qualification helper argument")
+            // Recover on the next LaunchAgent invocation if an OS UI service wedges.
+            alarm(600)
+            let lock = open(supportOSCache.appendingPathComponent("qualification.lock").path,
+                            O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+            try supportOSRequire(lock >= 0, "Cannot open guest helper lock")
+            defer { close(lock) }
+            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return }
+            let seal = try supportOSCodeDetails(Bundle.main.bundleURL, identifier: supportOSID)
+            let helperHash = try supportOSCodeHash(seal)
+            let boot = try supportOSRun("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            try supportOSRequire(UUID(uuidString: boot) != nil, "Could not identify the guest boot session")
+            let incoming = try spoolDirectory("incoming")
+            let running = try spoolDirectory("running")
+            let completed = try spoolDirectory("completed")
+            let access = AXIsProcessTrusted()
+            let post = CGPreflightPostEventAccess()
+            let screen = CGPreflightScreenCaptureAccess()
+            guard let resources = Bundle.main.resourceURL else { throw SupportOSError("Missing sealed resources") }
+            let revision = try String(contentsOf: resources.appendingPathComponent("source-revision.txt"),
+                                      encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            try supportOSRequire(revision.range(of: "^[a-f0-9]{40}$", options: .regularExpression) != nil,
+                                 "Missing sealed helper source revision")
+            try supportOSJSON(["schemaVersion": schemaVersion, "helperCDHash": helperHash, "bootSession": boot,
+                               "accessibility": access, "eventPosting": post, "screenRecording": screen,
+                               "helperSourceRevision": revision,
+                               "guestOS": ProcessInfo.processInfo.operatingSystemVersionString,
+                               "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
+                              to: supportOSSpool.appendingPathComponent("preflight.json"))
+            for orphan in try jobDirectories(running) {
+                do {
+                    try abandoned(orphan, completed: completed, helperHash: helperHash, boot: boot, revision: revision)
+                } catch {
+                    recordPublishError(error, claimed: orphan)
+                }
+            }
+            guard let next = try jobDirectories(incoming).first else { return }
+            let claimed = running.appendingPathComponent(next.lastPathComponent)
+            try fm.moveItem(at: next, to: claimed)
+            await qualify(claimed, completed: completed, helperHash: helperHash, boot: boot, revision: revision,
+                          access: access && post, screen: screen)
+        } catch {
+            FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+            exit(1)
+        }
+    }
+
+    private static func spoolDirectory(_ name: String) throws -> URL {
+        let directory = supportOSSpool.appendingPathComponent(name, isDirectory: true)
+        try supportOSRequire(directory.path == directory.resolvingSymlinksInPath().path, "Unexpected spool directory path")
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try supportOSRequire(directory.path == directory.resolvingSymlinksInPath().path &&
+                             supportOSFileType(directory) == S_IFDIR, "Unexpected spool directory type")
+        return directory
+    }
+
+    private static func jobDirectories(_ directory: URL) throws -> [URL] {
+        try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .filter { canonicalID($0.lastPathComponent) && supportOSFileType($0) == S_IFDIR }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static func canonicalID(_ id: String) -> Bool {
+        UUID(uuidString: id)?.uuidString.lowercased() == id
+    }
+
+    private static func guestRoot(_ id: String) -> URL {
+        supportOSCache.appendingPathComponent("jobs", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+    }
+
+    private static func baseReceipt(_ id: String, helperHash: String, boot: String, revision: String) -> [String: Any] {
+        ["schemaVersion": schemaVersion, "jobId": id, "surface": "offline-supportos", "passed": false,
+         "bootSession": boot, "helperCDHash": helperHash, "helperSourceRevision": revision,
+         "guestOS": ProcessInfo.processInfo.operatingSystemVersionString, "cases": [String]()]
+    }
+
+    private static func abandoned(_ claimed: URL, completed: URL, helperHash: String, boot: String, revision: String) throws {
+        let id = claimed.lastPathComponent
+        let published = completed.appendingPathComponent(id)
+        if let publishedType = supportOSFileType(published) {
+            try supportOSRequire(publishedType == S_IFDIR, "Completed job path is not a directory")
+            _ = try readPublishedReceipt(published, id: id)
+            try fm.removeItem(at: claimed)
+            return
+        }
+        // A failed publication preserves the original decision's diagnostics and
+        // evidence. A later agent invocation must not qualify that job again.
+        if supportOSFileType(claimed.appendingPathComponent("publish-error.json")) != nil { return }
+        var receipt = baseReceipt(id, helperHash: helperHash, boot: boot, revision: revision)
+        if let job = try? Job(claimed.appendingPathComponent("request.json"), expectedID: id) {
+            receipt["expectedPackageSha256"] = job.packageSha256
+            receipt["mode"] = job.mode.rawValue
+        }
+        receipt["failureStage"] = "interrupted"
+        receipt["failureReason"] = "The previous guest helper invocation ended before publishing a receipt"
+        receipt["cleanup"] = SupportOSInstall(root: guestRoot(id)).cleanup()
+        let evidence = supportOSCache.appendingPathComponent("evidence-" + id, isDirectory: true)
+        try publish(receipt, evidence: supportOSFileType(evidence) == S_IFDIR ? evidence : nil,
+                    claimed: claimed, completed: completed)
+    }
+
+    @MainActor private static func qualify(_ claimed: URL, completed: URL, helperHash: String, boot: String, revision: String,
+                                           access: Bool, screen: Bool) async {
+        let id = claimed.lastPathComponent
+        let installed = SupportOSInstall(root: guestRoot(id))
+        let evidence = supportOSCache.appendingPathComponent("evidence-" + id, isDirectory: true)
+        var report = baseReceipt(id, helperHash: helperHash, boot: boot, revision: revision)
+        var stage = "request"
+        var cases: [[String: Any]] = []
+
+        do {
+            let job = try Job(claimed.appendingPathComponent("request.json"), expectedID: id)
+            report["mode"] = job.mode.rawValue
+            report["expectedPackageSha256"] = job.packageSha256
+            try supportOSLocalDirectory(evidence)
+            try supportOSLocalDirectory(installed.root)
+            stage = "digest"
+            let source = claimed.appendingPathComponent("package.dmg")
+            let sha = try supportOSCopyInput(source, to: installed.package, limit: supportOSPackageLimit)
+            report["packageSha256"] = sha
+            try supportOSRequire(sha == job.packageSha256, "Staged DMG digest does not match the reviewed digest")
+            cases.append(["name": "verified-local-package", "passed": true])
+            stage = "offline-before"
+            report["offlineBefore"] = try offlineEvidence(evidence.appendingPathComponent("offline-before.json"))
+            stage = "gui-permission"
+            try supportOSRequire(access && screen, "Installed helper needs guest Accessibility and Screen Recording permissions")
+            _ = NSApplication.shared
+            try supportOSRequire(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty,
+                                 "Close other MarkWriter instances in the disposable guest before qualification")
+            stage = "install"
+            let identity = try installed.install(into: evidence)
+            report["provider"] = identity
+            cases.append(["name": "sealed-arm64-install", "passed": true])
+            guard let appHash = identity["appCDHash"] as? String, let providerHash = identity["providerCDHash"] as? String,
+                  let imageUUID = identity["providerImageUUID"] as? String, let fixtures = Bundle.main.resourceURL else {
+                throw SupportOSError("Missing sealed qualification identity")
+            }
+            if job.mode == .failAfterInstall {
+                stage = "synthetic-setup"
+                let process = try installed.launch(profile: installed.root.appendingPathComponent("failure-profile"))
+                try supportOSVerifyProcess(process, executable: installed.appExecutable, codeHash: appHash)
+                cases.append(["name": "app-running-before-synthetic-failure", "passed": true, "pid": process.pid])
+                stage = "synthetic-failure"
+                throw SupportOSError("Deliberately failed after installing, registering and launching the isolated package")
+            }
+            stage = "finder"
+            try await runSupportOSFinder(installed: installed, fixtures: fixtures, evidence: evidence,
+                                         appHash: appHash, providerHash: providerHash, imageUUID: imageUUID)
+            cases.append(["name": "actual-finder", "passed": true, "artifact": "finder/result.json"])
+            stage = "app-export"
+            let appEvidence = evidence.appendingPathComponent("app-export", isDirectory: true)
+            try fm.createDirectory(at: appEvidence, withIntermediateDirectories: false)
+            try runMacOSAppAcceptance(app: installed.app, package: installed.package, results: appEvidence,
+                                      fixtures: fixtures.appendingPathComponent("editor", isDirectory: true),
+                                      workRoot: installed.root)
+            cases.append(["name": "ordinary-installed-app-and-native-export", "passed": true, "artifact": "app-export/result.json"])
+            stage = "offline-after"
+            report["offlineAfter"] = try offlineEvidence(evidence.appendingPathComponent("offline-after.json"))
+            report["passed"] = true
+        } catch {
+            report["failureStage"] = stage
+            report["failureReason"] = String(error.localizedDescription.prefix(1500))
+            cases.append(["name": stage, "passed": false, "failureReason": report["failureReason"] as Any])
+        }
+
+        let cleanup = installed.cleanup()
+        report["cleanup"] = cleanup
+        report["cases"] = cases
+        if cleanup["passed"] as? Bool != true {
+            if report["passed"] as? Bool == true {
+                report["failureStage"] = "cleanup"
+                report["failureReason"] = "Guest-local cleanup did not complete"
+            }
+            report["passed"] = false
+        }
+        do {
+            try publish(report, evidence: supportOSFileType(evidence) == S_IFDIR ? evidence : nil,
+                        claimed: claimed, completed: completed)
+        } catch {
+            recordPublishError(error, claimed: claimed)
+        }
+    }
+
+    private static func recordPublishError(_ error: Error, claimed: URL) {
+        let message = String(error.localizedDescription.prefix(1500))
+        let id = claimed.lastPathComponent
+        let path = claimed.appendingPathComponent("publish-error.json")
+        guard supportOSFileType(path) == nil else { return }
+        try? supportOSJSON(["schemaVersion": schemaVersion, "jobId": id, "failureReason": message],
+                           to: path)
+        FileHandle.standardError.write(Data(("Could not publish job \(id): " + message + "\n").utf8))
+    }
+
+    private static func readPublishedReceipt(_ directory: URL, id: String) throws -> Data {
+        let path = directory.appendingPathComponent("result.json")
+        let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        try supportOSRequire(fd >= 0, "Completed job is missing its readable receipt")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        try supportOSRequire(fstat(fd, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
+                             info.st_size > 0 && info.st_size <= receiptLimit, "Completed job has an invalid receipt file")
+        let bytes = try handle.read(upToCount: receiptLimit + 1) ?? Data()
+        try supportOSRequire(!bytes.isEmpty && bytes.count <= receiptLimit, "Completed job has an invalid receipt length")
+        let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        try supportOSRequire(value?["schemaVersion"] as? Int == schemaVersion && value?["jobId"] as? String == id,
+                             "Completed job receipt identity differs")
+        return bytes
+    }
+
+    private static func publish(_ receipt: [String: Any], evidence: URL?, claimed: URL, completed: URL) throws {
+        let id = claimed.lastPathComponent
+        let published = completed.appendingPathComponent(id, isDirectory: true)
+        try supportOSRequire(supportOSFileType(published) == nil, "Completed job path already exists")
+        let temporary = completed.appendingPathComponent("." + id + "-" + UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: temporary) }
+        try fm.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var boundedReceipt = receipt
+        var evidenceCopied = false
+        if let evidence {
+            do {
+                let output = temporary.appendingPathComponent("evidence")
+                try copyEvidence(evidence, to: output)
+                boundedReceipt["evidence"] = "evidence"
+                evidenceCopied = true
+            } catch {
+                try? fm.removeItem(at: temporary.appendingPathComponent("evidence"))
+                boundedReceipt["evidenceError"] = String(error.localizedDescription.prefix(1500))
+                boundedReceipt["passed"] = false
+            }
+        }
+        boundedReceipt["shareReceipt"] = "Written atomically to the fixed VirtioFS spool"
+        let bytes = try JSONSerialization.data(withJSONObject: boundedReceipt, options: [.prettyPrinted, .sortedKeys])
+        try supportOSRequire(bytes.count <= receiptLimit, "Guest receipt exceeds its size limit")
+        let file = temporary.appendingPathComponent("result.json")
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        try supportOSRequire(fd >= 0, "Cannot create the private staged receipt")
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: bytes)
+        try handle.synchronize()
+        try handle.close()
+        // A raw rename between sibling directories cannot fall back to copy and delete.
+        guard Darwin.rename(temporary.path, published.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let actual = try readPublishedReceipt(published, id: id)
+        try supportOSRequire(actual == bytes, "Published receipt bytes differ from the staged decision")
+        try fm.removeItem(at: claimed)
+        if evidenceCopied, let evidence { try? fm.removeItem(at: evidence) }
+    }
+
+    private static func copyEvidence(_ source: URL, to target: URL) throws {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let entries = fm.enumerator(at: source, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) else {
+            throw SupportOSError("Could not enumerate guest-local evidence")
+        }
+        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+        var count = 0
+        var total = 0
+        for case let entry as URL in entries {
+            let relativePath = String(entry.path.dropFirst(source.path.count + 1))
+            let values = try entry.resourceValues(forKeys: keys)
+            count += 1
+            total += values.isRegularFile == true ? values.fileSize ?? 0 : 0
+            try supportOSRequire(count <= 200 && total <= 48 * 1024 * 1024 && relativePath.utf8.count <= 200 &&
+                                 values.isSymbolicLink != true && (values.isDirectory == true || values.isRegularFile == true),
+                                 "Evidence exceeds supported paths, types or size")
+            let destination = target.appendingPathComponent(relativePath)
+            if values.isDirectory == true {
+                try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+            } else {
+                try fm.copyItem(at: entry, to: destination)
+            }
+        }
+    }
+}

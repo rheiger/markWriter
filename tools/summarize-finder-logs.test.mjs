@@ -17,7 +17,8 @@ test('rejects interleaved requests even in the same process', () => {
   assert.throws(() => summarizeFinderLogs([start, event(`request=${other} start`, '2026-11-26T12:00:01Z'), complete].join('\n'), path))
 })
 test('rejects another provider, missing identity and mismatched PID', () => {
-  assert.throws(() => summarizeFinderLogs(event(`request=${id} start`, '2026-11-26T12:00:00Z', 7, '/other'), path))
+  const foreign = event(`request=${other} start`, '2026-11-26T12:00:01Z', 8, '/other')
+  assert.throws(() => summarizeFinderLogs([start, foreign, complete].join('\n'), path), /different or unidentified provider/)
   assert.throws(() => summarizeFinderLogs(JSON.stringify({ processImagePath: path, timestamp: '2026-11-26T12:00:02Z', eventMessage: `request=${id} start` }), path))
   assert.throws(() => summarizeFinderLogs([start, event(`request=${id} completed elapsed_ms=2`, '2026-11-26T12:00:02Z', 8)].join('\n'), path))
 })
