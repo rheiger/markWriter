@@ -4,7 +4,7 @@ Run the exact reviewed Apple silicon macOS DMG in a dedicated offline UTM guest 
 
 ## One-time setup
 
-1. Install stable UTM v5.0.9-2 (5.0.9, build 132) or a stable successor with Apple-VM input and capture. Back up the powered-off SupportOS VM. Use a dedicated copy or a new synthetic macOS guest. Remove every network adapter. Keep one writable VirtioFS directory named `MarkWriterSupportOS`. Share that directory alone. The guest path must be `/Volumes/My Shared Files/MarkWriterSupportOS`. Enable automatic login only for the guest test account. Record the VM UUID and name as shown by `/Applications/UTM.app/Contents/MacOS/utmctl list`.
+1. Install stable UTM v5.0.9-2 (5.0.9, build 132) or a stable successor with Apple-VM input and capture. Back up the powered-off SupportOS VM. Use a dedicated copy or a new synthetic macOS guest. Remove every network adapter. Keep one writable VirtioFS directory named `MarkWriterSupportOS`. Share that directory alone. The guest path must be `/Volumes/My Shared Files/MarkWriterSupportOS`. Enable automatic login only for the guest test account. Use an English-language guest desktop for the native shutdown dialog guard. Record the VM UUID and name as shown by `/Applications/UTM.app/Contents/MacOS/utmctl list`.
 2. On the arm64 host, confirm `xcrun --find swiftc` works. Build the helper from its independently reviewed commit. Set `$spool` to the absolute path of the dedicated shared directory.
 
    ```sh
@@ -48,7 +48,7 @@ Substitute `verify-recovery` for `run` to require three consecutive requests dur
 
 ## Evidence and cleanup
 
-- Each invocation records its host receipt, exact package manifest, fresh guest preflight, boot UUID, per-job receipts and diagnostic frames. Guest results and artifacts are copied outside the share. The host leaves the VM stopped after observing graceful shutdown. It clicks the confirmation at most once, after recognizing the native shutdown prompt and its ordered buttons in a fresh owned UTM capture.
+- Each invocation records its host receipt, exact package manifest, fresh guest preflight, boot UUID, per-job receipts and diagnostic frames. Guest results and artifacts are copied outside the share. The host leaves the VM stopped after observing graceful shutdown. It clicks the confirmation at most once, after identifying the centered native shutdown prompt and its four aligned buttons in a fresh owned UTM capture. The receipt records rejected frames and elapsed time within the 50-second shutdown window.
 - The guest checks public IPv4 and IPv6 routing and connectivity before and after the positive run. It verifies strict app and extension seals, the arm64 app and provider binaries, and the hosted app version and executable hash. Each Finder case asserts the live provider identity and keeps its native renderer and Accessibility evidence.
 - The editor driver runs the installed app and its native HTML export. It opens the exact source-fidelity fixture in WYSIWYG, enters `Edited ` at the start, invokes native Save once and retains expected and actual bytes and a comparison receipt. It preserves the earlier source edit, tabs, undo/redo and reopen checks.
 - A failed run keeps bounded diagnostics. The host will cancel its unclaimed requests and the helper uses its fixed local lock, cleanup and watchdog to recover interrupted work. A request left claimed after an interrupted shutdown is cleaned on the next guest boot before the host submits another. A stale unclaimed request blocks startup until reviewed so an earlier request is never replayed implicitly.

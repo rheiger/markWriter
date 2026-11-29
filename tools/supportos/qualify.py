@@ -116,20 +116,20 @@ class Guest:
         inspected = Path(self.send("inspect").stdout.strip()).resolve(strict=True)
         require(inspected == self.spool, f"UTM registry shares {inspected}, expected {self.spool}")
 
-    def send(self, action, *arguments, check=True):
+    def send(self, action, *arguments, timeout=15, check=True):
         return command("/usr/bin/osascript", TOOL / "utm.applescript", action, self.vm_id, self.name,
-                       *arguments, check=check)
+                       *arguments, timeout=timeout, check=check)
 
-    def state(self):
-        return self.send("status").stdout.strip()
+    def state(self, timeout=15):
+        return self.send("status", timeout=timeout).stdout.strip()
 
     def start(self):
         require(self.state() == "stopped", "Qualification requires the dedicated VM to be powered off")
         command(UTM / "Contents/MacOS/utmctl", "start", self.vm_id, timeout=25)
 
-    def capture(self, path):
+    def capture(self, path, timeout=15):
         require(not path.exists(), f"Capture target already exists: {path}")
-        self.send("capture", path)
+        self.send("capture", path, timeout=timeout)
         data = read_bytes(path, PNG_LIMIT)
         require(len(data) >= 33 and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"),
                 "UTM did not return a PNG")
@@ -139,35 +139,59 @@ class Guest:
         return data
 
     def stop(self, evidence, guard, report):
-        deadline = time.monotonic() + 50
-        requested = confirmed = False
-        attempt = 0
+        started = time.monotonic()
+        limit = 50
+        deadline = started + limit
+        requested = confirmation_sent = False
+        attempts = report["shutdownCaptureAttempts"] = []
+        report["shutdownTimeoutSeconds"] = limit
+
+        def time_left(cap):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Graceful shutdown deadline expired")
+            return min(cap, remaining)
+
         while time.monotonic() < deadline:
-            state = self.state()
+            try:
+                state = self.state(timeout=time_left(12))
+                report["lastVMState"] = state
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                report["shutdownStatusError"] = str(error)
+                break
             if state == "stopped":
                 report.update(stopped=True, shutdownRequested=requested)
                 return
             if state == "started" and not requested:
                 requested = True
                 report["shutdownRequested"] = True
-                self.send("power")
-            elif state == "started" and not confirmed and attempt < 8:
-                attempt += 1
-                image = evidence / f"shutdown-{attempt}.png"
                 try:
-                    self.capture(image)
-                    result = command(guard, image, timeout=4, check=False)
-                    if result.returncode == 0:
-                        coords = result.stdout.split()
-                        require(len(coords) == 2 and all(c.isdecimal() for c in coords), "Invalid shutdown coordinates")
-                        confirmed = True
-                        self.send("confirm-power", *coords)
-                        report["shutdownDialogConfirmed"] = True
+                    self.send("power", timeout=time_left(12))
+                except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                    report["shutdownPowerError"] = str(error)
+            elif state == "started" and not confirmation_sent and len(attempts) < 8:
+                image = evidence / f"shutdown-{len(attempts) + 1}.png"
+                attempt = {"frame": image.name}
+                attempts.append(attempt)
+                try:
+                    frame = self.capture(image, timeout=time_left(12))
+                    result = command(guard, image, timeout=time_left(4), check=False)
+                    require(result.returncode == 0, result.stderr.strip()[-1000:] or
+                            f"Shutdown dialog recognizer exited {result.returncode}")
+                    coords = result.stdout.split()
+                    require(len(coords) == 2 and all(c.isdecimal() for c in coords), "Invalid shutdown coordinates")
+                    width, height = struct.unpack(">II", frame[16:24])
+                    x, y = map(int, coords)
+                    require(0 <= x < width and 0 <= y < height, "Shutdown confirmation is outside the captured display")
+                    confirmation_sent = True
+                    self.send("confirm-power", *coords, timeout=time_left(12))
+                    report["shutdownDialogConfirmed"] = True
                 except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-                    report["shutdownLastProbe"] = str(error)
-            time.sleep(1)
-        report["lastVMState"] = self.state()
-        raise TimeoutError("SupportOS did not reach stopped state after the bounded graceful shutdown")
+                    attempt["error"] = str(error)
+                finally:
+                    attempt["elapsedSeconds"] = round(time.monotonic() - started, 2)
+            time.sleep(max(0, min(1, deadline - time.monotonic())))
+        raise TimeoutError(f"SupportOS did not reach stopped within the {limit}s graceful shutdown window")
 
 
 @contextmanager
