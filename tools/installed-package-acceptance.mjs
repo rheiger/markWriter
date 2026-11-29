@@ -92,6 +92,15 @@ async function themeChoice(name){
  return style
 }
 async function launch(){session=(await request('POST','/session',{capabilities:{alwaysMatch:{'tauri:options':{application:binary}}}})).sessionId;await request('POST',`/session/${session}/timeouts`,{script:30000});await wait(()=>run('return !!document.querySelector("button[role=switch]")'),'production startup');assert.equal(await run('return typeof window.__MARKWRITER_ACCEPTANCE__'),'undefined','No bridge in installed package')}
+async function restartOwnedApplication() {
+  const pid = await stopOwnedApplication(driver.pid, binary)
+  const previousSession = session
+  await request('DELETE', `/session/${previousSession}`).catch(() => {})
+  session = undefined
+  await launch()
+  assert.notEqual(session, previousSession, 'Restart uses a new installed WebDriver session')
+  return pid
+}
 const viewFixture = join(fixture, 'viewport.md')
 await writeFile(viewFixture, '# Start of viewport fixture\n\n' +
   Array.from({ length: 160 }, (_, index) => 'Paragraph ' + index + '\n\n').join('') + 'End of viewport fixture\n')
@@ -343,12 +352,16 @@ try{
  const recovery=await wait(async()=>{const data=JSON.parse(await readFile(join(profile,'workspace.json'),'utf8'));return data.documents.find(d=>d.content.includes('Interrupted DOT draft'))},'flushed draft recovery');assert.equal(recovery.content,draftSource,'Real multiline DOT draft persisted exactly')
  const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(artifacts,'installed.png'),Buffer.from(shot,'base64'))
  // Abruptly end only the installed test process after its real recovery snapshot exists.
- await stopOwnedApplication(driver.pid,binary)
- await request('DELETE',`/session/${session}`).catch(()=>{});session=undefined;await launch();await wait(()=>run('return document.body.textContent.includes("Interrupted DOT draft")'),'draft restored in ordinary UI');await mode(true);await wait(()=>run('return !!document.querySelector("[data-active=true] .markwriter-preview [data-type=dot] svg")'),'recovered offline DOT');await wait(()=>run('return !!document.querySelector("[data-active=true] .markwriter-preview [data-type=math] .katex")'),'recovered offline math')
+ const firstTerminatedPid=await restartOwnedApplication()
+ await wait(()=>run('return document.body.textContent.includes("Interrupted DOT draft")'),'draft restored in ordinary UI');await mode(true);await wait(()=>run('return !!document.querySelector("[data-active=true] .markwriter-preview [data-type=dot] svg")'),'recovered offline DOT');await wait(()=>run('return !!document.querySelector("[data-active=true] .markwriter-preview [data-type=math] .katex")'),'recovered offline math')
  assert.equal(await run(`return document.querySelector('select[aria-label="Text size"]').value`),'18','Restored source font is active in ordinary UI')
  const recovered=join(fixture,'recovered.md');await menu('File','Save As...');await dialog(recovered);await wait(async()=>await readFile(recovered,'utf8').catch(()=>null)===draftSource,'recovered draft saved through real OS dialog byte-identically')
  await mode(false);assert.equal(await run(`return document.querySelector('select[aria-label="Text size"]').value`),'24','Restored rendered font is active in ordinary UI')
- if (backups) cases.push(await backups.reopen())
+ if (backups) {
+  await backups.recoverAndDiscard(firstTerminatedPid)
+  const secondTerminatedPid=await restartOwnedApplication()
+  cases.push(await backups.reopen(secondTerminatedPid))
+ }
  await verifyViewport(false); cases.push('closed-file viewport survives app restart')
  await click('//button[@role="tab" and contains(.,"saved.md")]');await mode(true);await diagrams();cases.push('tabs, abrupt restart, byte-identical recovered draft Save As and restored UI fonts')
  assert.equal(await run('return document.querySelector("button[aria-label=\\"Syntax highlighting\\"]").getAttribute("aria-pressed")'),'false','Syntax-off preference restored in ordinary toolbar')
