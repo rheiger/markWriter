@@ -1,5 +1,5 @@
 //! Tauri transport and native lifecycle for editor windows.
-use crate::{document_disk, persistence, storage_file, Document};
+use crate::{backup_root, document_disk, persistence, storage_file, Document};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -26,13 +26,17 @@ pub fn build_windows(app: &AppHandle) -> tauri::Result<()> {
     let storage = storage_file(app, "workspace")
         .and_then(|path| persistence::read_json(&path))
         .and_then(|value| value.map(Windows::restore).transpose());
-    let state = match storage {
+    let mut state = match storage {
         Ok(restored) => restored.unwrap_or_default(),
         Err(error) => {
             let mut state = Windows::default();
             state.startup_error = Some(error);
             state
         }
+    };
+    state.backup_warning = match backup_root(app) {
+        Ok(root) => document_disk::reconcile(&root),
+        Err(error) => Some(format!("Could not locate document backup storage: {error}")),
     };
     let labels: Vec<_> = state
         .windows
@@ -413,21 +417,19 @@ pub async fn open_owned_document(
     Ok(OpenResult::Opened { document })
 }
 
-pub fn save_document(
-    service: &WindowService,
+fn reserve_save_path(
+    state: &Windows,
     label: &str,
     id: &str,
-    content: &str,
     path: &str,
-    expected: Option<&str>,
+    owned: bool,
 ) -> Result<String, document_disk::SaveError> {
     use document_disk::SaveError;
-    let mut state = service.lock().map_err(SaveError::Io)?;
     state
         .ensure_document_mutation(label)
         .map_err(SaveError::Io)?;
     let claim = state.owned(label, id).map_err(SaveError::Io)?;
-    let canonical = if expected.is_some() {
+    if owned {
         let existing = Path::new(path);
         let canonical = document_disk::canonical_path(existing, true)?
             .to_string_lossy()
@@ -437,22 +439,139 @@ pub fn save_document(
                 "The document no longer owns this save destination.",
             )));
         }
-        canonical
-    } else {
-        let destination = document_disk::save_as_path(Path::new(path), &state.owned_paths())?;
-        let canonical = destination.to_string_lossy().into_owned();
-        if state.path_owner(&canonical).is_some() {
-            return Err(SaveError::Io(fail("That file is already owned by an open tab. Activate it or choose another destination.")));
-        }
-        canonical
-    };
-
-    // The mutex covers the file operation and the ownership update as one reservation.
-    document_disk::write(Path::new(&canonical), content, expected)?;
-    if expected.is_none() {
-        state.finish_save_as(label, id, &canonical, content);
+        return Ok(canonical);
+    }
+    let destination = document_disk::save_as_path(Path::new(path), &state.owned_paths())?;
+    let canonical = destination.to_string_lossy().into_owned();
+    if state.path_owner(&canonical).is_some() {
+        return Err(SaveError::Io(fail(
+            "That file is already owned by an open tab. Activate it or choose another destination.",
+        )));
     }
     Ok(canonical)
+}
+
+#[derive(Serialize)]
+pub struct SaveAsPreview {
+    exists: bool,
+    token: String,
+}
+
+pub fn prepare_save_as(
+    service: &WindowService,
+    label: &str,
+    id: &str,
+    path: &str,
+    root: &Path,
+) -> Result<SaveAsPreview, document_disk::SaveError> {
+    use document_disk::{DestinationObservation, SaveError};
+    let mut state = service.lock().map_err(SaveError::Io)?;
+    let canonical = reserve_save_path(&state, label, id, path, false)?;
+    let destination = Path::new(&canonical);
+    document_disk::check_destination(root, destination)?;
+    let observation = DestinationObservation::capture(destination)?;
+    let exists = observation.exists();
+    let token = uuid::Uuid::new_v4().to_string();
+    state.claims.get_mut(id).unwrap().save_as = Some(SaveAsAuthorization {
+        token: token.clone(),
+        observation,
+    });
+    Ok(SaveAsPreview { exists, token })
+}
+
+pub struct SaveRequest<'a> {
+    pub content: &'a str,
+    pub path: &'a str,
+    pub expected: Option<&'a str>,
+    pub destination_token: Option<&'a str>,
+    pub generations: u8,
+    pub root: &'a Path,
+}
+
+pub fn write_document(
+    service: &WindowService,
+    label: &str,
+    id: &str,
+    request: SaveRequest<'_>,
+) -> Result<document_disk::SaveOutcome, document_disk::SaveError> {
+    use document_disk::{DestinationObservation, SaveDestination, SaveError};
+    let mut state = service.lock().map_err(SaveError::Io)?;
+    let canonical = reserve_save_path(&state, label, id, request.path, request.expected.is_some())?;
+    let path = Path::new(&canonical);
+    let destination = match (request.expected, request.destination_token) {
+        (Some(expected), _) => SaveDestination::Owned(expected),
+        (None, Some(token)) => {
+            let claim = state.claims.get_mut(id).unwrap();
+            if !claim
+                .save_as
+                .as_ref()
+                .is_some_and(|saved| saved.token == token)
+            {
+                return Err(SaveError::Io(fail(
+                    "The Save As confirmation is invalid. Choose the destination again.",
+                )));
+            }
+            SaveDestination::SaveAs(claim.save_as.take().unwrap().observation)
+        }
+        (None, None) => {
+            let observed = DestinationObservation::capture(path)?;
+            if observed.exists() {
+                return Err(SaveError::Io(fail(
+                    "Confirm replacement of the existing Save As destination first.",
+                )));
+            }
+            SaveDestination::SaveAs(observed)
+        }
+    };
+    // The mutex covers file I/O and ownership update as one native reservation.
+    let outcome = document_disk::write_explicit(
+        request.root,
+        path,
+        request.content,
+        destination,
+        request.generations,
+    )?;
+    if request.expected.is_none() {
+        state.finish_save_as(label, id, &canonical, request.content);
+    }
+    Ok(outcome)
+}
+
+#[cfg(test)]
+pub fn save_document(
+    service: &WindowService,
+    label: &str,
+    id: &str,
+    content: &str,
+    path: &str,
+    expected: Option<&str>,
+) -> Result<String, document_disk::SaveError> {
+    let location = tempfile::tempdir()?;
+    write_document(
+        service,
+        label,
+        id,
+        SaveRequest {
+            content,
+            path,
+            expected,
+            destination_token: None,
+            generations: 0,
+            root: &location.path().join("document-backups"),
+        },
+    )
+    .map(|outcome| outcome.path)
+}
+
+#[tauri::command]
+pub fn load_document_backup_warning(
+    window: WebviewWindow,
+    service: State<'_, WindowService>,
+) -> Result<Option<String>, String> {
+    if window.label() != MAIN {
+        return Ok(None);
+    }
+    Ok(service.lock()?.backup_warning.take())
 }
 
 pub fn write_unowned(
@@ -461,6 +580,7 @@ pub fn write_unowned(
     path: &str,
     content: &str,
     copy: bool,
+    backup_root: Option<&Path>,
 ) -> Result<(), String> {
     let state = service.lock()?;
     state.ensure_document_mutation(label)?;
@@ -470,6 +590,9 @@ pub fn write_unowned(
         return Err(fail(
             "That destination belongs to an open document. Choose a different file.",
         ));
+    }
+    if let Some(root) = backup_root {
+        document_disk::check_destination(root, &destination).map_err(|error| error.to_string())?;
     }
     if copy {
         return document_disk::write_copy(&destination, content)
