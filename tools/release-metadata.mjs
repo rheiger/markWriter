@@ -63,23 +63,26 @@ if(args.includes('--collect')){
   const app=join(acceptance.installed,'MarkWriter.app')
   const packageSha256=sha(data)
   assert.equal(acceptance.packageSha256,packageSha256,'Final macOS DMG must match the installed receipt')
-  async function verifyReceipt(path, identity, expectedHash) {
+  async function verifyReceipt(path, expectedHashes) {
    const receiptBytes=await readFile(join(root,'package-acceptance-results',path))
    const receipt=JSON.parse(receiptBytes)
    assert.equal(receipt.passed,true,'Required macOS qualification: '+path)
-   assert.equal(receipt[identity],expectedHash,'Tested bytes differ from the final macOS DMG: '+path)
+   for(const [field,hash] of Object.entries(expectedHashes)){
+    assert.equal(receipt[field],hash,`Qualification hash mismatch for ${path} (${field})`)
+   }
    return { path, sha256:sha(receiptBytes) }
   }
   const renderer=join(app,'Contents/PlugIns/MarkWriterQuickLook.appex/Contents/Resources/quicklook-render.js')
   const exportedHtml=await readFile(join(root,'package-acceptance-results/editor-export/export.html'))
   assert.ok(exportedHtml.length,'Retained native HTML export required')
+  const exportSha256=sha(exportedHtml)
   acceptance.hostedMacOS={
-   directQuickLook:await verifyReceipt('quicklook-plantuml-package.json','rendererSha256',sha(await readFile(renderer))),
-   finderDbml:await verifyReceipt('finder-dbml/result.json','packageSha256',packageSha256),
-   finderPlantUml:await verifyReceipt('finder-plantuml/result.json','packageSha256',packageSha256),
+   directQuickLook:await verifyReceipt('quicklook-plantuml-package.json',{rendererSha256:sha(await readFile(renderer))}),
+   finderDbml:await verifyReceipt('finder-dbml/result.json',{packageSha256}),
+   finderPlantUml:await verifyReceipt('finder-plantuml/result.json',{packageSha256}),
    installedAppExport:{
-    ...await verifyReceipt('editor-export/result.json','packageSha256',packageSha256),
-    html:{path:'editor-export/export.html',sha256:sha(exportedHtml)},
+    ...await verifyReceipt('editor-export/result.json',{packageSha256,executableSha256:binaryInspection.sha256,exportSha256}),
+    html:{path:'editor-export/export.html',sha256:exportSha256},
    },
   }
   const details=await readFile(join(root,'package-acceptance-results/signature.txt'),'utf8')
