@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.25.4
+
+- Preserve unaffected Markdown source during local WYSIWYG edits ([#201](https://github.com/rheiger/markWriter/issues/201)).
+- Exercise exact source bytes across LF and CRLF fixtures, with and without a final newline ([#214](https://github.com/rheiger/markWriter/issues/214)).
+- Add an unattended installed-package qualification for the editor and Finder in an offline macOS guest ([#215](https://github.com/rheiger/markWriter/issues/215)).
+- Publish a native CI cache only after the desktop build completes and when the job has not been canceled ([#215](https://github.com/rheiger/markWriter/issues/215)).
+
+[Release notes](docs/releases/2.25.4.md) · [Installation and rollback](docs/install-2.25.4.md)
+
 ## 2.24.3
 
 - Qualify PlantUML component previews in Finder on the sealed Apple silicon DMG, including exact dependency checks in the direct Quick Look renderer ([2.24.1](https://github.com/rheiger/markWriter/issues/207)).
