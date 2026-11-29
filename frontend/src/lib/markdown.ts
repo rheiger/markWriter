@@ -5,7 +5,7 @@ import taskLists from 'markdown-it-task-lists'
 import TurndownService from 'turndown'
 // @ts-expect-error plugin has no bundled declarations
 import { gfm } from 'turndown-plugin-gfm'
-import { mapTokens, type MapOwner, type PreviewMap } from './sourceMap'
+import { mapTokenPositions, mapTokens, type MapOwner, type PreviewMap } from './sourceMap'
 import { createCodeHighlighter, highlightedHtml, SQL_FALLBACK_NOTICE, TOML_FALLBACK_NOTICE } from './codeHighlight'
 
 const markdown = new MarkdownIt({ html: false, linkify: true })
@@ -22,6 +22,112 @@ const opaqueFences = new Set(['dot', 'dbml', 'math', 'plantuml'])
 const sourceLines = (source: string) => source.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? []
 const withoutLastNewline = (text: string) => text.replace(/(?:\r\n|\r|\n)$/, '')
 type MarkdownToken = ReturnType<typeof markdown.parse>[number]
+
+function isClosingFence(line: string, opener: string) {
+  const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
+  return !!marker && marker[0] === opener[0] && marker.length >= opener.length
+}
+
+// Markdown-it ranges own whole lines. Keep their line endings and trailing
+// blank lines outside editable block text so a local replacement preserves them.
+export function wysiwygSourceBlocks(source: string) {
+  const lines = sourceLines(source)
+  const starts = [0]
+  for (const line of lines) starts.push(starts[starts.length - 1] + line.length)
+  const blocks: { from: number; to: number; unclosedFence?: string }[] = []
+  for (const token of markdown.parse(source, {})) {
+    if (token.level || token.type === 'inline' || token.nesting === -1 || !token.map) continue
+    const [first, last] = token.map
+    const unclosedFence = token.type === 'fence' && last === lines.length &&
+      (last === first + 1 || !isClosingFence(withoutLastNewline(lines[last - 1]), token.markup))
+      ? token.markup : undefined
+    let end = last
+    if (!unclosedFence) while (end > first + 1 && !lines[end - 1].trim()) end--
+    blocks.push({ from: starts[first], to: starts[end - 1] + withoutLastNewline(lines[end - 1]).length, unclosedFence })
+  }
+  return blocks
+}
+
+// A source splice must represent the same Markdown as the rendered edit in
+// context, including definition references, block boundaries and inline marks.
+export function wysiwygSemanticHtml(source: string) {
+  const tokens = markdown.parse(source, {})
+  for (const token of tokens) {
+    for (const child of token.children ?? []) {
+      // Tiptap parses a soft break as a prose space. Hard breaks still
+      // produce a distinct node, and code text keeps its own whitespace.
+      if (child.type === 'softbreak') {
+        child.type = 'text'
+        child.content = ' '
+      } else if (child.type === 'text') child.content = child.content.replace(/[ \t]+/g, ' ')
+    }
+  }
+  return markdown.renderer.render(tokens, markdown.options, {})
+}
+
+export function wysiwygInlinePositions(source: string, leaf: number, leafCount: number, renderedText: string) {
+  const tokens = markdown.parse(source, {})
+  const inlines = tokens.filter(token => token.type === 'inline')
+  const inline = inlines[leaf]
+  if (!inline || inlines.length !== leafCount) return undefined
+  const { segments } = mapTokenPositions(source, tokens, text => markdown.utils.unescapeAll(text))
+  const positions: { from: number; to: number }[] = []
+  const collapsedSpaces: { first: number; last: number; from: number }[] = []
+  const whitespace = /[ \t\r\n\f]+/y
+  let offset = 0
+  for (const child of inline.children ?? []) {
+    if (child.type === 'softbreak' || child.type === 'hardbreak') {
+      if (renderedText[offset++] !== (child.type === 'softbreak' ? ' ' : '\n')) return undefined
+      positions.push({ from: -1, to: -1 })
+    } else if (child.type === 'text' || child.type === 'code_inline') {
+      const id = child.meta?.navigationText
+      const segment = typeof id === 'number' ? segments[id] : undefined
+      if (!segment || segment.text !== child.content) {
+        if (child.content) return undefined
+        continue
+      }
+      const chunks = child.type === 'code_inline' ? /[\s\S]/g : /[ \t\r\n\f]+|[\s\S]/g
+      for (const match of segment.text.matchAll(chunks)) {
+        const start = match.index, raw = match[0], end = start + raw.length
+        const from = segment.starts[start], to = segment.ends[end - 1]
+        if (!Number.isInteger(from) || !Number.isInteger(to)) return undefined
+        if (child.type === 'text' && /^[ \t\r\n\f]+$/.test(raw)) {
+          whitespace.lastIndex = offset
+          const renderedRun = whitespace.exec(renderedText)?.[0]
+          if (!renderedRun || renderedRun.length > raw.length) return undefined
+          if (renderedRun === raw) {
+            for (let i = start; i < end; i++) positions.push({ from: segment.starts[i], to: segment.ends[i] })
+          } else {
+            if (/^ +$/.test(renderedRun) && /^ +$/.test(source.slice(from, to))) {
+              collapsedSpaces.push({ first: offset, last: offset + renderedRun.length, from })
+            }
+            // Reopened prose collapses whitespace, but recent edits can still
+            // contain it literally. A partially collapsed run maps only at its edges.
+            for (let i = 0; i < renderedRun.length; i++) {
+              positions.push({ from: i === 0 ? from : -1, to: i === renderedRun.length - 1 ? to : -1 })
+            }
+          }
+          offset += renderedRun.length
+        } else {
+          if (renderedText[offset++] !== raw) return undefined
+          positions.push({ from, to })
+        }
+      }
+    } else if (!child.nesting && child.type !== 'html_inline') return undefined
+  }
+  if (offset < renderedText.length) {
+    // A live editor can retain just-typed trailing whitespace that the parser
+    // omits. Match it at the end of the source line so the next keystroke
+    // advances past those bytes instead of leaving them behind as padding.
+    const trailing = renderedText.slice(offset)
+    const end = positions.at(-1)?.to
+    if (end === undefined || end < 0 || !/^[ \t]+$/.test(trailing)) return undefined
+    const rawTrailing = /^[ \t]*(?=[\r\n]|$)/.exec(source.slice(end))?.[0]
+    if (!rawTrailing?.startsWith(trailing)) return undefined
+    for (let i = 0; i < trailing.length; i++) positions.push({ from: end + i, to: end + i + 1 })
+  }
+  return { positions, collapsedSpaces }
+}
 
 function enclosingContainer(tokens: MarkdownToken[], index: number) {
   const map = tokens[index].map
@@ -166,11 +272,10 @@ function embeddedFence(node: HTMLElement): string {
       const sourceFence = JSON.parse(raw)
       if (typeof sourceFence === 'string' && sourceFence) {
         const tokens = markdown.parse(sourceFence, {}), token = tokens[0]
-        const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(sourceFence.split(/\r\n?|\n/).at(-1) ?? '')
         // Reuse only a complete, semantically matching fence. Unmatched or stale
         // pasted metadata must not swallow subsequently inserted rendered prose.
         if (tokens.length === 1 && token.type === 'fence' && token.info.trim() === notation && token.content === chart &&
-          closer && closer[1][0] === token.markup[0] && closer[1].length >= token.markup.length) return `\n\n${sourceFence}\n\n`
+          isClosingFence(sourceFence.split(/\r\n?|\n/).at(-1) ?? '', token.markup)) return `\n\n${sourceFence}\n\n`
       }
     } catch { /* Invalid metadata falls back to a safely closed source fence. */ }
   }
@@ -217,6 +322,7 @@ const turndown = new TurndownService({
 // Extensions use ++ and ~~ delimiters. Literal text must never become those marks on reopen.
 const escapeText = turndown.escape.bind(turndown)
 turndown.escape = text => escapeText(text).replace(/(\\*)([+~])/g, (_match, slashes: string, char: string) => slashes + (slashes.length % 2 ? '' : '\\') + char)
+export function escapeWysiwygText(text: string) { return turndown.escape(text) }
 turndown.use(gfm)
 turndown.addRule('inlineCode', {
   filter: node => node.nodeName === 'CODE' && node.parentElement?.nodeName !== 'PRE',

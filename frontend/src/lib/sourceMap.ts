@@ -80,8 +80,12 @@ function linkEnd(raw: string, start: number): number {
 }
 
 export function mapTokens(source: string, tokens: Token[], owner: MapOwner, decode: (text: string) => string): PreviewMap {
+  return { ...mapTokenPositions(source, tokens, decode), owner, html: '' }
+}
+
+export function mapTokenPositions(source: string, tokens: Token[], decode: (text: string) => string) {
   const norm = normalizedSource(source)
-  const map: PreviewMap = { owner, blocks: [], segments: [], html: '' }
+  const map: Pick<PreviewMap, 'blocks' | 'segments'> = { blocks: [], segments: [] }
   let block: SourceBlock | undefined
   let rowCells: ReturnType<typeof cells> = [], cell = 0
   for (const token of tokens) {

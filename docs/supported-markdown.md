@@ -1,6 +1,8 @@
 # Markdown and editing
 
-Markdown is the canonical document. Opening, searching, selecting, scrolling, folding, changing settings and switching modes do not rewrite it. A genuine WYSIWYG edit serializes supported structure and may normalize whitespace, list markers, fences and tables; use source mode where exact syntax matters.
+Markdown is the canonical document. Opening, searching, selecting, scrolling, folding, changing settings and switching modes do not rewrite it. WYSIWYG edits preserve untouched source blocks and their original wraps, indentation, hard breaks, blank lines and line endings. MarkWriter also preserves source within an edited block when it can map the change precisely. If that mapping is uncertain, it can regenerate the changed block in its current context. Use source mode to control its exact Markdown syntax.
+
+When MarkWriter cannot verify a change within the affected source blocks, it keeps the rendered edit open for review. **Apply edit and formatting changes** accepts a broader Markdown rewrite. **Discard rendered edit** restores the prior view and Undo history. Resolve the review before saving, exporting, closing or moving the document. The open editor holds unresolved edits. Local recovery records the last accepted Markdown.
 
 MarkWriter supports common Markdown and GFM tables, tasks, fenced code, Mermaid and offline [DOT](dot-security.md) and [DBML](dbml-2.7.md) diagrams, plus explicit math fences. Use **Help → User Guide** for editing instructions and feature limits. Diagram and math rendering is bounded; unsupported or oversized input remains readable as source. HTML export is self-contained and contains static diagram output.
 

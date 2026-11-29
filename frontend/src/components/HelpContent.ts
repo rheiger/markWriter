@@ -11,7 +11,7 @@ export const helpTopics: HelpTopic[] = [
     id: 'start', title: 'Getting started', blocks: [
       { kind: 'paragraph', text: 'Create a document with File → New, or use File → Open to open a Markdown file. Each document has its own tab; the dot beside its title marks unsaved changes.' },
       { kind: 'paragraph', text: 'Choose View → Source to edit Markdown in the full pane, Split to show Markdown alongside its live Preview, Preview to read the rendered document in a full pane, or WYSIWYG to edit rendered text. Each tab keeps its view while it stays in the window.' },
-      { kind: 'paragraph', text: 'Switching views alone does not change the source. A rendered edit can change the Markdown syntax used to represent that edit, so use the Markdown view when exact notation matters.' },
+      { kind: 'paragraph', text: 'Switching views preserves Markdown. WYSIWYG preserves untouched source and can change the syntax of edited blocks. If an edit requires a broader Markdown rewrite, review it before saving. Use the Markdown view to control exact notation.' },
       { kind: 'paragraph', text: 'Use File → Save or Save As to write a Markdown file. File → Export as HTML creates a separate HTML document with rendered diagrams and styling. Linked images and links can still depend on their external locations.' },
     ],
   },
