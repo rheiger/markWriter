@@ -99,7 +99,8 @@ struct SupportOSCommandResult {
     }
 }
 
-func supportOSCommand(_ binary: String, _ arguments: [String], seconds: Double = 10) throws -> SupportOSCommandResult {
+func supportOSCommand(_ binary: String, _ arguments: [String], seconds: Double = 10,
+                      outputLimit: Int = 512 * 1024) throws -> SupportOSCommandResult {
     let output = supportOSCache.appendingPathComponent("command-" + UUID().uuidString)
     guard FileManager.default.createFile(atPath: output.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
         throw SupportOSError("Cannot create guest-local command log")
@@ -126,8 +127,8 @@ func supportOSCommand(_ binary: String, _ arguments: [String], seconds: Double =
     process.waitUntilExit()
     let reader = try FileHandle(forReadingFrom: output)
     defer { try? reader.close() }
-    let data = try reader.read(upToCount: 512 * 1024 + 1) ?? Data()
-    try supportOSRequire(data.count <= 512 * 1024, "Excess output from " + binary)
+    let data = try reader.read(upToCount: outputLimit + 1) ?? Data()
+    try supportOSRequire(data.count <= outputLimit, "Excess output from " + binary)
     return SupportOSCommandResult(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
 }
 

@@ -1,5 +1,5 @@
 // Drives the ordinary desktop app from outside its process. The only input
-// channels are Launch Services, accessibility actions and targeted key events.
+// channels are Launch Services, accessibility actions and scoped input events.
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
@@ -38,6 +38,34 @@ private enum MacOSAppAX {
     }
 
     static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
+
+    static func menuHit(_ point: CGPoint, belongsTo expected: AXUIElement, in system: AXUIElement) -> MacOSAppMenuHit {
+        var hit: AXUIElement?
+        let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
+        var candidate = status == .success ? hit : nil
+        for _ in 0..<8 {
+            guard let element = candidate else { break }
+            if same(element, expected) {
+                return MacOSAppMenuHit(x: point.x, y: point.y, status: status.rawValue,
+                                       pid: nil, role: nil, matched: true)
+            }
+            candidate = value(element, kAXParentAttribute)
+        }
+        var pid: pid_t = 0
+        let hasPID = hit.map { AXUIElementGetPid($0, &pid) == .success } ?? false
+        return MacOSAppMenuHit(x: point.x, y: point.y, status: status.rawValue,
+                               pid: hasPID ? pid : nil, role: hit.map(role), matched: false)
+    }
+
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let position: AXValue = value(element, kAXPositionAttribute),
+              let size: AXValue = value(element, kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position, .cgPoint, &origin) && AXValueGetValue(size, .cgSize, &extent),
+              extent.width > 0, extent.height > 0 else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
 }
 
 private struct MacOSAppAXRecord: Encodable {
@@ -148,13 +176,55 @@ private struct MacOSAppViewRetry: Encodable {
     let ownedAppFrontmost: Bool
 }
 
+private struct MacOSAppMenuHit: Encodable {
+    let x: CGFloat
+    let y: CGFloat
+    let status: Int32
+    let pid: pid_t?
+    let role: String?
+    let matched: Bool
+}
+
+private struct MacOSAppMenuProbe: Encodable {
+    let target: String
+    let ownedAppFrontmost: Bool
+    let hits: [MacOSAppMenuHit]
+}
+
+private struct MacOSAppMenuItemState: Encodable, Equatable {
+    let role: String
+    let enabled: Bool?
+    let frame: CGRect?
+}
+
+private struct MacOSAppMenuState: Encodable, Equatable {
+    let menuFound: Bool
+    let selected: Bool?
+    let accessibleElements: Int
+    let titleMatches: [MacOSAppMenuItemState]
+
+    var confirmedClosed: Bool {
+        selected == false && titleMatches.count == 1 && titleMatches[0].role == "AXMenuItem" &&
+            titleMatches[0].enabled == true && titleMatches[0].frame == nil
+    }
+}
+
+private struct MacOSAppMenuAvailability: Encodable {
+    let target: String
+    let observations: [MacOSAppMenuState]
+    let openerRetryAttempted: Bool
+    let openerRetrySent: Bool
+}
+
 private final class MacOSAppDriver {
     let app: URL
     let work: URL
     let results: URL
+    let pointerMenus: Bool
     let process = Process()
     private var log: FileHandle?
     private var viewRetries: [MacOSAppViewRetry] = []
+    private var menuProbes: [MacOSAppMenuProbe] = []
     private lazy var application = AXUIElementCreateApplication(process.processIdentifier)
     private var window: AXUIElement? {
         MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
@@ -162,10 +232,11 @@ private final class MacOSAppDriver {
     private var windows: [AXUIElement] { MacOSAppAX.value(application, kAXWindowsAttribute) ?? [] }
     private var elements: [AXUIElement] { window.map { MacOSAppAX.elements($0) } ?? [] }
 
-    init(app: URL, work: URL, results: URL) {
+    init(app: URL, work: URL, results: URL, pointerMenus: Bool) {
         self.app = app
         self.work = work
         self.results = results
+        self.pointerMenus = pointerMenus
     }
 
     func wait<T>(_ description: String, timeout: TimeInterval = 12, _ check: () throws -> T?) throws -> T {
@@ -280,6 +351,11 @@ private final class MacOSAppDriver {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == process.processIdentifier
     }
 
+    private func nativeMenu(_ name: String) -> AXUIElement? {
+        guard let bar: AXUIElement = MacOSAppAX.value(application, kAXMenuBarAttribute) else { return nil }
+        return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
+    }
+
     func menu(_ name: String, _ title: String) throws {
         if !ownsForeground {
             _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
@@ -288,8 +364,13 @@ private final class MacOSAppDriver {
             }
         }
         let top: AXUIElement = try wait("native \(name) menu") {
-            guard let bar: AXUIElement = MacOSAppAX.value(self.application, kAXMenuBarAttribute) else { return nil }
-            return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
+            self.nativeMenu(name)
+        }
+        if pointerMenus {
+            try clickMenu(top, "native \(name) menu")
+            let item = try waitForPointerMenuItem(name, title)
+            try clickMenu(item, "native \(name) → \(title)", requiresEnabled: true)
+            return
         }
         try action(top, kAXPressAction, "native \(name) menu")
         let item = try wait("enabled native \(name) → \(title)") {
@@ -300,6 +381,126 @@ private final class MacOSAppDriver {
         }
         try macOSAppRequire(ownsForeground, "Verified MarkWriter PID lost the foreground before \(name) → \(title)")
         try action(item, kAXPressAction, "native \(name) → \(title)")
+    }
+
+    private func waitForPointerMenuItem(_ name: String, _ title: String) throws -> AXUIElement {
+        let target = "native \(name) → \(title)"
+        var observations: [MacOSAppMenuState] = []
+        var closedSince: TimeInterval?
+        var openerRetryAttempted = false
+        var openerRetrySent = false
+        var foundItem = false
+        defer {
+            if openerRetryAttempted || !foundItem {
+                let trace = results.appendingPathComponent("native-menu-item-availability.json")
+                try? writeMacOSAppJSON(MacOSAppMenuAvailability(target: target, observations: observations,
+                                                              openerRetryAttempted: openerRetryAttempted,
+                                                              openerRetrySent: openerRetrySent), to: trace)
+            }
+        }
+        let item: AXUIElement = try wait("an enabled, on-screen AX item for \(target)") {
+            try macOSAppRequire(self.ownsForeground, "Verified MarkWriter PID lost the foreground before \(target)")
+            // Resolve the current menu each time. AppKit can expose an older
+            // row while the menu is opening or being refreshed.
+            let menu = self.nativeMenu(name)
+            let (matches, state) = self.inspectPointerMenu(menu, title)
+            if state != observations.last {
+                if observations.count == 12 { observations.remove(at: 1) }
+                observations.append(state)
+            }
+            let display = CGDisplayBounds(CGMainDisplayID())
+            let eligible = state.titleMatches.indices.filter {
+                let row = state.titleMatches[$0]
+                return row.role == "AXMenuItem" && row.enabled == true && row.frame.map { display.contains($0) } == true
+            }
+            if eligible.count == 1 && matches.count <= 8 { return matches[eligible[0]] }
+            if state.confirmedClosed, let menu {
+                let now = ProcessInfo.processInfo.systemUptime
+                if let closedSince, now - closedSince >= 0.5, !openerRetryAttempted {
+                    // Retry only the opener, after the unchanged closed state
+                    // has survived the normal menu activation interval.
+                    openerRetryAttempted = true
+                    openerRetrySent = try self.clickMenu(menu, "native \(name) menu retry", beforePosting: {
+                        guard let current = self.nativeMenu(name), MacOSAppAX.same(current, menu) else { return false }
+                        return self.inspectPointerMenu(current, title).state.confirmedClosed
+                    })
+                } else if closedSince == nil {
+                    closedSince = now
+                }
+            } else {
+                closedSince = nil
+            }
+            return nil
+        }
+        foundItem = true
+        return item
+    }
+
+    private func inspectPointerMenu(_ menu: AXUIElement?, _ title: String)
+        -> (matches: [AXUIElement], state: MacOSAppMenuState) {
+        let elements = menu.map { MacOSAppAX.elements($0, maximum: 128) } ?? []
+        let matches = elements.filter { Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title }
+        let states = matches.prefix(8).map {
+            MacOSAppMenuItemState(role: MacOSAppAX.role($0), enabled: MacOSAppAX.value($0, kAXEnabledAttribute),
+                                  frame: MacOSAppAX.frame($0))
+        }
+        return (matches, MacOSAppMenuState(menuFound: menu != nil,
+                                          selected: menu.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
+                                          accessibleElements: elements.count, titleMatches: states))
+    }
+
+    @discardableResult
+    private func clickMenu(_ element: AXUIElement, _ description: String, requiresEnabled: Bool = false,
+                           beforePosting: (() -> Bool)? = nil) throws -> Bool {
+        var elementPID: pid_t = 0
+        guard ownsForeground, process.isRunning, window != nil,
+              AXUIElementGetPid(element, &elementPID) == .success, elementPID == process.processIdentifier,
+              let bounds = MacOSAppAX.frame(element), CGDisplayBounds(CGMainDisplayID()).contains(bounds) else {
+            throw MacOSAppAcceptanceError("Cannot click \(description) in the verified app's visible primary display")
+        }
+        let system = AXUIElementCreateSystemWide()
+        var hits: [MacOSAppMenuHit] = []
+        var clicked = false
+        defer {
+            if hits.count > 1 || !clicked {
+                menuProbes.append(MacOSAppMenuProbe(target: description, ownedAppFrontmost: ownsForeground, hits: hits))
+                try? writeMacOSAppJSON(menuProbes, to: results.appendingPathComponent("native-menu-hit-tests.json"))
+            }
+        }
+        // A menu can expose its AX rows before the window server stacks the
+        // popup. Try only points inside the selected row and require an exact hit.
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.25
+        for _ in 0..<6 {
+            for widthFraction in [0.5, 0.25, 0.75] {
+                try macOSAppRequire(ownsForeground && process.isRunning,
+                                    "Verified MarkWriter PID lost the foreground before \(description)")
+                if requiresEnabled {
+                    try macOSAppRequire(MacOSAppAX.value(element, kAXEnabledAttribute) as Bool? == true,
+                                        "The verified app's \(description) is no longer enabled")
+                }
+                let point = CGPoint(x: bounds.minX + bounds.width * widthFraction, y: bounds.midY)
+                let hit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
+                hits.append(hit)
+                if hit.matched && ProcessInfo.processInfo.systemUptime < deadline {
+                    if let beforePosting {
+                        guard beforePosting() else { return false }
+                        let freshHit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
+                        hits.append(freshHit)
+                        guard freshHit.matched && ProcessInfo.processInfo.systemUptime < deadline else { return false }
+                    }
+                    try macOSAppRequire(ownsForeground && process.isRunning,
+                                        "Verified MarkWriter PID lost the foreground before \(description)")
+                    try click(point, description) { $0.post(tap: .cghidEventTap) }
+                    clicked = true
+                    return true
+                }
+                if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            }
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            if ProcessInfo.processInfo.systemUptime >= deadline { break }
+        }
+        throw MacOSAppAcceptanceError("The verified app's \(description) never became the topmost control at a tested point")
     }
 
     private static func normalizedMenuTitle(_ title: String) -> String {
@@ -316,20 +517,19 @@ private final class MacOSAppDriver {
     private func pressButton(_ element: AXUIElement, _ name: String) throws {
         let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
         if status == .success { return }
-        guard let position: AXValue = MacOSAppAX.value(element, kAXPositionAttribute),
-              let size: AXValue = MacOSAppAX.value(element, kAXSizeAttribute) else {
+        guard let bounds = MacOSAppAX.frame(element) else {
             throw MacOSAppAcceptanceError("\(name) cannot be pressed and has no clickable bounds")
         }
-        var origin = CGPoint.zero
-        var extent = CGSize.zero
-        try macOSAppRequire(AXValueGetValue(position, .cgPoint, &origin) && AXValueGetValue(size, .cgSize, &extent) &&
-                            extent.width > 0 && extent.height > 0, "\(name) has invalid clickable bounds")
-        let center = CGPoint(x: origin.x + extent.width / 2, y: origin.y + extent.height / 2)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        try click(center, name) { $0.postToPid(process.processIdentifier) }
+    }
+
+    private func click(_ center: CGPoint, _ name: String, post: (CGEvent) -> Void) throws {
         for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
             guard let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: center, mouseButton: .left) else {
                 throw MacOSAppAcceptanceError("Could not create targeted click for \(name)")
             }
-            event.postToPid(process.processIdentifier)
+            post(event)
         }
     }
 
@@ -570,7 +770,7 @@ private extension Array where Element == String {
 // calling package lane. All mutable input and the profile stay in local scratch.
 func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                           workRoot: URL = FileManager.default.temporaryDirectory,
-                          fidelity: MacOSAppFidelityFixture? = nil) throws {
+                          fidelity: MacOSAppFidelityFixture? = nil, pointerMenus: Bool = false) throws {
     let fs = FileManager.default
     try fs.createDirectory(at: results, withIntermediateDirectories: true)
     let app = app.resolvingSymlinksInPath()
@@ -637,7 +837,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         let editedDiagram = ["Client", "Gateway", "Store", "Returns", "Writes"]
         let otherDiagram = ["Producer", "Consumer", "Publishes"]
 
-        let running = MacOSAppDriver(app: app, work: work, results: results)
+        let running = MacOSAppDriver(app: app, work: work, results: results, pointerMenus: pointerMenus)
         driver = running
         try step("launch-and-open", ["Started ordinary packaged executable with a fresh isolated profile",
                                      "Opened the synthetic file in that process through Launch Services"], ["app.log"]) {

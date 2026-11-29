@@ -59,16 +59,24 @@ private struct Job: Decodable {
 struct SupportOSInstall {
     let root: URL
     private let appName = "MarkWriter.app"
-    private let extensionPath = "Contents/PlugIns/MarkWriterQuickLook.appex"
+    private static let extensionPath = "Contents/PlugIns/MarkWriterQuickLook.appex"
     private let executablePath = "Contents/MacOS/markwriter"
     private let ownerName = ".supportos-install-owner"
     private var applications: URL { supportOSBundlePath.deletingLastPathComponent() }
     private var installationDirectory: URL {
         applications.appendingPathComponent("MarkWriter SupportOS Job " + root.lastPathComponent, isDirectory: true)
     }
+    private var retired: URL { root.appendingPathComponent("retired-installation", isDirectory: true) }
+    private var retiredApp: URL { retired.appendingPathComponent(appName, isDirectory: true) }
+    private static var recheckDirectory: URL {
+        fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/" + supportOSID, isDirectory: true)
+            .appendingPathComponent("registration-rechecks", isDirectory: true)
+    }
+
     var app: URL { installationDirectory.appendingPathComponent(appName, isDirectory: true) }
     var appExecutable: URL { app.appendingPathComponent(executablePath) }
-    var extensionBundle: URL { app.appendingPathComponent(extensionPath) }
+    var extensionBundle: URL { app.appendingPathComponent(Self.extensionPath) }
     var extensionExecutable: URL { extensionBundle.appendingPathComponent("Contents/MacOS/QuickLookPrototype") }
     var renderer: URL { extensionBundle.appendingPathComponent("Contents/Resources/quicklook-render.js") }
     var mounted: URL { root.appendingPathComponent("mount", isDirectory: true) }
@@ -94,17 +102,18 @@ struct SupportOSInstall {
         return token
     }
 
-    private func requireOwnedInstallation() throws {
+    private func requireOwnedInstallation(at directory: URL) throws {
         try requireLocalDirectory(root)
         try requireLocalDirectory(applications)
-        try requireLocalDirectory(installationDirectory)
+        try requireLocalDirectory(directory)
         let expected = try readOwner(root.appendingPathComponent(ownerName))
-        let found = try readOwner(installationDirectory.appendingPathComponent(ownerName))
+        let found = try readOwner(directory.appendingPathComponent(ownerName))
         try supportOSRequire(expected == found, "Applications directory ownership does not match this job")
-        let entries = try fm.contentsOfDirectory(atPath: installationDirectory.path)
+        let entries = try fm.contentsOfDirectory(atPath: directory.path)
         try supportOSRequire(Set(entries).isSubset(of: [ownerName, appName]),
                              "Applications directory contains files outside this job")
-        if supportOSFileType(app) != nil { try requireLocalDirectory(app) }
+        let bundle = directory.appendingPathComponent(appName, isDirectory: true)
+        if supportOSFileType(bundle) != nil { try requireLocalDirectory(bundle) }
     }
 
     private func moveOwnedDirectory(from source: URL, to destination: URL) throws {
@@ -121,7 +130,7 @@ struct SupportOSInstall {
         try supportOSRequire(supportOSFileType(installationDirectory) == nil, "The job Applications directory already exists")
         let stage = root.appendingPathComponent("staged-installation", isDirectory: true)
         let stagedApp = stage.appendingPathComponent(appName, isDirectory: true)
-        let stagedExtension = stagedApp.appendingPathComponent(extensionPath, isDirectory: true)
+        let stagedExtension = stagedApp.appendingPathComponent(Self.extensionPath, isDirectory: true)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let token = Data(UUID().uuidString.utf8)
         try token.write(to: root.appendingPathComponent(ownerName), options: .withoutOverwriting)
@@ -166,13 +175,13 @@ struct SupportOSInstall {
     }
 
     func registerApplication() throws {
-        try requireOwnedInstallation()
+        try requireOwnedInstallation(at: installationDirectory)
         _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
     }
 
     @MainActor
     func waitForDiscoverableProvider(in evidence: URL, phase: String) async throws -> Bool {
-        try requireOwnedInstallation()
+        try requireOwnedInstallation(at: installationDirectory)
         let expected = extensionBundle.resolvingSymlinksInPath().path
         let trace = evidence.appendingPathComponent("quicklook-discovery-" + phase + ".txt")
         let deadline = ProcessInfo.processInfo.systemUptime + 8
@@ -207,7 +216,7 @@ struct SupportOSInstall {
         throw SupportOSError("Installed app launch was not observed: " + result)
     }
 
-    func cleanup() -> [String: Any] {
+    func cleanup(boot: String) -> [String: Any] {
         var errors: [String] = []
         func check(_ label: String, _ action: () throws -> Void) {
             do { try action() } catch { errors.append(label + ": " + error.localizedDescription) }
@@ -222,11 +231,12 @@ struct SupportOSInstall {
         }
         var ownsApplicationDirectory = false
         var applicationDirectoryRemoved = false
+        var retiredRegistrationRemoved: Bool?
         check("Applications directory ownership") {
             try requireLocalDirectory(applications)
             applicationDirectoryRemoved = supportOSFileType(installationDirectory) == nil
             if !applicationDirectoryRemoved {
-                try requireOwnedInstallation()
+                try requireOwnedInstallation(at: installationDirectory)
                 ownsApplicationDirectory = true
             }
         }
@@ -239,13 +249,6 @@ struct SupportOSInstall {
                 }
                 try supportOSRequire(tryPidsAreEmpty(appExecutable), "Application process remains")
             }
-            check("application deregistration") { _ = try supportOSRun(supportOSRegistration, ["-u", app.path], seconds: 15) }
-            check("provider removal") {
-                let result = try supportOSCommand("/usr/bin/pluginkit", ["-r", extensionBundle.path], seconds: 15)
-                let registration = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier], seconds: 15)
-                try supportOSRequire(!registration.output.contains(extensionBundle.path),
-                                     "PlugInKit still reports the temporary provider: " + result.output)
-            }
             check("provider termination") {
                 for pid in try supportOSPids(executable: extensionExecutable) {
                     if let process = SupportOSProcessIdentity(pid: pid), process.path == extensionExecutable.path {
@@ -256,13 +259,29 @@ struct SupportOSInstall {
             }
             if errors.isEmpty {
                 check("Applications directory removal") {
-                    try requireOwnedInstallation()
+                    try requireOwnedInstallation(at: installationDirectory)
                     // Retire atomically so interrupted deletion cannot remove
                     // the ownership marker while the bundle remains installed.
-                    let retired = root.appendingPathComponent("retired-installation", isDirectory: true)
                     try moveOwnedDirectory(from: installationDirectory, to: retired)
                     applicationDirectoryRemoved = supportOSFileType(installationDirectory) == nil
                 }
+            }
+        }
+        if errors.isEmpty && applicationDirectoryRemoved && supportOSFileType(retired) != nil {
+            retiredRegistrationRemoved = false
+            check("retired application registration") {
+                try requireOwnedInstallation(at: retired)
+                if supportOSFileType(retiredApp) != nil { try fm.removeItem(at: retiredApp) }
+                // Registering services can still see the old bundle if it exists
+                // during unregister. Remove the bundle first and keep its owner
+                // token so an interrupted cleanup can retry these exact paths.
+                try scheduleRegistrationRecheck(boot: boot)
+                try Self.removeRegistrations(of: [self])
+                // Recursive scratch removal can lose either owner token first.
+                // Advance atomically so an interrupted reap never restarts verification.
+                let verified = root.appendingPathComponent("verified-retirement", isDirectory: true)
+                try moveOwnedDirectory(from: retired, to: verified)
+                retiredRegistrationRemoved = true
             }
         }
         var info = statfs()
@@ -278,8 +297,96 @@ struct SupportOSInstall {
                 try fm.removeItem(at: root)
             }
         }
-        return ["passed": errors.isEmpty && supportOSFileType(root) == nil && applicationDirectoryRemoved,
-                "applicationDirectoryRemoved": applicationDirectoryRemoved, "errors": errors]
+        var result: [String: Any] = [
+            "passed": errors.isEmpty && supportOSFileType(root) == nil && applicationDirectoryRemoved,
+            "applicationDirectoryRemoved": applicationDirectoryRemoved, "errors": errors,
+        ]
+        if let retiredRegistrationRemoved { result["retiredRegistrationRemoved"] = retiredRegistrationRemoved }
+        return result
+    }
+
+    private func scheduleRegistrationRecheck(boot: String) throws {
+        try supportOSLocalDirectory(Self.recheckDirectory)
+        let record = Self.recheckDirectory.appendingPathComponent(root.lastPathComponent)
+        if supportOSFileType(record) == nil {
+            try Data(boot.utf8).write(to: record, options: .atomic)
+        }
+        _ = try readOwner(record)
+    }
+
+    static func reconcileRegistrations(afterBoot boot: String) throws {
+        try supportOSLocalDirectory(recheckDirectory)
+        let entries = try fm.contentsOfDirectory(at: recheckDirectory, includingPropertiesForKeys: nil,
+                                                 options: [.skipsHiddenFiles])
+        try supportOSRequire(entries.count <= 16, "Too many pending registration rechecks")
+        var overdue: [(SupportOSInstall, URL)] = []
+        for record in entries {
+            let id = record.lastPathComponent
+            try supportOSRequire(UUID(uuidString: id)?.uuidString.lowercased() == id,
+                                 "Unexpected registration recheck identity")
+            let jobs = supportOSCache.appendingPathComponent("jobs", isDirectory: true)
+            let install = SupportOSInstall(root: jobs.appendingPathComponent(id, isDirectory: true))
+            let recordedBoot = String(decoding: try install.readOwner(record), as: UTF8.self)
+            if UUID(uuidString: recordedBoot) != UUID(uuidString: boot) { overdue.append((install, record)) }
+        }
+        if overdue.isEmpty { return }
+        try removeRegistrations(of: overdue.map { $0.0 })
+        for (_, record) in overdue {
+            try fm.removeItem(at: record)
+            FileHandle.standardError.write(Data(("Rechecked retired registration after boot: " + record.lastPathComponent + "\n").utf8))
+        }
+    }
+
+    private static func removeRegistrations(of installations: [SupportOSInstall]) throws {
+        let bundles = try installations.flatMap { install in
+            try install.requireLocalDirectory(install.applications)
+            if supportOSFileType(install.root) != nil { try install.requireLocalDirectory(install.root) }
+            if supportOSFileType(install.retired) != nil { try install.requireLocalDirectory(install.retired) }
+            try install.requireAbsent(install.installationDirectory)
+            try install.requireAbsent(install.retiredApp)
+            return [install.app, install.retiredApp]
+        }
+        for bundle in bundles {
+            let removal = try supportOSCommand(supportOSRegistration, ["-u", bundle.path], seconds: 5)
+            // A private path may never have had a record. Verify both registries regardless.
+            let noRecord = "failed to scan \(bundle.path): -10814"
+            try supportOSRequire(removal.status == 0 ||
+                                 (removal.status == 1 && removal.output.split(separator: "\n")
+                                     .contains(where: { $0 == noRecord })),
+                                 "Could not unregister \(bundle.path): " + removal.output.prefix(500))
+        }
+        _ = try supportOSRun(supportOSRegistration, ["-gc"], seconds: 12)
+        try verifyRemovedRegistration(of: bundles)
+    }
+
+    private func requireAbsent(_ url: URL) throws {
+        var info = stat()
+        let result = lstat(url.path, &info)
+        let error = errno
+        try supportOSRequire(result == -1 && error == ENOENT, "Retired path is not absent: " + url.path)
+    }
+
+    private static func verifyRemovedRegistration(of applications: [URL]) throws {
+        let bundlePaths = Set(applications.flatMap { bundle in
+            [bundle.path, bundle.appendingPathComponent(extensionPath).path]
+        })
+        let registry = try supportOSCommand(supportOSRegistration, ["-dump"], seconds: 30,
+                                            outputLimit: 64 * 1024 * 1024)
+        try supportOSRequire(registry.status == 0 && registry.output.contains("bundle id:"),
+                             "Could not read the Launch Services bundle records")
+        let persistedPaths = registry.output.split(separator: "\n").lazy
+            .filter { $0.hasPrefix("path:") }
+            .compactMap { line -> String? in
+                guard let recordID = line.range(of: " (0x", options: .backwards) else { return nil }
+                return line[line.index(line.startIndex, offsetBy: 5)..<recordID.lowerBound]
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        try supportOSRequire(!persistedPaths.isEmpty, "Launch Services bundle paths were not readable")
+        try supportOSRequire(!persistedPaths.contains(where: bundlePaths.contains),
+                             "Launch Services still reports a retired app or provider")
+        let plugins = try supportOSRun("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier], seconds: 15)
+        try supportOSRequire(!bundlePaths.contains(where: plugins.contains),
+                             "PlugInKit still reports a retired app or provider")
     }
 
     private func tryPidsAreEmpty(_ executable: URL) -> Bool {
@@ -353,12 +460,6 @@ struct SupportOSQualification {
                                       encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
             try supportOSRequire(revision.range(of: "^[a-f0-9]{40}$", options: .regularExpression) != nil,
                                  "Missing sealed helper source revision")
-            try supportOSJSON(["schemaVersion": schemaVersion, "helperCDHash": helperHash, "bootSession": boot,
-                               "accessibility": access, "eventPosting": post, "screenRecording": screen,
-                               "helperSourceRevision": revision,
-                               "guestOS": ProcessInfo.processInfo.operatingSystemVersionString,
-                               "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
-                              to: supportOSSpool.appendingPathComponent("preflight.json"))
             let interrupted = try jobDirectories(running)
             let pending = try jobDirectories(incoming)
             try supportOSRequire(interrupted.count <= 1 && pending.count <= 1, "SupportOS accepts one active and one queued job")
@@ -369,6 +470,14 @@ struct SupportOSQualification {
                     recordPublishError(error, claimed: orphan)
                 }
             }
+            try supportOSRequire(try jobDirectories(running).isEmpty, "Interrupted job is not cleaned up")
+            try SupportOSInstall.reconcileRegistrations(afterBoot: boot)
+            try supportOSJSON(["schemaVersion": schemaVersion, "helperCDHash": helperHash, "bootSession": boot,
+                               "accessibility": access, "eventPosting": post, "screenRecording": screen,
+                               "helperSourceRevision": revision,
+                               "guestOS": ProcessInfo.processInfo.operatingSystemVersionString,
+                               "guestShare": "VirtioFS", "pid": getpid(), "updatedAt": ISO8601DateFormatter().string(from: Date())],
+                              to: supportOSSpool.appendingPathComponent("preflight.json"))
             guard let next = pending.first, try jobDirectories(running).isEmpty else { return }
             let claimed = running.appendingPathComponent(next.lastPathComponent)
             try fm.moveItem(at: next, to: claimed)
@@ -415,6 +524,8 @@ struct SupportOSQualification {
         if let publishedType = supportOSFileType(published) {
             try supportOSRequire(publishedType == S_IFDIR, "Completed job path is not a directory")
             _ = try readPublishedReceipt(published, id: id)
+            let cleanup = SupportOSInstall(root: guestRoot(id)).cleanup(boot: boot)
+            try supportOSRequire(cleanup["passed"] as? Bool == true, "Published job still needs guest-local cleanup")
             try fm.removeItem(at: claimed)
             return
         }
@@ -432,7 +543,7 @@ struct SupportOSQualification {
         }
         receipt["failureStage"] = "interrupted"
         receipt["failureReason"] = "The previous guest helper invocation ended before publishing a receipt"
-        receipt["cleanup"] = SupportOSInstall(root: guestRoot(id)).cleanup()
+        receipt["cleanup"] = SupportOSInstall(root: guestRoot(id)).cleanup(boot: boot)
         let evidence = supportOSCache.appendingPathComponent("evidence-" + id, isDirectory: true)
         try publish(receipt, evidence: supportOSFileType(evidence) == S_IFDIR ? evidence : nil,
                     claimed: claimed, completed: completed)
@@ -582,7 +693,7 @@ struct SupportOSQualification {
             try fm.createDirectory(at: appEvidence, withIntermediateDirectories: false)
             try runMacOSAppAcceptance(app: installed.app, package: installed.package, results: appEvidence,
                                       fixtures: fixtures.appendingPathComponent("editor", isDirectory: true),
-                                      workRoot: installed.root, fidelity: fidelity)
+                                      workRoot: installed.root, fidelity: fidelity, pointerMenus: true)
             cases.append(["name": "ordinary-installed-app-and-native-export", "passed": true, "artifact": "app-export/result.json"])
             cases.append(["name": "source-fidelity-native-save", "passed": true,
                           "artifact": "app-export/source-fidelity.json"])
@@ -595,7 +706,7 @@ struct SupportOSQualification {
             cases.append(["name": stage, "passed": false, "failureReason": report["failureReason"] as Any])
         }
 
-        let cleanup = installed.cleanup()
+        let cleanup = installed.cleanup(boot: boot)
         report["cleanup"] = cleanup
         report["cases"] = cases
         if cleanup["passed"] as? Bool != true {
@@ -696,7 +807,10 @@ struct SupportOSQualification {
         }
         let actual = try readPublishedReceipt(published, id: id)
         try supportOSRequire(actual == bytes, "Published receipt bytes differ from the staged decision")
-        try fm.removeItem(at: claimed)
+        // Keep a failed cleanup claim recoverable even after publishing its
+        // original receipt. A later invocation retries only the owned cleanup.
+        let cleanup = receipt["cleanup"] as? [String: Any]
+        if cleanup?["passed"] as? Bool == true { try fm.removeItem(at: claimed) }
         if evidenceCopied, let evidence { try? fm.removeItem(at: evidence) }
     }
 
