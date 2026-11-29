@@ -39,6 +39,18 @@ private enum MacOSAppAX {
 
     static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
 
+    static func hit(_ point: CGPoint, belongsTo expected: AXUIElement) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              var candidate = hit else { return false }
+        for _ in 0..<8 {
+            if same(candidate, expected) { return true }
+            guard let parent: AXUIElement = value(candidate, kAXParentAttribute) else { return false }
+            candidate = parent
+        }
+        return false
+    }
+
     static func frame(_ element: AXUIElement) -> CGRect? {
         guard let position: AXValue = value(element, kAXPositionAttribute),
               let size: AXValue = value(element, kAXSizeAttribute) else { return nil }
@@ -333,6 +345,8 @@ private final class MacOSAppDriver {
             throw MacOSAppAcceptanceError("Cannot click \(description) in the verified app's visible primary display")
         }
         let point = CGPoint(x: bounds.midX, y: bounds.midY)
+        try macOSAppRequire(MacOSAppAX.hit(point, belongsTo: element) && ownsForeground,
+                            "The verified app's \(description) is not the topmost control at its click point")
         try click(point, description) { $0.post(tap: .cghidEventTap) }
     }
 
