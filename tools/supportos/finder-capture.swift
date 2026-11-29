@@ -27,12 +27,15 @@ guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .fast
 request.recognitionLanguages = ["en-US"]
-// Vision's region is normalized and lower-left based. Use the decoded original
-// with this region, since the cropped CGImage can stall Vision on this host.
+request.usesLanguageCorrection = false
+// Read the filename in the title bar, separate from the potentially dense
+// Markdown preview. Vision uses normalized coordinates from the lower left.
+// Keep the decoded original, since a cropped CGImage can stall on this host.
 let imageWidth = CGFloat(image.width)
 let imageHeight = CGFloat(image.height)
-request.regionOfInterest = CGRect(x: crop.minX / imageWidth, y: 1 - crop.maxY / imageHeight,
-                                  width: crop.width / imageWidth, height: crop.height / imageHeight)
+let titleHeight = min(crop.height, max(96, imageHeight / 16))
+request.regionOfInterest = CGRect(x: crop.minX / imageWidth, y: 1 - (crop.minY + titleHeight) / imageHeight,
+                                  width: crop.width / imageWidth, height: titleHeight / imageHeight)
 do {
     // Recognizing a short ASCII marker does not require GPU acceleration.
     for (stage, devices) in try request.supportedComputeStageDevices {

@@ -8,6 +8,7 @@ private let fm = FileManager.default
 private let schemaVersion = 1
 private let identifier = "com.markwriter.app"
 private let extensionIdentifier = "com.markwriter.app.quicklook"
+private let previewPoint = "com.apple.quicklook.preview"
 private let receiptLimit = 64 * 1024
 
 private enum JobMode: String, Decodable {
@@ -149,30 +150,7 @@ struct SupportOSInstall {
         // The ownership token arrives with the sealed bundle in one move. An
         // interrupted job can recover it without adopting a pre-existing folder.
         try moveOwnedDirectory(from: stage, to: installationDirectory)
-        try requireOwnedInstallation()
-        _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
-        _ = try supportOSRun("/usr/bin/pluginkit", ["-a", extensionBundle.path], seconds: 20)
-        var attempts: [[String: Any]] = []
-        defer {
-            try? supportOSJSON(attempts, to: evidence.appendingPathComponent("provider-registration-attempts.json"))
-        }
-        let expectedPath = extensionBundle.resolvingSymlinksInPath().path
-        let registrationDeadline = ProcessInfo.processInfo.systemUptime + 5
-        var found = false
-        repeat {
-            let remaining = registrationDeadline - ProcessInfo.processInfo.systemUptime
-            let query = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-ADvv", "-i", extensionIdentifier],
-                                             seconds: min(2, remaining))
-            found = query.status == 0 && query.output.components(separatedBy: .newlines).contains { row in
-                let property = row.trimmingCharacters(in: .whitespaces)
-                guard property.hasPrefix("Path = ") else { return false }
-                return URL(fileURLWithPath: String(property.dropFirst(7))).resolvingSymlinksInPath().path == expectedPath
-            }
-            try query.output.write(to: evidence.appendingPathComponent("provider-registration.txt"), atomically: true, encoding: .utf8)
-            attempts.append(["status": query.status, "matchedExactPath": found, "output": String(query.output.prefix(2000))])
-            if !found { Thread.sleep(forTimeInterval: 0.25) }
-        } while !found && ProcessInfo.processInfo.systemUptime < registrationDeadline
-        try supportOSRequire(found, "PlugInKit did not report the exact installed provider within five seconds")
+        try registerApplication()
         return [
             "version": version,
             "applicationPath": app.path,
@@ -185,6 +163,34 @@ struct SupportOSInstall {
             "providerImageUUID": try supportOSArm64ImageUUID(extensionExecutable),
             "rendererSha256": try supportOSSHA256(renderer),
         ]
+    }
+
+    func registerApplication() throws {
+        try requireOwnedInstallation()
+        _ = try supportOSRun(supportOSRegistration, ["-f", app.path], seconds: 20)
+    }
+
+    @MainActor
+    func waitForDiscoverableProvider(in evidence: URL, phase: String) async throws -> Bool {
+        try requireOwnedInstallation()
+        let expected = extensionBundle.resolvingSymlinksInPath().path
+        let trace = evidence.appendingPathComponent("quicklook-discovery-" + phase + ".txt")
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        // An expanded registry query can include entries omitted by ordinary
+        // Quick Look discovery. Use the default protocol-wide query here.
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let query = try supportOSCommand("/usr/bin/pluginkit", ["-m", "-vv", "-p", previewPoint], seconds: 2)
+            try query.output.write(to: trace, atomically: true, encoding: .utf8)
+            if query.status == 0 && query.output.components(separatedBy: .newlines).contains(where: { row in
+                let property = row.trimmingCharacters(in: .whitespaces)
+                guard property.hasPrefix("Path = ") else { return false }
+                return URL(fileURLWithPath: String(property.dropFirst(7))).resolvingSymlinksInPath().path == expected
+            }) {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        return false
     }
 
     func launch(profile: URL, document: URL? = nil) throws -> SupportOSProcessIdentity {
@@ -537,6 +543,15 @@ struct SupportOSQualification {
             try supportOSRequire(opened &&
                                  (try supportOSPids(executable: installed.appExecutable)) == [application.pid],
                                  "The verified installed app did not open the isolated Launch Services fixture")
+            stage = "provider-discovery"
+            let discoveredWithEditor = try await installed.waitForDiscoverableProvider(in: evidence, phase: "editor-open")
+            if !discoveredWithEditor {
+                try supportOSVerifyProcess(application, executable: installed.appExecutable, codeHash: appHash)
+                try installed.registerApplication()
+                let discovered = try await installed.waitForDiscoverableProvider(in: evidence, phase: "after-refresh")
+                try supportOSRequire(discovered, "The exact installed provider is missing from ordinary Quick Look discovery")
+            }
+            stage = "initial-activation"
             try supportOSVerifyProcess(application, executable: installed.appExecutable, codeHash: appHash)
             guard let running = NSRunningApplication(processIdentifier: application.pid),
                   running.bundleIdentifier == identifier,
@@ -552,6 +567,11 @@ struct SupportOSQualification {
                                  "The installed editor did not quit normally before the cold Finder case")
             cases.append(["name": "installed-app-activated-and-closed", "passed": true,
                           "pid": application.pid, "quit": "normal"])
+            stage = "provider-discovery"
+            let discoverable = try await installed.waitForDiscoverableProvider(in: evidence, phase: "editor-closed")
+            try supportOSRequire(discoverable, "The exact installed provider disappeared from ordinary Quick Look discovery")
+            cases.append(["name": "installed-provider-discoverable", "passed": true,
+                          "artifact": "quicklook-discovery-editor-closed.txt"])
             stage = "finder"
             try await runSupportOSFinder(installed: installed, fixtures: fixtures, evidence: evidence,
                                          appHash: appHash, providerHash: providerHash, imageUUID: imageUUID,
