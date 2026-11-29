@@ -100,13 +100,30 @@ private func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
     try bytes.write(to: path, options: .atomic)
 }
 
+private final class MacOSAppOpenOutcome {
+    private let lock = NSLock()
+    private var outcome: Result<NSRunningApplication, Error>?
+
+    func complete(_ result: Result<NSRunningApplication, Error>) {
+        lock.lock()
+        outcome = result
+        lock.unlock()
+    }
+
+    func result() -> Result<NSRunningApplication, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return outcome
+    }
+}
+
 private final class MacOSAppDriver {
     let app: URL
     let work: URL
     let results: URL
     let process = Process()
     private var log: FileHandle?
-    private var application: AXUIElement { AXUIElementCreateApplication(process.processIdentifier) }
+    private lazy var application = AXUIElementCreateApplication(process.processIdentifier)
     private var window: AXUIElement? {
         MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
     }
@@ -182,14 +199,12 @@ private final class MacOSAppDriver {
         configuration.activates = true
         configuration.addsToRecentItems = false
         configuration.promptsUserIfNeeded = false
-        var outcome: Result<NSRunningApplication, Error>?
+        let outcome = MacOSAppOpenOutcome()
         NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration) { running, error in
-            DispatchQueue.main.async {
-                if let running { outcome = .success(running) }
-                else { outcome = .failure(error ?? MacOSAppAcceptanceError("Launch Services returned no app")) }
-            }
+            if let running { outcome.complete(.success(running)) }
+            else { outcome.complete(.failure(error ?? MacOSAppAcceptanceError("Launch Services returned no app"))) }
         }
-        let completed = try wait("Launch Services document open") { outcome }
+        let completed = try wait("Launch Services document open") { outcome.result() }
         try macOSAppRequire(completed.get().processIdentifier == process.processIdentifier,
                             "Launch Services selected a different app process")
         _ = try wait("tab for \(file.lastPathComponent)") { self.tab(file.lastPathComponent) }
