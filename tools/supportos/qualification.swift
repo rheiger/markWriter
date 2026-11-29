@@ -275,8 +275,8 @@ struct SupportOSInstall {
                 // Registering services can still see the old bundle if it exists
                 // during unregister. Remove the bundle first and keep its owner
                 // token so an interrupted cleanup can retry these exact paths.
-                try Self.removeRegistrations(of: [self])
                 try scheduleRegistrationRecheck(boot: boot)
+                try Self.removeRegistrations(of: [self])
                 // Recursive scratch removal can lose either owner token first.
                 // Advance atomically so an interrupted reap never restarts verification.
                 let verified = root.appendingPathComponent("verified-retirement", isDirectory: true)
@@ -524,6 +524,8 @@ struct SupportOSQualification {
         if let publishedType = supportOSFileType(published) {
             try supportOSRequire(publishedType == S_IFDIR, "Completed job path is not a directory")
             _ = try readPublishedReceipt(published, id: id)
+            let cleanup = SupportOSInstall(root: guestRoot(id)).cleanup(boot: boot)
+            try supportOSRequire(cleanup["passed"] as? Bool == true, "Published job still needs guest-local cleanup")
             try fm.removeItem(at: claimed)
             return
         }
@@ -805,7 +807,10 @@ struct SupportOSQualification {
         }
         let actual = try readPublishedReceipt(published, id: id)
         try supportOSRequire(actual == bytes, "Published receipt bytes differ from the staged decision")
-        try fm.removeItem(at: claimed)
+        // Keep a failed cleanup claim recoverable even after publishing its
+        // original receipt. A later invocation retries only the owned cleanup.
+        let cleanup = receipt["cleanup"] as? [String: Any]
+        if cleanup?["passed"] as? Bool == true { try fm.removeItem(at: claimed) }
         if evidenceCopied, let evidence { try? fm.removeItem(at: evidence) }
     }
 
