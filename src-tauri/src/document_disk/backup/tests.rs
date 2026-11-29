@@ -122,6 +122,23 @@ fn exact_preimages_rotate_then_apply_retention_changes() {
     fixture.assert_clean_journal();
 }
 
+#[cfg(unix)]
+#[test]
+fn ending_a_transaction_unlocks_even_with_an_inherited_descriptor() {
+    let fixture = Fixture::new(A);
+    let lock = lock_store(&fixture.root, true).unwrap().unwrap();
+    // A duplicate and a fork-inherited descriptor share the open file description.
+    let inherited = lock.0.try_clone().unwrap();
+    match lock_store(&fixture.root, false) {
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        Ok(_) => panic!("a contender must wait while the transaction holds the lock"),
+    }
+    drop(lock);
+    let successor = lock_store(&fixture.root, false).unwrap().unwrap();
+    drop(inherited);
+    drop(successor);
+}
+
 #[test]
 fn disabled_ordinary_write_survives_unavailable_backup_storage() {
     let fixture = Fixture::new(A);
@@ -356,8 +373,16 @@ fn committed_save_reports_failure_and_replays_publication_and_pruning() {
             .contains("The document was saved"));
         assert_eq!(fs::read(&fixture.path).unwrap(), D.as_bytes());
         assert!(fixture.directory().join(PENDING).exists());
-        assert!(reconcile(&fixture.root).is_none());
-        assert!(reconcile(&fixture.root).is_none());
+        assert_eq!(
+            reconcile(&fixture.root),
+            None,
+            "interruption at {failure:?}"
+        );
+        assert_eq!(
+            reconcile(&fixture.root),
+            None,
+            "interruption at {failure:?}"
+        );
         fixture.assert_bytes(D, &[C, B]);
         fixture.assert_clean_journal();
     }
@@ -444,8 +469,8 @@ fn actual_process_restart_is_idempotent_at_each_boundary() {
             // Restart once, interrupt in reconciliation, then restart again.
             interrupt(&fixture, "replay");
         }
-        assert!(reconcile(&fixture.root).is_none(), "{phase}");
-        assert!(reconcile(&fixture.root).is_none(), "{phase}");
+        assert_eq!(reconcile(&fixture.root), None, "interruption in {phase}");
+        assert_eq!(reconcile(&fixture.root), None, "interruption in {phase}");
         if before_commit {
             fixture.assert_bytes(C, &[B, A]);
             fixture.assert_clean_journal();
