@@ -221,7 +221,18 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn lock_store(root: &Path, create: bool) -> io::Result<Option<File>> {
+struct StoreLock(File);
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        // A Unix subprocess can briefly inherit this open file description
+        // before exec closes its copy. Unlock at the end of the transaction
+        // even while an inherited descriptor still exists.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_store(root: &Path, create: bool) -> io::Result<Option<StoreLock>> {
     if create && !exists(root)? {
         fs::create_dir_all(parent(root))?;
         if let Err(error) = create_private_dir(root) {
@@ -261,7 +272,7 @@ fn lock_store(root: &Path, create: bool) -> io::Result<Option<File>> {
         ),
         fs::TryLockError::Error(error) => error,
     })?;
-    Ok(Some(lock))
+    Ok(Some(StoreLock(lock)))
 }
 
 /// Protect both the configured location and its filesystem spelling, including an
@@ -482,7 +493,7 @@ fn remove_journal(directory: &Path, stamp: &FileStamp) -> io::Result<()> {
     sync_directory(directory)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     InitializeHistory,
     StageReplacement,
