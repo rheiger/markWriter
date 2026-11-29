@@ -202,11 +202,18 @@ private struct MacOSAppMenuState: Encodable, Equatable {
     let selected: Bool?
     let accessibleElements: Int
     let titleMatches: [MacOSAppMenuItemState]
+
+    var confirmedClosed: Bool {
+        selected == false && titleMatches.count == 1 && titleMatches[0].role == "AXMenuItem" &&
+            titleMatches[0].enabled == true && titleMatches[0].frame == nil
+    }
 }
 
 private struct MacOSAppMenuAvailability: Encodable {
     let target: String
     let observations: [MacOSAppMenuState]
+    let openerRetryAttempted: Bool
+    let openerRetrySent: Bool
 }
 
 private final class MacOSAppDriver {
@@ -379,44 +386,72 @@ private final class MacOSAppDriver {
     private func waitForPointerMenuItem(_ name: String, _ title: String) throws -> AXUIElement {
         let target = "native \(name) → \(title)"
         var observations: [MacOSAppMenuState] = []
-        do {
-            return try wait("an enabled, on-screen AX item for \(target)") {
-                try macOSAppRequire(self.ownsForeground, "Verified MarkWriter PID lost the foreground before \(target)")
-                // Resolve the current menu each time. AppKit can expose an
-                // older row while the menu is opening or being refreshed.
-                let menu = self.nativeMenu(name)
-                let elements = menu.map { MacOSAppAX.elements($0, maximum: 128) } ?? []
-                let matches = elements.filter { Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title }
-                let states = matches.prefix(8).map {
-                    MacOSAppMenuItemState(role: MacOSAppAX.role($0), enabled: MacOSAppAX.value($0, kAXEnabledAttribute),
-                                        frame: MacOSAppAX.frame($0))
-                }
-                let state = MacOSAppMenuState(menuFound: menu != nil,
-                                             selected: menu.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
-                                             accessibleElements: elements.count, titleMatches: states)
-                if state != observations.last {
-                    if observations.count == 12 { observations.remove(at: 1) }
-                    observations.append(state)
-                }
-                let display = CGDisplayBounds(CGMainDisplayID())
-                let eligible = states.indices.filter {
-                    let state = states[$0]
-                    return state.role == "AXMenuItem" && state.enabled == true &&
-                        state.frame.map { display.contains($0) } == true
-                }
-                guard eligible.count == 1, matches.count <= 8 else { return nil }
-                // AX geometry locates the row. The system-wide hit test just
-                // before posting decides whether it is actually topmost.
-                return matches[eligible[0]]
+        var closedSince: TimeInterval?
+        var openerRetryAttempted = false
+        var openerRetrySent = false
+        var foundItem = false
+        defer {
+            if openerRetryAttempted || !foundItem {
+                let trace = results.appendingPathComponent("native-menu-item-availability.json")
+                try? writeMacOSAppJSON(MacOSAppMenuAvailability(target: target, observations: observations,
+                                                              openerRetryAttempted: openerRetryAttempted,
+                                                              openerRetrySent: openerRetrySent), to: trace)
             }
-        } catch {
-            let trace = results.appendingPathComponent("native-menu-item-availability.json")
-            try? writeMacOSAppJSON(MacOSAppMenuAvailability(target: target, observations: observations), to: trace)
-            throw error
         }
+        let item: AXUIElement = try wait("an enabled, on-screen AX item for \(target)") {
+            try macOSAppRequire(self.ownsForeground, "Verified MarkWriter PID lost the foreground before \(target)")
+            // Resolve the current menu each time. AppKit can expose an older
+            // row while the menu is opening or being refreshed.
+            let menu = self.nativeMenu(name)
+            let (matches, state) = self.inspectPointerMenu(menu, title)
+            if state != observations.last {
+                if observations.count == 12 { observations.remove(at: 1) }
+                observations.append(state)
+            }
+            let display = CGDisplayBounds(CGMainDisplayID())
+            let eligible = state.titleMatches.indices.filter {
+                let row = state.titleMatches[$0]
+                return row.role == "AXMenuItem" && row.enabled == true && row.frame.map { display.contains($0) } == true
+            }
+            if eligible.count == 1 && matches.count <= 8 { return matches[eligible[0]] }
+            if state.confirmedClosed, let menu {
+                let now = ProcessInfo.processInfo.systemUptime
+                if let closedSince, now - closedSince >= 0.5, !openerRetryAttempted {
+                    // Retry only the opener, after the unchanged closed state
+                    // has survived the normal menu activation interval.
+                    openerRetryAttempted = true
+                    openerRetrySent = try self.clickMenu(menu, "native \(name) menu retry", beforePosting: {
+                        guard let current = self.nativeMenu(name), MacOSAppAX.same(current, menu) else { return false }
+                        return self.inspectPointerMenu(current, title).state.confirmedClosed
+                    })
+                } else if closedSince == nil {
+                    closedSince = now
+                }
+            } else {
+                closedSince = nil
+            }
+            return nil
+        }
+        foundItem = true
+        return item
     }
 
-    private func clickMenu(_ element: AXUIElement, _ description: String, requiresEnabled: Bool = false) throws {
+    private func inspectPointerMenu(_ menu: AXUIElement?, _ title: String)
+        -> (matches: [AXUIElement], state: MacOSAppMenuState) {
+        let elements = menu.map { MacOSAppAX.elements($0, maximum: 128) } ?? []
+        let matches = elements.filter { Self.normalizedMenuTitle(MacOSAppAX.title($0)) == title }
+        let states = matches.prefix(8).map {
+            MacOSAppMenuItemState(role: MacOSAppAX.role($0), enabled: MacOSAppAX.value($0, kAXEnabledAttribute),
+                                  frame: MacOSAppAX.frame($0))
+        }
+        return (matches, MacOSAppMenuState(menuFound: menu != nil,
+                                          selected: menu.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
+                                          accessibleElements: elements.count, titleMatches: states))
+    }
+
+    @discardableResult
+    private func clickMenu(_ element: AXUIElement, _ description: String, requiresEnabled: Bool = false,
+                           beforePosting: (() -> Bool)? = nil) throws -> Bool {
         var elementPID: pid_t = 0
         guard ownsForeground, process.isRunning, window != nil,
               AXUIElementGetPid(element, &elementPID) == .success, elementPID == process.processIdentifier,
@@ -447,11 +482,17 @@ private final class MacOSAppDriver {
                 let hit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
                 hits.append(hit)
                 if hit.matched && ProcessInfo.processInfo.systemUptime < deadline {
+                    if let beforePosting {
+                        guard beforePosting() else { return false }
+                        let freshHit = MacOSAppAX.menuHit(point, belongsTo: element, in: system)
+                        hits.append(freshHit)
+                        guard freshHit.matched && ProcessInfo.processInfo.systemUptime < deadline else { return false }
+                    }
                     try macOSAppRequire(ownsForeground && process.isRunning,
                                         "Verified MarkWriter PID lost the foreground before \(description)")
                     try click(point, description) { $0.post(tap: .cghidEventTap) }
                     clicked = true
-                    return
+                    return true
                 }
                 if ProcessInfo.processInfo.systemUptime >= deadline { break }
             }
