@@ -110,6 +110,27 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe(remaining)
   })
 
+  it.each(['', '\n', '\r\n'])('preserves only the original final ending after clear-all (%j)', async finalNewline => {
+    const newline = finalNewline || '\n'
+    const source = 'First paragraph.' + newline + newline + 'Second paragraph.' + finalNewline
+    const { ref, editor } = await mount(source)
+    act(() => { editor.commands.selectAll(); editor.commands.deleteSelection() })
+    expect(editor.getText()).toBe('')
+    expect(ref.current!.getMarkdown()).toBe(finalNewline)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
+  it('keeps source-only reference definitions when all rendered text is deleted', async () => {
+    const leading = '[leading]: https://example.com'
+    const middle = '[middle]: https://example.org'
+    const source = leading + '\r\n\r\nFirst paragraph.\r\n\r\n' + middle + '\r\n\r\nLast paragraph.'
+    const { ref, editor } = await mount(source)
+    act(() => { editor.commands.selectAll(); editor.commands.deleteSelection() })
+    expect(editor.getText()).toBe('')
+    expect(ref.current!.getMarkdown()).toBe(leading + '\r\n\r\n' + middle)
+  })
+
   it('places an edit in the selected occurrence of wrapped repeated text', async () => {
     const source = 'repeat\r\nrepeat\r\n'
     const { ref, editor } = await mount(source)
