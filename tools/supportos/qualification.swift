@@ -166,15 +166,19 @@ private func offlineEvidence(_ target: URL) throws -> [String: Any] {
         let probe = try supportOSCommand("/usr/bin/curl",
             ["-q", "--globoff", "--noproxy", "*", "--silent", "--show-error", "--output", "/dev/null",
              "--connect-timeout", "3", "--max-time", "4", url], seconds: 6)
+        let probeFailed = [7, 28].contains(probe.status)
         observations.append([
             "family": family,
             "defaultRouteExit": defaultRoute.status,
             "defaultRoute": defaultRoute.output,
+            "defaultRouteAbsent": defaultRoute.reportsNoRoute,
             "publicRouteExit": publicRoute.status,
             "publicRoute": publicRoute.output,
+            "publicRouteAbsent": publicRoute.reportsNoRoute,
             "publicProbeExit": probe.status,
             "publicProbe": probe.output,
-            "passed": defaultRoute.status != 0 && publicRoute.status != 0 && [7, 28].contains(probe.status),
+            "publicProbeFailed": probeFailed,
+            "passed": defaultRoute.reportsNoRoute && publicRoute.reportsNoRoute && probeFailed,
         ])
     }
     let result: [String: Any] = ["observations": observations, "passed": observations.allSatisfy { $0["passed"] as? Bool == true }]
