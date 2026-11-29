@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { useAppStore } from '../store/useAppStore'
-import { defaultConfig, type AppConfig, type DialogFolderSetting } from '../lib/preferences'
+import { defaultConfig, maxBackupGenerations, type AppConfig, type DialogFolderSetting } from '../lib/preferences'
 import { dialogFolderOptions } from '../lib/dialogFolders'
 import { applyPreferences } from '../lib/persistence'
 import { encodeSettingsProfile, parseSettingsProfile } from '../lib/settingsProfile'
@@ -91,6 +91,18 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <label><input type="checkbox" checked={draft.restoreSession} onChange={e => field('restoreSession', e.target.checked)} />Restore tabs on startup</label>
       {isTauri() && <label><input type="checkbox" checked={draft.automaticUpdateChecks}
         onChange={e => field('automaticUpdateChecks', e.target.checked)} />Check for updates automatically</label>}
+      {isTauri() && <div className="settings-backups">
+        <label>Backup generations
+          <select id="backup-generations" aria-describedby="backup-generations-note" value={String(draft.backupGenerations)}
+            onChange={e => field('backupGenerations', e.target.value === '' ? NaN : Number(e.target.value))}>
+            {Array.from({ length: maxBackupGenerations + 1 }, (_, count) =>
+              <option key={count} value={count}>{count === 0 ? 'Off (0)' : count}</option>)}
+          </select>
+        </label>
+        <span id="backup-generations-note" className="settings-note">
+          Keep previous file versions when Save replaces changed Markdown. Turning this off keeps existing backups.
+        </span>
+      </div>}
       {isTauri() && folderSettings.map(([key, label]) => <div className="settings-folder" key={key}>
         <label>Default {label}
           <input value={draft[key]} placeholder="System default" readOnly />
