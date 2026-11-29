@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.26.2
+
+- Compare the current raw Markdown with the most recently saved or reloaded version. Choose side-by-side or unified layout and show the entire document or the changes with surrounding lines. [#224](https://github.com/rheiger/markWriter/issues/224)
+- Add repeatable comparison examples based on the source-fidelity fixtures. [#227](https://github.com/rheiger/markWriter/issues/227)
+
+[Release notes](docs/releases/2.26.2.md) · [Installation and rollback](docs/install-2.26.2.md)
+
 ## 2.25.4
 
 - Preserve unaffected Markdown source during local WYSIWYG edits ([#201](https://github.com/rheiger/markWriter/issues/201)).
