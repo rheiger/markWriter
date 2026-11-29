@@ -674,7 +674,7 @@ describe('document fidelity with real editors', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('restores the exact source and rendered regex edit model after one Undo', async () => {
+  it('preserves exact source during a rendered regex Replace All and restores the model with one Undo', async () => {
     const search = await import('../lib/regexSearch')
     const spy = vi.spyOn(search, 'startRegex').mockImplementation((request, complete) => { complete(search.executeRegex(request)); return () => {} })
     try {
@@ -688,6 +688,7 @@ describe('document fidelity with real editors', () => {
       fireEvent.change(screen.getByLabelText('Replace with'), { target: { value: '$<inner>-$1' } })
       fireEvent.click(screen.getByRole('button', { name: 'Replace All' }))
       expect(editor.getText()).toContain('😀 a-sa a-sa')
+      expect(ref.current!.getMarkdown()).toBe(source.replaceAll('same', 'a-sa'))
       act(() => ref.current!.undo())
       expect(editor.getJSON()).toEqual(model)
       expect(ref.current!.getMarkdown()).toBe(source)
