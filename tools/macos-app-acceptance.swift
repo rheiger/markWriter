@@ -100,17 +100,18 @@ private func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
     try bytes.write(to: path, options: .atomic)
 }
 
-private final class MacOSAppOpenOutcome {
+// Access to the Launch Services callback result is serialized by the lock.
+private final class MacOSAppOpenOutcome: @unchecked Sendable {
     private let lock = NSLock()
-    private var outcome: Result<NSRunningApplication, Error>?
+    private var outcome: Result<pid_t, Error>?
 
-    func complete(_ result: Result<NSRunningApplication, Error>) {
+    func complete(_ result: Result<pid_t, Error>) {
         lock.lock()
         outcome = result
         lock.unlock()
     }
 
-    func result() -> Result<NSRunningApplication, Error>? {
+    func result() -> Result<pid_t, Error>? {
         lock.lock()
         defer { lock.unlock() }
         return outcome
@@ -151,6 +152,13 @@ private final class MacOSAppDriver {
     func launch(_ executable: URL) throws {
         let profile = work.appendingPathComponent("profile", isDirectory: true)
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
+        // Use supported preferences in this job's disposable profile.
+        // The actual export still goes through the native save dialog.
+        let preferences: [String: Any] = [
+            "version": 1,
+            "config": ["automaticUpdateChecks": false, "defaultHtmlExportFolder": work.path],
+        ]
+        try JSONSerialization.data(withJSONObject: preferences).write(to: profile.appendingPathComponent("preferences.json"))
         let path = results.appendingPathComponent("app.log")
         try Data().write(to: path)
         let output = try FileHandle(forWritingTo: path)
@@ -201,11 +209,11 @@ private final class MacOSAppDriver {
         configuration.promptsUserIfNeeded = false
         let outcome = MacOSAppOpenOutcome()
         NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration) { running, error in
-            if let running { outcome.complete(.success(running)) }
+            if let running { outcome.complete(.success(running.processIdentifier)) }
             else { outcome.complete(.failure(error ?? MacOSAppAcceptanceError("Launch Services returned no app"))) }
         }
         let completed = try wait("Launch Services document open") { outcome.result() }
-        try macOSAppRequire(completed.get().processIdentifier == process.processIdentifier,
+        try macOSAppRequire(completed.get() == process.processIdentifier,
                             "Launch Services selected a different app process")
         _ = try wait("tab for \(file.lastPathComponent)") { self.tab(file.lastPathComponent) }
     }
@@ -396,35 +404,18 @@ private final class MacOSAppDriver {
     }
 
     // NSSavePanel is run by the app or as its remote view. Read the exact
-    // app's AXSheet/AXDialog and use the native Go to Folder control.
+    // app's AXSheet/AXDialog and verify the isolated destination before Save.
     func exportHTML() throws -> URL {
         try menu("File", "Export as HTML")
-        let panel = try wait("native NSSavePanel after File → Export as HTML") { self.savePanel() }
-        try snapshot(panel, named: "native-save-panel.json")
-        try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
-        let location: AXUIElement = try wait("native Go to Folder field") {
-            let dialogs = self.windows.flatMap { MacOSAppAX.elements($0) }
-            return dialogs.first { element in
-                let role = MacOSAppAX.role(element)
-                guard ["AXTextField", "AXComboBox", "AXTextArea"].contains(role),
-                      MacOSAppAX.value(element, kAXFocusedAttribute) as Bool? == true else { return false }
-                return !MacOSAppAX.text(element).contains("Save As:")
-            }
-        }
-        try fill(location, work.path)
-        try keyboard(kVK_Return)
-        _ = try wait("native Go to Folder closes") {
+        _ = try wait("native NSSavePanel after File → Export as HTML") { self.savePanel() }
+        let panel = try wait("native Save panel defaults to the isolated folder") {
             guard let panel = self.savePanel(),
-                  let field = self.saveNameField(in: panel),
-                  MacOSAppAX.elements(panel).contains(where: {
-                      MacOSAppAX.text($0).contains(self.work.lastPathComponent)
-                  }) else { return nil as Bool? }
-            // Query the active filename field after the nested sheet closes.
-            return MacOSAppAX.role(field) == "AXTextField" ? true : nil
+                  self.containsText(self.work.lastPathComponent, in: MacOSAppAX.elements(panel)) else { return nil as AXUIElement? }
+            return panel
         }
-        let activePanel = try wait("native Save As filename controls") { self.savePanel() }
-        guard let filename = saveNameField(in: activePanel),
-              let save = button("Save", in: MacOSAppAX.elements(activePanel)) else {
+        try snapshot(panel, named: "native-save-panel.json")
+        guard let filename = saveNameField(in: panel),
+              let save = button("Save", in: MacOSAppAX.elements(panel)) else {
             throw MacOSAppAcceptanceError("Native save panel lost the filename or Save controls")
         }
         try fill(filename, "export.html")
