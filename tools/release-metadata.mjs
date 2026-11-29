@@ -59,8 +59,15 @@ async function collectBackupReceipt(executableSha256, packageSha256) {
   ['save-D', 'D', ['C', 'B']],
   ['repeat-D', 'D', ['C', 'B']],
   ['restarted', 'D', ['C', 'B']],
-  ['restored-copy-opened', 'D', ['C', 'B']],
  ]
+ if (!macOS) {
+  expected.push(
+   ['crash-recovered', 'D', ['C', 'B']],
+   ['crash-discarded', 'D', ['C', 'B']],
+   ['discard-restarted', 'D', ['C', 'B']],
+  )
+ }
+ expected.push(['restored-copy-opened', 'D', ['C', 'B']])
  if (!macOS) {
   expected.push(
    ['dirty-owner-save-stopped', 'B', ['C', 'B']],
@@ -68,6 +75,7 @@ async function collectBackupReceipt(executableSha256, packageSha256) {
    ['disabled', 'B', ['C', 'B']],
   )
  }
+ assert.deepEqual(receipt.observations.map(({phase}) => phase), expected.map(([phase]) => phase), 'Installed backup acceptance order')
  const initial = 'Backup A.\r\n\r\nGrüße  \r\nNo final newline'
  const digests = new Map([
   ['A', sha(initial)],
@@ -80,6 +88,21 @@ async function collectBackupReceipt(executableSha256, packageSha256) {
   assert.equal(observed?.current, state, phase)
   assert.equal(observed.sha256, digests.get(state), phase)
   assert.deepEqual(observed.generations, prior.map(state => ({state, sha256: digests.get(state)})), phase)
+ }
+ if (!macOS) {
+  const recovered = observations.get('crash-recovered').recovery
+  const discarded = observations.get('crash-discarded').recovery
+  const restarted = observations.get('discard-restarted').recovery
+  assert.ok(typeof recovered.documentId === 'string' && recovered.documentId)
+  assert.equal(recovered.draftSha256, sha('Crash probe D C B ' + initial))
+  assert.equal(recovered.savedBaselineSha256, digests.get('D'))
+  assert.ok(Number.isInteger(recovered.terminatedPid) && recovered.terminatedPid > 0)
+  assert.equal(discarded.retiredDocumentId, recovered.documentId)
+  assert.equal(restarted.retiredDocumentId, recovered.documentId)
+  assert.ok(typeof restarted.reopenedDocumentId === 'string' && restarted.reopenedDocumentId)
+  assert.notEqual(restarted.reopenedDocumentId, recovered.documentId)
+  assert.equal(restarted.savedBaselineSha256, digests.get('D'))
+  assert.ok(Number.isInteger(restarted.terminatedPid) && restarted.terminatedPid > 0)
  }
  assert.equal(receipt.restoredSha256, digests.get('B'), 'Restored generation matches B')
  const verified = { backupGenerations: {path, sha256: sha(bytes)} }
