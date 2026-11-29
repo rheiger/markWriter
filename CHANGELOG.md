@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.24.3
+
+- Qualify PlantUML component previews in Finder on the sealed Apple silicon DMG, including exact dependency checks in the direct Quick Look renderer ([2.24.1](https://github.com/rheiger/markWriter/issues/207)).
+- Automate the installed macOS editor and native HTML export journey with exact Markdown and exported SVG assertions ([2.24.2](https://github.com/rheiger/markWriter/issues/209)).
+- Add an offline macOS qualification lane for the editor, Finder resource limits, and provider timeout recovery ([2.24.3](https://github.com/rheiger/markWriter/issues/208)).
+
+[Release notes](docs/releases/2.24.3.md) · [Installation and rollback](docs/install-2.24.3.md)
+
 ## 2.23.2
 
 - Render flat PlantUML component diagrams with labeled directed dependencies in WYSIWYG, Preview and static HTML export (2.23.1).
