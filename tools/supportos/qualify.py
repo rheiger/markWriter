@@ -2,7 +2,7 @@
 """Run the reviewed arm64 MarkWriter DMG in an isolated SupportOS VM."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -48,8 +48,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def regular(path, limit, *, allow_empty=False):
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def regular(path, limit, *, allow_empty=False, dir_fd=None):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         found = os.fstat(descriptor)
         require(stat.S_ISREG(found.st_mode) and (allow_empty or found.st_size > 0) and found.st_size <= limit,
@@ -60,15 +60,15 @@ def regular(path, limit, *, allow_empty=False):
         raise
 
 
-def read_bytes(path, limit):
-    with regular(path, limit) as handle:
+def read_bytes(path, limit, *, dir_fd=None):
+    with regular(path, limit, dir_fd=dir_fd) as handle:
         data = handle.read(limit + 1)
     require(0 < len(data) <= limit, f"File length out of bounds at {path}")
     return data
 
 
-def read_json(path):
-    result = json.loads(read_bytes(path, RECEIPT_LIMIT))
+def read_json(path, *, dir_fd=None):
+    result = json.loads(read_bytes(path, RECEIPT_LIMIT, dir_fd=dir_fd))
     require(isinstance(result, dict) and type(result.get("schemaVersion")) is int and result["schemaVersion"] == 1,
             f"Unexpected schema version at {path}")
     return result
@@ -316,13 +316,28 @@ def finder_crop(data, window, display):
     return [left, top, right - left, bottom - top]
 
 
-def serve_capture(guest, claimed, evidence, served, recognizer):
-    job_id = claimed.name
+@contextmanager
+def open_capture_directory(path, *, dir_fd=None):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
-        require(claimed == claimed.resolve(), "Capture claim points outside the spool")
-        request = read_json(claimed / "capture-request.json")
-    except FileNotFoundError:
-        return
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def serve_capture(guest, job_id, evidence, served, recognizer):
+    with ExitStack() as directories:
+        try:
+            spool_fd = directories.enter_context(open_capture_directory(guest.spool))
+            running_fd = directories.enter_context(open_capture_directory("running", dir_fd=spool_fd))
+            claim_fd = directories.enter_context(open_capture_directory(job_id, dir_fd=running_fd))
+            request = read_json("capture-request.json", dir_fd=claim_fd)
+        except FileNotFoundError:
+            return
+        serve_capture_request(guest, job_id, running_fd, claim_fd, request, evidence, served, recognizer)
+
+
+def serve_capture_request(guest, job_id, running_fd, claim_fd, request, evidence, served, recognizer):
     capture_id = request.get("captureId")
     filename = request.get("filename")
     require(set(request) == {"schemaVersion", "jobId", "captureId", "filename", "windowBounds", "displayBounds"} and
@@ -341,19 +356,35 @@ def serve_capture(guest, claimed, evidence, served, recognizer):
              "fixture": filename, "frameSha256": digest, "cropPixels": crop, "caseMarker": marker}
     try:
         proof["recognizedText"] = command(recognizer, frame, *map(str, crop), marker, timeout=6).stdout.strip()[:320]
+        still_running = os.stat(job_id, dir_fd=running_fd, follow_symlinks=False)
+        require(os.path.samestat(still_running, os.fstat(claim_fd)) and
+                read_json("capture-request.json", dir_fd=claim_fd) == request,
+                "Capture request changed before publication")
+        proof["responsePublishedAt"] = publish_capture(claim_fd, capture_id, data)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        proof["ocrError"] = str(error)
+        proof["captureError"] = str(error)
         raise
     finally:
         write_json(evidence / (capture_id + ".capture.json"), proof)
-    temporary = claimed / (".capture-" + capture_id)
-    try:
-        with temporary.open("xb") as file:
-            file.write(data)
-        temporary.rename(claimed / ("capture-" + capture_id + ".png"))
-    finally:
-        temporary.unlink(missing_ok=True)
     served[capture_id] = proof
+
+
+def publish_capture(directory_fd, capture_id, data):
+    response = "capture-" + capture_id + ".png"
+    temporary = "." + response
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory_fd)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        # Publish the complete inode without replacing an existing response.
+        os.link(temporary, response, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+        published_at = datetime.now(timezone.utc).isoformat()
+    finally:
+        os.unlink(temporary, dir_fd=directory_fd)
+    os.fsync(directory_fd)
+    return published_at
 
 
 def expect_provider(value, manifest, job_id):
@@ -454,7 +485,7 @@ def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures, r
             pass
         if request["capture"] == "utm" and not capture_failure:
             try:
-                serve_capture(guest, claimed, evidence, served, recognizer)
+                serve_capture(guest, job_id, evidence, served, recognizer)
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 capture_failure = str(error)
                 print(f"UTM capture failed for {job_id}: {error}. Waiting for guest cleanup.", file=sys.stderr)
