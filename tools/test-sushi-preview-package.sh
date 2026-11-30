@@ -15,6 +15,7 @@ plugin="$test_root/extracted/markwriterMarkdown.js"
 installer="$test_root/extracted/install.sh"
 cmp "$source_dir/install.sh" "$installer"
 cmp "$source_dir/markwriterMarkdown.js" "$plugin"
+cmp "$root/LICENSE" "$test_root/extracted/LICENSE"
 
 export XDG_DATA_HOME="$test_root/data" XDG_CONFIG_HOME="$test_root/config" XDG_CACHE_HOME="$test_root/cache"
 export GDK_BACKEND=x11 NO_AT_BRIDGE=0 MARKWRITER_EVIDENCE_DIR="$root/shell-preview-evidence"
@@ -51,6 +52,7 @@ import { writeFileSync } from 'node:fs'
 const [path, baseline, assetSha256, installedSha256] = process.argv.slice(2)
 writeFileSync(path, JSON.stringify({ passed: true, baseline, assetSha256, installedSha256, cases: [
   'Nautilus Space displays literal Markdown before enablement',
+  'The ZIP includes the complete project MIT license',
   'Existing user viewer preserved and installation refused',
   'Nautilus Space displays formatted Markdown using the extracted preview component',
   'Sushi viewer removal restores literal Markdown on fresh files',
