@@ -1,7 +1,9 @@
 {
   "bundle": {
     "resources": {
-      "windows/MarkWriterPreview.dll": "MarkWriterPreview.dll"
+      "windows/MarkWriterPreview.dll": "MarkWriterPreview.dll",
+      "../LICENSE": "LICENSE.txt",
+      "../frontend/public/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
     },
     "windows": {
       "nsis": {

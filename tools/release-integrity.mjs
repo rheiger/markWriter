@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { includesBackupQualification } from './backup-acceptance.mjs'
+import { expectedPackageLicenses } from './package-licenses.mjs'
 
 export async function verifyReleaseAssets(directory, manifests, expected) {
  const targets={'macos-arm64':['arm64','dmg'],'windows-x64':['x64','exe'],'ubuntu-26.04-x64':['x64','deb']}
@@ -35,6 +36,9 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)
   const data=await readFile(join(directory,m.asset.name));assert.equal(data.length,m.asset.size)
   assert.equal(createHash('sha256').update(data).digest('hex'),m.asset.sha256,'Final asset checksum mismatch')
+  assert.deepEqual(m.acceptance.packageLicenses, await expectedPackageLicenses({
+   platform: m.platform, version: m.version, source: m.source, packageSha256: m.asset.sha256,
+  }), 'Exact offline package license receipt required')
  }
 }
 

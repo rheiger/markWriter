@@ -10,7 +10,9 @@ import { releasePolicy, draftReleaseArgs } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { includesBackupQualification } from './backup-acceptance.mjs'
+import { expectedPackageLicenses } from './package-licenses.mjs'
 const root=resolve(import.meta.dirname,'..'), assets=join(root,'release-assets'), args=process.argv.slice(2)
+const thirdPartyNotices = join(root, 'frontend/public/THIRD_PARTY_NOTICES.txt')
 const sha=data=>createHash('sha256').update(data).digest('hex')
 const json=async path=>JSON.parse(await readFile(join(root,path),'utf8'))
 const version=(await json('frontend/package.json')).version
@@ -147,6 +149,12 @@ if(args.includes('--collect')){
   await copyFile(packages[0],packagePath)
  }
  const data=await readFile(packagePath);const acceptance=await json('package-acceptance-results/result.json');assert.equal(acceptance.passed,true)
+ const source = process.env.GITHUB_SHA ?? command('git',['rev-parse','HEAD'])
+ const packageSha256 = sha(data)
+ acceptance.packageLicenses = await json('package-acceptance-results/package-licenses.json')
+ assert.deepEqual(acceptance.packageLicenses, await expectedPackageLicenses({
+  platform, version, source, packageSha256,
+ }), 'Offline license receipt must match the exact installer and source files')
  const iconSources=await verifyDesktopIconSources(root)
  let baseline,signing,binaryInspection,iconInspection
  if(process.platform==='darwin'){
@@ -155,7 +163,6 @@ if(args.includes('--collect')){
   binaryInspection={format:'Mach-O',architecture:'arm64',sha256:sha(await readFile(binary)),details:command('file',['-b',binary])}
   baseline={os:command('sw_vers',[]),webview:command('/usr/bin/defaults',['read','/System/Library/Frameworks/WebKit.framework/Resources/Info','CFBundleVersion'])}
   const app=join(acceptance.installed,'MarkWriter.app')
-  const packageSha256=sha(data)
   assert.equal(acceptance.packageSha256,packageSha256,'Final macOS DMG must match the installed receipt')
   async function verifyReceipt(path, expectedHashes) {
    const receiptBytes=await readFile(join(root,'package-acceptance-results',path))
@@ -219,12 +226,12 @@ if(args.includes('--collect')){
   iconInspection={...nativeIcon,sources:iconSources,sha256:sha(await readFile(nativeIcon.preview))}
  }
  if (includesBackupQualification(version)) {
-  Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, sha(data)))
+  Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
- const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source:process.env.GITHUB_SHA??command('git',['rev-parse','HEAD']),buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:sha(data)},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}
+ const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source,buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:packageSha256},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}
  await writeFile(join(assets,`${platform}.manifest.json`),JSON.stringify(manifest,null,2)+'\n')
- await copyFile(join(root,'frontend/public/THIRD_PARTY_NOTICES.txt'),join(assets,'THIRD_PARTY_NOTICES.txt'))
+ await copyFile(thirdPartyNotices,join(assets,'THIRD_PARTY_NOTICES.txt'))
  // Checkout line endings vary by OS; this shared release asset must have one
  // deterministic byte representation when the platform artifacts are merged.
  const installationGuide=await readFile(join(root,releasePolicy.installationGuide),'utf8')
@@ -234,6 +241,8 @@ if(args.includes('--collect')){
 if(args.includes('--aggregate')){
  const manifests=await Promise.all((await readdir(assets)).filter(name=>name.endsWith('.manifest.json')).map(async name=>JSON.parse(await readFile(join(assets,name),'utf8'))))
  await verifyReleaseAssets(assets,manifests,{version,source:process.env.GITHUB_SHA})
+ const notices = await readFile(join(assets, 'THIRD_PARTY_NOTICES.txt'))
+ assert.ok(notices.equals(await readFile(thirdPartyNotices)), 'Public notices must match the offline package notices')
  const shellPreviews=await verifyShellPreviewAssets(assets,{version,source:process.env.GITHUB_SHA})
  await writeFile(join(assets,'release-manifest.json'),JSON.stringify({schemaVersion:1,version,source:process.env.GITHUB_SHA,prerelease:releasePolicy.prerelease,makeLatest:releasePolicy.makeLatest,platforms:manifests,shellPreviews},null,2)+'\n')
  const sums=[];for(const name of (await readdir(assets)).filter(n=>n!=='SHA256SUMS').sort())sums.push(`${sha(await readFile(join(assets,name)))}  ${name}`)

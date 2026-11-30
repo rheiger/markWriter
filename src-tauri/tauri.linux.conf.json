@@ -6,7 +6,11 @@
     }],
     "linux": {
       "deb": {
-        "desktopTemplate": "linux/markwriter.desktop"
+        "desktopTemplate": "linux/markwriter.desktop",
+        "files": {
+          "/usr/share/doc/mark-writer/copyright": "../LICENSE",
+          "/usr/share/doc/mark-writer/THIRD_PARTY_NOTICES.txt": "../frontend/public/THIRD_PARTY_NOTICES.txt"
+        }
       }
     }
   }

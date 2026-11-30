@@ -1,11 +1,11 @@
 name: Tauri production packages
 on:
   pull_request:
-    paths: ['frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
+    paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   push:
     branches: [main]
     tags: ['v2.*']
-    paths: ['frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
+    paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -94,6 +94,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/install-package-windows.ps1
+      - name: Verify offline license files in the ordinary Windows installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $installer = "src-tauri/target/release/bundle/nsis/MarkWriter_${version}_x64-setup.exe"
+          & $env:MARKWRITER_GSUDO --integrity Medium node tools/package-licenses.mjs $installer (Split-Path -Parent $env:MARKWRITER_BINARY)
+          exit $LASTEXITCODE
       - name: Exercise the packaged Explorer preview at ordinary user privilege
         if: runner.os == 'Windows'
         shell: pwsh
@@ -113,6 +121,11 @@ jobs:
           echo "MARKWRITER_BINARY=/usr/bin/markwriter" >> "$GITHUB_ENV"
           echo "MARKWRITER_PROFILE_DIR=$RUNNER_TEMP/markwriter-profile" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/markwriter-profile"
+      - name: Verify offline license files in the Ubuntu DEB and ordinary installation
+        if: runner.os == 'Linux'
+        run: |
+          package_version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          sudo unshare --net runuser -u "$USER" -- "$(command -v node)" tools/package-licenses.mjs "src-tauri/target/release/bundle/deb/MarkWriter_${package_version}_amd64.deb" /
       - name: Exercise installed Ubuntu release in a network namespace without external routes
         if: runner.os == 'Linux'
         run: |
