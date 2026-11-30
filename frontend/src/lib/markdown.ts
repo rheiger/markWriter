@@ -263,6 +263,19 @@ export function toWysiwygHtml(source: string): string {
   return doc.body.innerHTML
 }
 
+export function ordinaryCodeBlocks(source: string, limit: number) {
+  const blocks: { indented: boolean; text: string }[] = []
+  for (const token of markdown.parse(source, {})) {
+    const notation = token.info.trim()
+    if (token.type === 'code_block' || token.type === 'fence' &&
+      !opaqueFences.has(notation) && notation !== 'mermaid' && notation !== 'graphviz') {
+      blocks.push({ indented: token.type === 'code_block', text: token.content })
+      if (blocks.length === limit) break
+    }
+  }
+  return blocks
+}
+
 function embeddedFence(node: HTMLElement): string {
   const chart = node.getAttribute('data-chart') ?? ''
   const type = node.getAttribute('data-type')

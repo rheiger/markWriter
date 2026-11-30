@@ -149,14 +149,15 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
 
 // A serializer can normalize unrelated layout, for example a loose list
 // that is loose only because of an embedded reference definition. Allow an
-// exact editor-model match as well. Source-fence metadata is provenance and
-// can differ while the rendered chart, marks and block structure are equal.
+// exact editor-model match as well. Source provenance can differ while
+// rendered content, marks and block structure are equal.
 function sameEditorModel(candidate: Node, actual: Node): boolean {
   if (candidate === actual || candidate.eq(actual)) return true
   if (candidate.type !== actual.type || candidate.text !== actual.text || candidate.childCount !== actual.childCount) return false
   if (!candidate.sameMarkup(actual)) {
-    if (candidate.attrs.sourceFence === undefined ||
-        !candidate.type.create({ ...candidate.attrs, sourceFence: actual.attrs.sourceFence }, candidate.content, candidate.marks).sameMarkup(actual)) {
+    const provenance = candidate.type.name === 'codeBlock' ? 'indented' : 'sourceFence'
+    if (candidate.attrs[provenance] === undefined ||
+        !candidate.type.create({ ...candidate.attrs, [provenance]: actual.attrs[provenance] }, candidate.content, candidate.marks).sameMarkup(actual)) {
       return false
     }
   }

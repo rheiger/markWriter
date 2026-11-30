@@ -22,7 +22,7 @@ import { Extension, type Editor, type JSONContent } from '@tiptap/core'
 import { Plugin, type EditorState as RenderedState, type Transaction } from '@tiptap/pm/state'
 import { closeHistory, isHistoryTransaction, undoDepth } from '@tiptap/pm/history'
 import mermaid from 'mermaid'
-import { codeHighlightKey, detectSourceCodeFences, sourceCodeHighlighting } from '../lib/editorCodeHighlight'
+import { detectSourceCodeFences, sourceCodeHighlighting, updateRenderedCodeOrigins, updateRenderedHighlightSettings } from '../lib/editorCodeHighlight'
 import { useResolvedDark } from '../lib/theme'
 import { cancelAutomaticReplacement } from '../lib/technicalInput'
 import '../lib/codeHighlight.css'
@@ -294,6 +294,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
           lastTiptapSource.current = transfer.data.renderedSource
           lastTiptapSemantic.current = transfer.data.renderedSemantic
           renderedHistory.current = journal
+          updateRenderedCodeOrigins(editor, lastTiptapSource.current)
         } catch (error) {
           transfer.failed(error)
           return
@@ -341,6 +342,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
           const canonical = restoreCheckpoint(next, lastTiptapSemantic.current) ?? lastTiptapSource.current
           if (canonical !== lastTiptapSource.current) {
             lastTiptapSource.current = canonical
+            updateRenderedCodeOrigins(editor, canonical)
             updateDocumentContent(canonical)
           }
         } else if (transaction.getMeta('addToHistory') === false) {
@@ -383,6 +385,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       if (markdownFromHtml === lastTiptapSemantic.current && canonical === lastTiptapSource.current) return
       lastTiptapSemantic.current = markdownFromHtml
       lastTiptapSource.current = canonical
+      updateRenderedCodeOrigins(editor, canonical)
       updateDocumentContent(canonical)
     },
     editable: true,
@@ -406,6 +409,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       const depth = undoDepth(tiptap.state)
       renderedHistory.current.depth = depth
       rememberCheckpoint(depth, canonical, canonical)
+      updateRenderedCodeOrigins(tiptap, canonical)
       updateDocumentContent(canonical)
     } else {
       renderedHistory.current = pending.baseline.journal
@@ -1255,7 +1259,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     const detectUnlabeledCodeFences = config.detectUnlabeledCodeFences
     editorViewRef.current?.dispatch({ effects: highlighting.current.reconfigure(enabled ? [sourceCodeHighlighting, detectSourceCodeFences.of(detectUnlabeledCodeFences)] : []) })
     if (tiptap && !tiptap.isDestroyed) {
-      tiptap.view.dispatch(tiptap.state.tr.setMeta(codeHighlightKey, { enabled, detectUnlabeledCodeFences }).setMeta('addToHistory', false))
+      updateRenderedHighlightSettings(tiptap, { enabled, detectUnlabeledCodeFences })
     }
   }, [config.syntaxHighlighting, config.detectUnlabeledCodeFences, tiptap])
 

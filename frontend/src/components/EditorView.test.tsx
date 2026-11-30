@@ -569,6 +569,34 @@ describe('document fidelity with real editors', () => {
     }
   })
 
+  it('follows canonical fence origin after multiline rendered editing, Undo and Redo', async () => {
+    const prior = useAppStore.getState().config
+    useAppStore.getState().updateConfig({ syntaxHighlighting: true, detectUnlabeledCodeFences: false })
+    const source = '    def hello(world):\n        print("hello", world)\n        return None'
+    const { ref, editor, container, unmount } = await mount(source)
+    try {
+      expect(container.querySelector('.tiptap .hljs-keyword')).not.toBeNull()
+      const position = editor.state.doc.firstChild!.textContent.indexOf('return None') + 1
+      act(() => editor.view.dispatch(editor.state.tr.insertText('print("more", world)\n    ', position)))
+      const fenced = '```\ndef hello(world):\n    print("hello", world)\n    print("more", world)\n    return None\n```'
+      expect(ref.current!.getMarkdown()).toBe(fenced)
+      expect(container.querySelector('.tiptap .hljs-keyword')).toBeNull()
+
+      await markdown(ref)
+      expect(container.querySelector('.cm-content .hljs-keyword, .markwriter-preview .hljs-keyword')).toBeNull()
+      await wysiwyg(ref)
+      act(() => ref.current!.undo())
+      expect(ref.current!.getMarkdown()).toBe(source)
+      expect(container.querySelector('.tiptap .hljs-keyword')).not.toBeNull()
+      act(() => ref.current!.redo())
+      expect(ref.current!.getMarkdown()).toBe(fenced)
+      expect(container.querySelector('.tiptap .hljs-keyword')).toBeNull()
+    } finally {
+      unmount()
+      useAppStore.setState({ config: prior })
+    }
+  })
+
   it('completes DOT Preview for a clean opened document whose initial revision is implicit zero', async () => {
     const { dotRenderer } = await import('../lib/dotRenderer')
     const spy = vi.spyOn(dotRenderer, 'render').mockResolvedValue('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>ready</text></svg>')

@@ -3,7 +3,7 @@ import { markdown } from '@codemirror/lang-markdown'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { describe, expect, it } from 'vitest'
-import { CODE_LIMIT, createCodeHighlighter, highlightCode } from './codeHighlight'
+import { AUTO_LIMIT, CODE_LIMIT, createCodeHighlighter, highlightCode } from './codeHighlight'
 import { HighlightedCodeBlock, sourceCodeHighlighting } from './editorCodeHighlight'
 import { createHtmlExport } from './htmlExport'
 import { renderMappedMarkdown, toWysiwygHtml } from './markdown'
@@ -64,5 +64,43 @@ describe('explicit technical code fences', () => {
     const preview = new DOMParser().parseFromString(renderMappedMarkdown(source, owner).html, 'text/html')
     expect(preview.querySelector('pre > code')?.textContent).toBe(code)
     expect(preview.querySelector('[class*="hljs-"]')).toBeNull()
+  })
+})
+
+describe('normalized automatic fence input', () => {
+  const python = 'def greet(name):\n    print("Grüezi 😀", name)\n    return None\n'
+  const padding = AUTO_LIMIT - new TextEncoder().encode(python).length - 2
+  const exact = `${python}#${'a'.repeat(padding)}\n`
+  const padded = `\`\`\`\n${exact}\`\`\``.replace(/^(?=.)/gm, '  ')
+
+  it.each([
+    ['after blank fences', '```\n\n```\n\n'.repeat(8) + '```\n' + python + '```', python, true],
+    ['padded root', padded, exact, true],
+    ['padded quote', padded.replace(/^(?=.)/gm, '> '), exact, true],
+    ['padded list continuation', '- item\n\n' + padded.replace(/^(?=.)/gm, '  '), exact, true],
+    ['unclosed with no final newline at 2 KiB', '```\n' + exact.slice(0, -1) + 'a', exact.slice(0, -1) + 'a', true],
+    ['unclosed with no final newline over 2 KiB', '```\n' + exact.slice(0, -1) + 'aa', exact.slice(0, -1) + 'aa', false],
+  ] as const)('agrees across all surfaces %s', async (_name, source, code, highlighted) => {
+    const state = EditorState.create({ doc: source, extensions: [markdown(), sourceCodeHighlighting] })
+    const offset = source.indexOf('def greet')
+    let sourceKeyword = false
+    state.field(sourceCodeHighlighting).decorations.between(offset, offset + 3, (from, to, decoration) => {
+      if (decoration.spec.class === 'hljs-keyword' && state.sliceDoc(from, to) === 'def') sourceKeyword = true
+    })
+    expect(sourceKeyword).toBe(highlighted)
+    expect(state.doc.toString()).toBe(source)
+
+    const editor = new Editor({
+      extensions: [StarterKit.configure({ codeBlock: false }), HighlightedCodeBlock], content: toWysiwygHtml(source),
+    })
+    try {
+      const preview = renderMappedMarkdown(source, owner)
+      const exported = await createHtmlExport(source)
+      for (const output of [editor.view.dom, ...[preview.html, exported].map(html => new DOMParser().parseFromString(html, 'text/html'))]) {
+        const fence = [...output.querySelectorAll('pre > code')].at(-1)!
+        expect(fence.textContent).toBe(code)
+        expect(!!fence.querySelector('.hljs-keyword')).toBe(highlighted)
+      }
+    } finally { editor.destroy() }
   })
 })
