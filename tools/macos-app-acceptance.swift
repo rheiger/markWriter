@@ -185,6 +185,7 @@ private struct MacOSAppViewRetry: Encodable {
     let observed: String
     let attempt: Int
     let ownedAppFrontmost: Bool
+    let inputMethod: String?
 }
 
 private struct MacOSAppMenuHit: Encodable {
@@ -371,7 +372,7 @@ private final class MacOSAppDriver {
         return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
     }
 
-    func menu(_ name: String, _ title: String) throws {
+    func menu(_ name: String, _ title: String, pointerFallback: Bool = false) throws {
         if !ownsForeground {
             _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
             _ = try wait("verified MarkWriter PID in the foreground", timeout: 4) {
@@ -381,7 +382,7 @@ private final class MacOSAppDriver {
         let top: AXUIElement = try wait("native \(name) menu") {
             self.nativeMenu(name)
         }
-        if pointerMenus {
+        if pointerMenus || pointerFallback {
             try clickMenu(top, "native \(name) menu")
             let item = try waitForPointerMenuItem(name, title)
             try clickMenu(item, "native \(name) → \(title)", requiresEnabled: true)
@@ -679,16 +680,28 @@ private final class MacOSAppDriver {
         // new active document. Retry only an idempotent mode selection whose
         // pane has not appeared. The renderer has its own subsequent wait.
         for attempt in 1...3 {
-            try menu("View", mode)
+            #if HOSTED_MARKDOWN_COMPARISON
+            // On hosted macOS, an AX press sometimes reports success while
+            // the previous pane remains visible. Retry through the verified
+            // on-screen menu controls instead of repeating the AX press.
+            let pointerFallback = !pointerMenus && attempt > 1
+            let inputMethod: String? = pointerMenus ? nil : (pointerFallback ? "verified-pointer" : "accessibility")
+            #else
+            let pointerFallback = false
+            let inputMethod: String? = nil
+            #endif
+            try menu("View", mode, pointerFallback: pointerFallback)
             var observed = "unrecognized"
             let appeared = try observe("native View → \(mode) pane", timeout: 3) {
                 observed = self.observedView(self.elements).mode
                 return observed == mode ? true : nil
             }
-            if appeared != nil { return }
+            if appeared != nil && !pointerFallback { return }
             viewRetries.append(MacOSAppViewRetry(requested: mode, observed: observed,
-                                                  attempt: attempt, ownedAppFrontmost: ownsForeground))
+                                                  attempt: attempt, ownedAppFrontmost: ownsForeground,
+                                                  inputMethod: inputMethod))
             try writeMacOSAppJSON(viewRetries, to: results.appendingPathComponent("view-retries.json"))
+            if appeared != nil { return }
         }
         throw MacOSAppAcceptanceError("Native View → \(mode) did not expose the corresponding pane after three attempts")
     }
