@@ -32,6 +32,25 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
    }
   }
+  if (expected.version.startsWith('2.30.')) {
+   const macOS = m.platform === 'macos-arm64'
+   const prefix = macOS ? 'editor-export/' : ''
+   const mixedFences = m.acceptance.mixedFences
+   assert.equal(mixedFences?.path, prefix + 'mixed-fence-evidence.json', 'Installed mixed-fence qualification required')
+   assert.match(mixedFences.sha256, /^[0-9a-f]{64}$/)
+   const exports = macOS ? [['enabled', 'enabled'], ['disabled', 'disabled'], ['globalOff', 'global-off']]
+     : [['enabled', 'enabled'], ['disabled', 'disabled']]
+   for (const [phase, suffix] of exports) {
+    assert.equal(mixedFences.exports?.[phase]?.path, prefix + `mixed-fence-${suffix}.html`, 'Installed mixed-fence HTML receipt required')
+    assert.match(mixedFences.exports[phase].sha256, /^[0-9a-f]{64}$/)
+   }
+   if (!macOS) {
+    const rollback = m.acceptance.profileRollback
+    assert.equal(rollback?.path, 'profile-rollback.json', 'Installed profile rollback qualification required')
+    assert.equal(rollback.baselineVersion, '2.29.3')
+    assert.match(rollback.sha256, /^[0-9a-f]{64}$/)
+   }
+  }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)
   const data=await readFile(join(directory,m.asset.name));assert.equal(data.length,m.asset.size)

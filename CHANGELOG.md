@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.30.2
+
+- Add technical Markdown examples for C and C++ fences, with reproducible classification results, links to Help, and an isolated walkthrough. [#260](https://github.com/rheiger/markWriter/issues/260)
+- Document a C/C++ detection experiment. The trial improved several cases but still misclassified a held-back ambiguous case, so the release retains the v2.29.3 classifier. [#261](https://github.com/rheiger/markWriter/issues/261)
+
+[Release notes](docs/releases/2.30.2.md) · [Installation, restoration and rollback](docs/install-2.30.2.md)
+
 ## 2.29.3
 
 - Give automatic language detection for unlabeled Markdown fences its own setting. Consider more fences in a mixed document while keeping work bounded and keeping uncertain code plain. [#252](https://github.com/rheiger/markWriter/issues/252)
