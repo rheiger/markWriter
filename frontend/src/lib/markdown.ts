@@ -181,10 +181,11 @@ markdown.renderer.rules.fence = (tokens, index, options, env, renderer) => {
 markdown.renderer.rules.code_block = (tokens, index, _options, env) => {
   const code = tokens[index].content
   const highlight = env?.highlightCode as ReturnType<typeof createCodeHighlighter> | undefined
-  return `<pre><code>${highlight ? highlightedHtml(code, highlight(code)) : markdown.utils.escapeHtml(code)}</code></pre>\n`
+  const origin = env?.retainCodeOrigin ? ' data-mw-indented-code="true"' : ''
+  return `<pre${origin}><code>${highlight ? highlightedHtml(code, highlight(code, '', 'indented')) : markdown.utils.escapeHtml(code)}</code></pre>\n`
 }
-export function renderMarkdownHtml(source: string, highlighting = true): string {
-  return markdown.render(source, { source, highlightCode: createCodeHighlighter(highlighting, 'rendered') })
+export function renderMarkdownHtml(source: string, highlighting = true, detectUnlabeledCodeFences = true): string {
+  return markdown.render(source, { source, highlightCode: createCodeHighlighter(highlighting, 'rendered', detectUnlabeledCodeFences) })
 }
 
 // Mapping is opt-in and never used by export or the editable document codec.
@@ -216,8 +217,8 @@ for (const type of ['fence', 'code_block']) {
     return `<div data-mw-block="${tokens[index].meta?.navigationBlock}">${body}</div>`
   }
 }
-export function renderMappedMarkdown(source: string, owner: MapOwner, highlighting = true): PreviewMap {
-  const env = { source, highlightCode: createCodeHighlighter(highlighting, 'rendered') }
+export function renderMappedMarkdown(source: string, owner: MapOwner, highlighting = true, detectUnlabeledCodeFences = true): PreviewMap {
+  const env = { source, highlightCode: createCodeHighlighter(highlighting, 'rendered', detectUnlabeledCodeFences) }
   const tokens = markdown.parse(source, env)
   const map = mapTokens(source, tokens, owner, text => markdown.utils.unescapeAll(text))
   map.html = mappedRenderer.render(tokens, markdown.options, env)
@@ -246,7 +247,7 @@ export function appendDbmlFence(source: string, dbml: string) {
 }
 
 export function toWysiwygHtml(source: string): string {
-  const doc = new DOMParser().parseFromString(markdown.render(source, { source, retainDbmlSource: true }), 'text/html')
+  const doc = new DOMParser().parseFromString(markdown.render(source, { source, retainDbmlSource: true, retainCodeOrigin: true }), 'text/html')
   doc.querySelectorAll('ins').forEach(node => {
     const underline = doc.createElement('u')
     underline.append(...Array.from(node.childNodes))
@@ -260,6 +261,19 @@ export function toWysiwygHtml(source: string): string {
     checkbox?.remove()
   })
   return doc.body.innerHTML
+}
+
+export function ordinaryCodeBlocks(source: string, limit: number) {
+  const blocks: { indented: boolean; text: string }[] = []
+  for (const token of markdown.parse(source, {})) {
+    const notation = token.info.trim()
+    if (token.type === 'code_block' || token.type === 'fence' &&
+      !opaqueFences.has(notation) && notation !== 'mermaid' && notation !== 'graphviz') {
+      blocks.push({ indented: token.type === 'code_block', text: token.content })
+      if (blocks.length === limit) break
+    }
+  }
+  return blocks
 }
 
 function embeddedFence(node: HTMLElement): string {

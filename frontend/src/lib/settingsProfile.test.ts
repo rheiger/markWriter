@@ -6,12 +6,12 @@ describe('portable settings profiles', () => {
   const { defaultDocumentFolder: _documentFolder, defaultHtmlExportFolder: _exportFolder, ...portable } = defaultConfig
 
   it('round-trips only portable settings, including Unicode', () => {
-    const config = { ...defaultConfig, theme: 'dark' as const, fontFamily: 'ＭＳ ゴシック, monospace',
+    const config = { ...defaultConfig, theme: 'dark' as const, fontFamily: 'ＭＳ ゴシック, monospace', detectUnlabeledCodeFences: false,
       path: '/local/draft.md', defaultDocumentFolder: '/private/documents', defaultHtmlExportFolder: '/private/exports' }
     const profile = encodeSettingsProfile(config)
     expect(profile).toEqual({
       format: 'markwriter-settings', version: 1,
-      config: { ...portable, theme: 'dark', fontFamily: config.fontFamily },
+      config: { ...portable, theme: 'dark', fontFamily: config.fontFamily, detectUnlabeledCodeFences: false },
     })
     expect(parseSettingsProfile(profile)).toEqual(profile.config)
   })
@@ -23,6 +23,7 @@ describe('portable settings profiles', () => {
     expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: null })).toThrow(/config/)
     expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { theme: ['dark'] } })).toThrow(/theme/)
     expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { wordWrap: 'yes' } })).toThrow(/wordWrap/)
+    expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { detectUnlabeledCodeFences: 'yes' } })).toThrow(/detectUnlabeledCodeFences/)
     expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { path: '/local/draft.md' } })).toThrow(/unknown setting/)
     expect(() => parseSettingsProfile({ format: 'markwriter-settings', version: 1, config: { defaultDocumentFolder: '/foreign' } })).toThrow(/unknown setting/)
   })

@@ -28,7 +28,7 @@ import { HighlightedCodeBlock } from './editorCodeHighlight'
 import { literalInputAttributes, technicalInput } from './technicalInput'
 import { renderedSearchDecorations } from './editorSearch'
 
-export function renderedEditorExtensions(documentId: string | undefined, highlighting: boolean) {
+export function renderedEditorExtensions(documentId: string | undefined, highlighting: boolean, detectUnlabeledCodeFences = true) {
   return [
     StarterKit.configure({
       codeBlock: false,
@@ -47,7 +47,7 @@ export function renderedEditorExtensions(documentId: string | undefined, highlig
     }),
     renderedSearchDecorations,
     technicalInput,
-    HighlightedCodeBlock.configure({ highlighting, HTMLAttributes: literalInputAttributes }),
+    HighlightedCodeBlock.configure({ highlighting, detectUnlabeledCodeFences, HTMLAttributes: literalInputAttributes }),
     Placeholder.configure({ placeholder: 'Start writing…' }),
     BulletList,
     OrderedList,

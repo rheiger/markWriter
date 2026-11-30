@@ -7,6 +7,13 @@ describe('preferences schema', () => {
     expect(parsePreferences({ config: { syntaxHighlighting: false } }).syntaxHighlighting).toBe(false)
     expect(() => parsePreferences({ config: { syntaxHighlighting: 'yes' } })).toThrow(/syntaxHighlighting/)
   })
+  it('defaults unlabeled detection on independently of the master switch and validates the opt-out', () => {
+    expect(parsePreferences({ version: 1, config: { syntaxHighlighting: false } })).toMatchObject({
+      syntaxHighlighting: false, detectUnlabeledCodeFences: true,
+    })
+    expect(parsePreferences({ config: { detectUnlabeledCodeFences: false } }).detectUnlabeledCodeFences).toBe(false)
+    expect(() => parsePreferences({ config: { detectUnlabeledCodeFences: 'false' } })).toThrow(/detectUnlabeledCodeFences/)
+  })
   it('migrates missing fields and the legacy single font size', () => {
     expect(parsePreferences({ fontSize: 18, autoSave: true })).toMatchObject({ fontSize: 18, renderedFontSize: 20, restoreSession: true })
     expect(parsePreferences({ version: 1, config: { theme: 'dark' } })).toEqual({ ...defaultConfig, theme: 'dark' })

@@ -144,6 +144,34 @@ mod tests {
     }
 
     #[test]
+    fn stale_and_older_writers_preserve_unlabeled_detection_opt_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        let state = PreferenceState::default();
+        let old = json!({"version":1,"config":{"theme":"system"}});
+        crate::persistence::write_json(&path, &old).unwrap();
+        let base =
+            json!({"version":1,"config":{"theme":"system","detectUnlabeledCodeFences":true}});
+        let disable =
+            json!({"version":1,"config":{"theme":"system","detectUnlabeledCodeFences":false}});
+        let stale = json!({"version":1,"config":{"theme":"dark","detectUnlabeledCodeFences":true}});
+        state.save(&path, disable, &base, None, |_| {}).unwrap();
+        let updated = state.save(&path, stale, &base, None, |_| {}).unwrap();
+        assert_eq!(
+            updated["config"],
+            json!({"theme":"dark","detectUnlabeledCodeFences":false})
+        );
+
+        let old_before = json!({"version":1,"config":{"theme":"dark"}});
+        let older = state.save(&path, old, &old_before, None, |_| {}).unwrap();
+        assert_eq!(
+            older["config"],
+            json!({"theme":"system","detectUnlabeledCodeFences":false})
+        );
+        assert_eq!(state.load(&path).unwrap(), Some(older));
+    }
+
+    #[test]
     fn overlapping_repair_merges_with_the_first_repaired_commit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("preferences.json");
