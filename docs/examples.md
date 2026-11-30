@@ -57,6 +57,7 @@ diagrams and styles. **Getting started** covers export and linked resources.
 | --- | --- | --- |
 | [Technical writing](../tools/fixtures/technical-writing-2.5.md) | Explicit math renders offline. Dollars outside math fences and spaces within inline code stay literal. The Mermaid and DOT blocks render from source. | **Mathematics** and **Code and diagrams**. The [technical-writing exercise](../tools/technical-writing-acceptance.mjs) checks the editor and exported HTML. |
 | [Code highlighting](../tools/fixtures/code-highlighting-alpha3.md) | Supported explicit fences show syntax color, and unknown languages or over-budget blocks remain readable. | **Code and diagrams** and the [language guide](supported-markdown.md). The [fixture inventory test](../tools/code-fixtures.test.mjs) verifies the expected examples are present. [Native acceptance](../tools/native-acceptance.mjs) exercises rendering in the editor. |
+| [Mixed code fences](../tools/fixtures/mixed-fences/mixed.md) | Detect strong unlabeled Python, XML and a fifth-position Dockerfile. Leave ambiguous code and prose plain. Honor explicit labels and renderer choices. | The [fixture guide](../tools/fixtures/mixed-fences/README.md) includes an isolated walkthrough, the baseline and a repeatable classifier check on LF and CRLF. |
 | [DBML](../tools/fixtures/dbml-2.7.md) and [PlantUML components](../tools/fixtures/plantuml-component.md) | DBML displays the schema and composite relationship. PlantUML displays the declared components and labeled dependency. The [edited component sample](../tools/fixtures/plantuml-component-edited.md) shows how a source change appears in the diagram. | **Code and diagrams**, the [DBML guide](dbml-2.7.md) and the [PlantUML guide](supported-markdown.md#offline-plantuml-sequence-class-and-component-diagrams). See [native DBML checks](../tools/native-acceptance.mjs) and the [PlantUML component exercise](../tools/plantuml-component-acceptance.mjs). |
 | [PostgreSQL](../tools/fixtures/sql-import/postgresql-retail.sql) and [SQLite](../tools/fixtures/sql-import/sqlite-notes.sql) imports | Preview the matching dialect, then append one DBML fence. One Undo removes the import and the SQL file stays unchanged. | The [SQL import manual](sql-import-preview.md) describes the native menu and subset. The [sample tests](../frontend/src/lib/sqlImportSamples.test.ts) exercise the shared schemas. |
 
@@ -76,7 +77,7 @@ an editor example as a shell example.
 ## Coverage to extend
 
 The [examples inventory issue](https://github.com/rheiger/markWriter/issues/197)
-tracks broader coverage and organization. The mixed unlabeled-fence
-classification fixture belongs to [#44](https://github.com/rheiger/markWriter/issues/44).
+tracks broader coverage and organization. Further language coverage belongs
+to [#44](https://github.com/rheiger/markWriter/issues/44).
 When an indexed feature changes, update its expected result, Help or manual
 reference, and check alongside it. Prefer reusing an existing synthetic fixture.

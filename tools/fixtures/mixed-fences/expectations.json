@@ -1,0 +1,14 @@
+[
+  { "id": "positive-python", "kind": "fence", "label": null, "expected": "python", "plainAllowed": false },
+  { "id": "positive-xml", "kind": "fence", "label": null, "expected": "xml", "plainAllowed": false },
+  { "id": "short-assignment", "kind": "fence", "label": null, "expected": null, "plainAllowed": false },
+  { "id": "prose", "kind": "fence", "label": null, "expected": null, "plainAllowed": false },
+  { "id": "late-dockerfile", "kind": "fence", "label": null, "expected": "dockerfile", "plainAllowed": false },
+  { "id": "related-c-family", "kind": "fence", "label": null, "expected": null, "plainAllowed": false },
+  { "id": "explicit-javascript", "kind": "fence", "label": "javascript", "expected": "javascript", "plainAllowed": false },
+  { "id": "alias-python", "kind": "fence", "label": "py", "expected": "python", "plainAllowed": false },
+  { "id": "explicit-plain", "kind": "fence", "label": "text", "expected": null, "plainAllowed": false },
+  { "id": "unknown-label", "kind": "fence", "label": "unbundled-language", "expected": null, "plainAllowed": false },
+  { "id": "specialized-mermaid", "kind": "specialized", "label": "mermaid", "expected": null, "plainAllowed": false },
+  { "id": "indented-python", "kind": "indented", "label": null, "expected": null, "plainAllowed": false }
+]
