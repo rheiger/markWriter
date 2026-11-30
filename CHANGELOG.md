@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.29.3
+
+- Give automatic language detection for unlabeled Markdown fences its own setting. Consider more fences in a mixed document while keeping work bounded and keeping uncertain code plain. [#252](https://github.com/rheiger/markWriter/issues/252)
+- Add a mixed-fence classification fixture, runner and v2.28.3 measurements. [#251](https://github.com/rheiger/markWriter/issues/251)
+- Record a bounded offline multipage PDF experiment on Apple silicon. Product PDF export remains deferred. [#253](https://github.com/rheiger/markWriter/issues/253)
+
+[Release notes](docs/releases/2.29.3.md) · [Installation, restoration and rollback](docs/install-2.29.3.md)
+
 ## 2.28.3
 
 - Include offline copies of the project MIT license and applicable third-party notices in the three main installers. [#239](https://github.com/rheiger/markWriter/issues/239)
