@@ -89,12 +89,12 @@ and the wider examples inventory to [#197](https://github.com/rheiger/markWriter
    compare the listed cases in Source, WYSIWYG and Preview. In an offline HTML
    export, check the same code text and syntax spans, the static Mermaid
    result, and the active `https://example.com/` export link.
-3. Turn off **Detect language in unlabeled code fences** and Apply. Verify
-   that the first two positives and Dockerfile become plain while the explicit
-   cases keep their colors. Turn off **Syntax highlighting** and Apply to
-   check that explicit color is gone as well. Re-enable both settings and
-   switch views again. Type a character before the first heading, Undo and
-   confirm the document is clean again.
+3. In Settings, turn off **Detect language in unlabeled code fences** and
+   choose **Apply**. Verify that the first two positives and Dockerfile
+   become plain while the explicit cases keep their colors. Toggle
+   **View → Syntax highlighting** off to check that explicit color is gone
+   as well. Restore both settings and switch views again. Type a character
+   before the first heading, Undo and confirm the document is clean again.
 4. Save each unchanged copy, then compare its SHA-256 with the table. The
    hashes cover Unicode, two hard-break spaces, LF or CRLF, and the missing
    final newline. Use the terminal or PowerShell to read the bytes.
