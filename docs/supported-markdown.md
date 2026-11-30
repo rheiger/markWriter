@@ -53,6 +53,12 @@ Names and field types start with an ASCII letter or underscore and can contain l
 
 Each PlantUML fence has an 8 KiB UTF-8 input limit and a 200-line limit. The app and HTML export render at most four PlantUML blocks totaling 16 KiB per document. The app checks the queue, render and SVG validation against a five-second job deadline. Finder shares its four diagram slots with Mermaid, DOT and DBML. Its native enrichment deadline is eight seconds, and its existing whole-file limits apply.
 
+### Highlighting unlabeled code fences
+
+Enable **Detect language in unlabeled code fences** in Settings to color confident guesses in Source, WYSIWYG, Preview and offline HTML export. The setting is enabled by default, including when an older profile has no value. **View → Syntax highlighting** controls all code highlighting. Detection can guess a different language than the one intended. Use a recognized label for a specific language or `text` for plain text. Unknown labels also keep their code plain.
+
+Each pass tries up to eight eligible unlabeled fences in document order, with 2 KiB of UTF-8 per fence and 8 KiB total. Cache hits count toward these limits. Weak, close or over-budget guesses stay plain. The shared 64-code-block pass limit applies. Unlabeled fences and indented code retain the legacy four-slot accounting for highlighting indented code and for the ordinary explicit-code budget. Each automatic span covers at least one source code unit, so the fenced byte budget also bounds the total styled spans. The shared highlight cache is capped at 128 entries and 512 Ki UTF-16 key units. Detection runs synchronously within each pass and updates presentation only.
+
 ### Explicit Java, Perl, AWK and CMake fences
 
 Use `java`, `perl` (or `pl`), `awk` or `cmake` as the fence label to highlight these languages in both editors, Preview and offline HTML export. Labels are case-insensitive. The standard limit is 4,096 UTF-16 code units per fence and 2,048 per line, with a shared 16,384-unit budget for ordinary fences. `sed` and fences that exceed these limits remain readable as plain text.

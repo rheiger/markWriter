@@ -60,6 +60,8 @@ const TOML_MARKER_LIMIT = 8192
 const TOML_SPAN_LIMIT = 12 * 1024
 const EDITOR_TOML_SPAN_LIMIT = 4096
 export const AUTO_LIMIT = 2 * 1024
+const FENCE_AUTO_BYTES = 8 * 1024
+const FENCE_AUTO_ATTEMPTS = 8
 const LINE_LIMIT = 2 * 1024
 const DOCUMENT_LIMIT = 16 * 1024
 const LONG_DOCUMENT_LIMIT = 32 * 1024
@@ -73,6 +75,8 @@ const sqlFallback: CodeHighlight = { ...plain, fallback: true }
 const tomlFallback: CodeHighlight = { language: 'toml', ranges: [], fallback: true }
 const cache = new Map<string, CodeHighlight>()
 let cacheSize = 0
+const encoder = new TextEncoder()
+const automaticGrammars = Object.keys(grammars)
 
 function rangesFor(tree: Root, spanLimit: number): CodeRange[] | null {
   const ranges: CodeRange[] = []
@@ -140,14 +144,24 @@ function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_
     else {
       // Relevance is a heuristic, not a language guarantee. Close/weak matches stay plain.
       // Comparing a fixed set gives a runner-up without relying on private emitter APIs.
-      const candidates = Object.keys(grammars).map(name => lowlight.highlight(name, code))
-        .sort((a,b) => (b.data?.relevance ?? 0) - (a.data?.relevance ?? 0))
-      const best = candidates[0].data?.relevance ?? 0, second = candidates[1].data?.relevance ?? 0
-      if (best >= 5 && best - second >= 2 && best >= second * 1.25) tree = candidates[0]
+      let candidate: Root | undefined
+      let best = 0, second = 0
+      for (const name of automaticGrammars) {
+        const tree = lowlight.highlight(name, code)
+        const relevance = tree.data?.relevance ?? 0
+        if (relevance > best) {
+          candidate = tree
+          second = best
+          best = relevance
+        } else second = Math.max(second, relevance)
+      }
+      if (best >= 5 && best - second >= 2 && best >= second * 1.25) tree = candidate
     }
     if (tree) {
       const ranges = rangesFor(tree, spanLimit)
-      result = ranges === null && fallback.fallback ? fallback : { language: String(tree.data?.language ?? language), ranges: ranges ?? [] }
+      if (language || ranges?.length) {
+        result = ranges === null && fallback.fallback ? fallback : { language: String(tree.data?.language ?? language), ranges: ranges ?? [] }
+      }
     }
   } catch { result = fallback /* Keep all source as plain text. */ }
   cache.set(key, result); cacheSize += key.length
@@ -159,14 +173,16 @@ function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_
 }
 
 // New budget per document render/rebuild, including cache hits. No document writes.
-export function createCodeHighlighter(enabled: boolean, surface: 'editor' | 'rendered' = 'editor') {
-  let remaining = DOCUMENT_LIMIT, longerRemaining = LONG_DOCUMENT_LIMIT, blocks = 64, automatic = 4
+export function createCodeHighlighter(enabled: boolean, surface: 'editor' | 'rendered' = 'editor', detectUnlabeledCodeFences = true) {
+  let remaining = DOCUMENT_LIMIT, longerRemaining = LONG_DOCUMENT_LIMIT, blocks = 64
+  let legacyAutomatic = 4
+  let fenceAttempts = FENCE_AUTO_ATTEMPTS, fenceBytes = FENCE_AUTO_BYTES
   let sqlRemaining = SQL_CODE_LIMIT
   let tomlRemaining = TOML_CODE_LIMIT
   let tomlMarkersRemaining = TOML_MARKER_LIMIT
   const tomlSpanLimit = surface === 'editor' ? EDITOR_TOML_SPAN_LIMIT : TOML_SPAN_LIMIT
   let tomlSpansRemaining = tomlSpanLimit
-  return (code: string, info = ''): CodeHighlight => {
+  return (code: string, info = '', kind: 'fence' | 'indented' = 'fence', appendClosingNewline = false): CodeHighlight => {
     const language = codeLanguage(info)
     if (!enabled) return plain
     blocks--
@@ -184,8 +200,27 @@ export function createCodeHighlighter(enabled: boolean, surface: 'editor' | 'ren
       return result
     }
     const longer = longerGrammar(language)
+    const available = language === 'sql' ? sqlRemaining : longer ? longerRemaining : remaining
     if (blocks < 0 || !eligible(code, language, longer) ||
-      code.length > (language === 'sql' ? sqlRemaining : longer ? longerRemaining : remaining) || (!language && --automatic < 0)) return language === 'sql' && code.length ? sqlFallback : plain
+      (language && code.length > available)) return language === 'sql' && code.length ? sqlFallback : plain
+    if (!language) {
+      // Retain the old shared accounting for indented code and explicit blocks.
+      // The fence preference and later attempts leave that accounting intact.
+      const legacySlot = legacyAutomatic > 0 && code.length <= remaining
+      if (legacySlot) {
+        legacyAutomatic--
+        remaining -= code.length
+      }
+      if (kind === 'indented') return legacySlot ? highlightEligibleCode(code, language) : plain
+      if (!detectUnlabeledCodeFences || fenceAttempts === 0) return plain
+      const input = appendClosingNewline ? `${code}\n` : code
+      if (fenceBytes < input.length || input.length > AUTO_LIMIT) return plain
+      const bytes = encoder.encode(input).length
+      if (bytes > AUTO_LIMIT || bytes > fenceBytes) return plain
+      fenceAttempts--
+      fenceBytes -= bytes
+      return highlightEligibleCode(input, language)
+    }
     if (language === 'sql') sqlRemaining -= code.length
     else if (longer) longerRemaining -= code.length
     else remaining -= code.length

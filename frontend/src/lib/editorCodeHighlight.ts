@@ -1,4 +1,4 @@
-import { StateEffect, StateField, type EditorState } from '@codemirror/state'
+import { Facet, StateEffect, StateField, type EditorState } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 import { Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { CodeBlock, type CodeBlockOptions } from '@tiptap/extension-code-block'
@@ -14,12 +14,14 @@ function fallbackAttributes(language: string | null) {
 
 const refreshSourceToml = StateEffect.define<undefined>()
 const SOURCE_TOML_SETTLE_MS = 100
+export const detectSourceCodeFences = Facet.define<boolean, boolean>({ combine: values => values[0] ?? true })
 
 // Keep synchronous decorations for other languages and small TOML fences.
 // Once a large TOML fence is deferred, later TOML fences must wait for the
 // same pass so they are admitted against the real document budget.
 function sourceDecorations(state: EditorState, deferLargeToml: boolean) {
-  const highlight = createCodeHighlighter(true), decorations: ReturnType<Decoration['range']>[] = []
+  const highlight = createCodeHighlighter(true, 'editor', state.facet(detectSourceCodeFences))
+  const decorations: ReturnType<Decoration['range']>[] = []
   let pendingToml = false
   syntaxTree(state).iterate({ enter({ node }) {
     if (node.name !== 'FencedCode' && node.name !== 'CodeBlock') return
@@ -38,7 +40,10 @@ function sourceDecorations(state: EditorState, deferLargeToml: boolean) {
         code += state.sliceDoc(child.from, child.to)
       }
     }
-    const result = highlight(code, info)
+    // The rendered parser counts the newline before a closing fence. Lezer
+    // leaves it outside CodeText, so include it in the detector input only.
+    const closedFence = node.name === 'FencedCode' && node.lastChild?.name === 'CodeMark'
+    const result = highlight(code, info, node.name === 'CodeBlock' ? 'indented' : 'fence', closedFence)
     if (result.fallback) decorations.push(Decoration.line({ attributes: fallbackAttributes(result.language) }).range(state.doc.lineAt(node.from).from))
     let chunkIndex = 0
     for (const token of result.ranges) {
@@ -83,18 +88,20 @@ export const sourceCodeHighlighting = StateField.define({
   create: state => sourceDecorations(state, true),
   update(value, tr) {
     if (tr.effects.some(effect => effect.is(refreshSourceToml))) return sourceDecorations(tr.state, false)
-    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return sourceDecorations(tr.state, true)
+    if (tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state) ||
+        tr.startState.facet(detectSourceCodeFences) !== tr.state.facet(detectSourceCodeFences)) return sourceDecorations(tr.state, true)
     return value
   },
   provide: field => [EditorView.decorations.from(field, value => value.decorations), sourceTomlRefresh],
 })
 
-export const codeHighlightKey = new PluginKey<{ enabled: boolean; decorations: DecorationSet }>('markwriter-code-highlighting')
-function renderedDecorations(doc: PMNode, enabled: boolean) {
-  const highlight = createCodeHighlighter(enabled), decorations: PMDecoration[] = []
+type CodeHighlightSettings = { enabled: boolean; detectUnlabeledCodeFences: boolean }
+export const codeHighlightKey = new PluginKey<CodeHighlightSettings & { decorations: DecorationSet }>('markwriter-code-highlighting')
+function renderedDecorations(doc: PMNode, { enabled, detectUnlabeledCodeFences }: CodeHighlightSettings) {
+  const highlight = createCodeHighlighter(enabled, 'editor', detectUnlabeledCodeFences), decorations: PMDecoration[] = []
   doc.descendants((node, pos) => {
     if (node.type.name !== 'codeBlock') return true
-    const result = highlight(node.textContent, node.attrs.language ?? '')
+    const result = highlight(node.textContent, node.attrs.language ?? '', node.attrs.indented ? 'indented' : 'fence')
     if (result.fallback) decorations.push(PMDecoration.node(pos, pos + node.nodeSize, fallbackAttributes(result.language)))
     for (const token of result.ranges) {
       decorations.push(PMDecoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }))
@@ -105,18 +112,28 @@ function renderedDecorations(doc: PMNode, enabled: boolean) {
 }
 // Retain codeBlock schema, commands and keyboard behavior; replace only its presentation plugin.
 // Source: installed @tiptap/extension-code-block/src/code-block.ts.
-export const HighlightedCodeBlock = CodeBlock.extend<CodeBlockOptions & { highlighting: boolean }>({
-  addOptions() { return { ...this.parent!(), highlighting: true } },
+export const HighlightedCodeBlock = CodeBlock.extend<CodeBlockOptions & { highlighting: boolean; detectUnlabeledCodeFences: boolean }>({
+  addOptions() { return { ...this.parent!(), highlighting: true, detectUnlabeledCodeFences: true } },
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      // Markdown indents and fences both parse as codeBlock. Retain only their
+      // origin for highlighting, without serializing it into edited content.
+      indented: { default: false, parseHTML: element => element.getAttribute('data-mw-indented-code') === 'true', rendered: false },
+    }
+  },
   addProseMirrorPlugins() {
-    const enabled = this.options.highlighting
+    const settings: CodeHighlightSettings = { enabled: this.options.highlighting, detectUnlabeledCodeFences: this.options.detectUnlabeledCodeFences }
     return [...(this.parent?.() ?? []), new Plugin({
       key: codeHighlightKey,
       state: {
-        init: (_, state) => ({ enabled, decorations: renderedDecorations(state.doc, enabled) }),
+        init: (_, state) => ({ ...settings, decorations: renderedDecorations(state.doc, settings) }),
         apply(tr, previous) {
-          const requested = tr.getMeta(codeHighlightKey) as boolean | undefined
-          const enabled = requested ?? previous.enabled
-          return tr.docChanged || requested !== undefined ? { enabled, decorations: renderedDecorations(tr.doc, enabled) } : previous
+          const requested = tr.getMeta(codeHighlightKey) as CodeHighlightSettings | undefined
+          if (!tr.docChanged && (!requested || requested.enabled === previous.enabled &&
+            requested.detectUnlabeledCodeFences === previous.detectUnlabeledCodeFences)) return previous
+          const { enabled, detectUnlabeledCodeFences } = requested ?? previous
+          return { enabled, detectUnlabeledCodeFences, decorations: renderedDecorations(tr.doc, { enabled, detectUnlabeledCodeFences }) }
         },
       },
       props: { decorations: state => codeHighlightKey.getState(state)?.decorations },

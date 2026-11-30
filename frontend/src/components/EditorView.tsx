@@ -22,7 +22,7 @@ import { Extension, type Editor, type JSONContent } from '@tiptap/core'
 import { Plugin, type EditorState as RenderedState, type Transaction } from '@tiptap/pm/state'
 import { closeHistory, isHistoryTransaction, undoDepth } from '@tiptap/pm/history'
 import mermaid from 'mermaid'
-import { codeHighlightKey, sourceCodeHighlighting } from '../lib/editorCodeHighlight'
+import { codeHighlightKey, detectSourceCodeFences, sourceCodeHighlighting } from '../lib/editorCodeHighlight'
 import { useResolvedDark } from '../lib/theme'
 import { cancelAutomaticReplacement } from '../lib/technicalInput'
 import '../lib/codeHighlight.css'
@@ -258,7 +258,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   if (!transfer && lastTiptapSemantic.current === null) rememberRenderedSource(initialHtml, lastTiptapSource.current)
   // Tiptap editor instance (WYSIWYG)
   const tiptap = useEditor({
-    extensions: [...renderedEditorExtensions(documentId, config.syntaxHighlighting),
+    extensions: [...renderedEditorExtensions(documentId, config.syntaxHighlighting, config.detectUnlabeledCodeFences),
       Extension.create({
         name: 'pendingSourceEdit',
         addProseMirrorPlugins() {
@@ -990,7 +990,8 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     const abort = previewAbort.current = new AbortController()
     const generation = ++previewGeneration.current
     const doc = useAppStore.getState().documents.find(item => item.id === documentId)
-    const map = renderMappedMarkdown(content, { documentId: documentId ?? '', revision: doc?.revision ?? 0, generation }, config.syntaxHighlighting)
+    const map = renderMappedMarkdown(content, { documentId: documentId ?? '', revision: doc?.revision ?? 0, generation },
+      config.syntaxHighlighting, config.detectUnlabeledCodeFences)
     previewMap.current = map
     container.innerHTML = map.html
     if (previewScrollRef.current && (!restoredPreviewScroll.current || retainedScroll.current.preview !== undefined)) {
@@ -1071,7 +1072,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         }
       }
     })
-  }, [isDark, config.syntaxHighlighting, config.syncPreview, active, documentId, showPreview, viewMode])
+  }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, showPreview, viewMode])
 
   const latestPreview = useRef(updatePreview)
   latestPreview.current = updatePreview
@@ -1120,7 +1121,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         CodeMirrorView.domEventHandlers({ beforeinput: event => cancelAutomaticReplacement(event) }),
         embeddedSourceFolds(),
         sourceSearchDecorations,
-        highlighting.current.of(config.syntaxHighlighting ? [sourceCodeHighlighting] : []),
+        highlighting.current.of(config.syntaxHighlighting ? [sourceCodeHighlighting, detectSourceCodeFences.of(config.detectUnlabeledCodeFences)] : []),
         CodeMirrorView.clipboardOutputFilter.of(() => {
           const view = editorViewRef.current
           if (!view) return ''
@@ -1228,7 +1229,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       clearTimeout(timer)
       // Keep CodeMirror view alive across mode switches to preserve selection/state
     }
-  }, [source, active, showSource, documentId, currentDocument?.id, isDark, config.theme, config.syntaxHighlighting, config.wordWrap, config.wrapContinuation, config.tabWidth, config.collapseSource, updatePreview, updateDocumentContent, transfer])
+  }, [source, active, showSource, documentId, currentDocument?.id, isDark, config.theme, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.wordWrap, config.wrapContinuation, config.tabWidth, config.collapseSource, updatePreview, updateDocumentContent, transfer])
 
   useEffect(() => {
     if (!receivedSource || !active || !showSource || !sourceView || initialSourceScrollHandled.current) return
@@ -1250,9 +1251,13 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   }, [isDark, config.wordWrap, config.wrapContinuation, config.tabWidth])
 
   useEffect(() => {
-    editorViewRef.current?.dispatch({ effects: highlighting.current.reconfigure(config.syntaxHighlighting ? [sourceCodeHighlighting] : []) })
-    if (tiptap && !tiptap.isDestroyed) tiptap.view.dispatch(tiptap.state.tr.setMeta(codeHighlightKey, config.syntaxHighlighting).setMeta('addToHistory', false))
-  }, [config.syntaxHighlighting, tiptap])
+    const enabled = config.syntaxHighlighting
+    const detectUnlabeledCodeFences = config.detectUnlabeledCodeFences
+    editorViewRef.current?.dispatch({ effects: highlighting.current.reconfigure(enabled ? [sourceCodeHighlighting, detectSourceCodeFences.of(detectUnlabeledCodeFences)] : []) })
+    if (tiptap && !tiptap.isDestroyed) {
+      tiptap.view.dispatch(tiptap.state.tr.setMeta(codeHighlightKey, { enabled, detectUnlabeledCodeFences }).setMeta('addToHistory', false))
+    }
+  }, [config.syntaxHighlighting, config.detectUnlabeledCodeFences, tiptap])
 
   useEffect(() => {
     const view = editorViewRef.current

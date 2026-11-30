@@ -8,8 +8,9 @@ import { addPlantUmlBytes, PLANTUML_DOCUMENT_LIMITS } from './plantumlBudget'
 import tokenCss from './codeHighlight.css?inline'
 
 // Use the same parser as Preview; diagrams become inline SVG for offline viewing.
-export async function createHtmlExport(source: string, owner = `export:${crypto.randomUUID()}`, highlighting = true): Promise<string> {
-  const doc = new DOMParser().parseFromString(renderMarkdownHtml(source, highlighting), 'text/html')
+export async function createHtmlExport(source: string, owner = `export:${crypto.randomUUID()}`, highlighting = true,
+  detectUnlabeledCodeFences = true): Promise<string> {
+  const doc = new DOMParser().parseFromString(renderMarkdownHtml(source, highlighting, detectUnlabeledCodeFences), 'text/html')
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'default' })
   for (const element of Array.from(doc.querySelectorAll<HTMLElement>('[data-type="mermaid"]'))) {
     const { svg } = await mermaid.render(`export-${crypto.randomUUID()}`, element.getAttribute('data-chart') ?? '')
