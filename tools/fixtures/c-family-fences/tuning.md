@@ -35,7 +35,7 @@ int main() {
 
 ```
 template <typename T>
-T square(T value) {
+constexpr T square(T value) noexcept {
     return value * value;
 }
 ```
@@ -104,7 +104,7 @@ int clamp_to_zero(int value) {
 
 ```c++
 template <typename T>
-T square(T value) {
+constexpr T square(T value) noexcept {
     return value * value;
 }
 ```
