@@ -44,6 +44,25 @@ it('storage failure leaves current preferences intact and dialog retryable', asy
   await waitFor(() => expect(useAppStore.getState().config.theme).toBe('dark'))
 })
 
+it('applies unlabeled detection independently and keeps Reset and Cancel inside the draft', async () => {
+  useAppStore.setState({ config: { ...defaultConfig, syntaxHighlighting: false } })
+  const label = 'Detect language in unlabeled code fences'
+  const view = render(<SettingsDialog onClose={vi.fn()} />)
+  expect(screen.getByRole('checkbox', { name: label })).toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox', { name: label }))
+  expect(useAppStore.getState().config.detectUnlabeledCodeFences).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(useAppStore.getState().config).toMatchObject({ syntaxHighlighting: false, detectUnlabeledCodeFences: false }))
+  view.unmount()
+
+  render(<SettingsDialog onClose={vi.fn()} />)
+  expect(screen.getByRole('checkbox', { name: label })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to Defaults' }))
+  expect(screen.getByRole('checkbox', { name: label })).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(useAppStore.getState().config).toMatchObject({ syntaxHighlighting: false, detectUnlabeledCodeFences: false })
+})
+
 const darkProfile = encodeSettingsProfile({ ...defaultConfig, theme: 'dark' })
 
 it('imports into the draft and persists only on Apply', async () => {

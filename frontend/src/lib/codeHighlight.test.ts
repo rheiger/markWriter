@@ -60,4 +60,32 @@ describe('ordinary code highlighting', () => {
     expect(highlight('const extra = 42;', 'js').ranges).toEqual([])
     expect(createCodeHighlighter(false)('const value = 42;', 'js').ranges).toEqual([])
   })
+
+  it('tries eight eligible unlabeled fences, including cached work, without changing the legacy indented budget', () => {
+    const code = 'def greet(name):\n    print("hello", name)\n    return None\n'
+    const highlight = createCodeHighlighter(true)
+    for (let index = 0; index < 8; index++) expect(highlight(code).language).toBe('python')
+    expect(highlight(code).language).toBeNull()
+    expect(highlight(code, 'py').language).toBe('python')
+
+    const disabled = createCodeHighlighter(true, 'rendered', false)
+    expect(disabled(code).ranges).toEqual([])
+    for (let index = 0; index < 3; index++) expect(disabled(code, '', 'indented').language).toBe('python')
+    expect(disabled(code, '', 'indented').language).toBeNull()
+    expect(disabled(code, 'py').language).toBe('python')
+    expect(createCodeHighlighter(false)(code, '', 'indented').language).toBeNull()
+  })
+
+  it('bounds UTF-8 bytes per fence and per pass, without charging oversize blocks as detector attempts', () => {
+    const code = 'def greet(name):\n    print("hello", name)\n    return None\n'
+    const exact = code + '#' + 'a'.repeat(AUTO_LIMIT - code.length - 2) + '\n'
+    const oversized = code + '#' + 'é'.repeat(1024) + '\n'
+    expect(new TextEncoder().encode(exact)).toHaveLength(AUTO_LIMIT)
+    expect(oversized.length).toBeLessThan(AUTO_LIMIT)
+    const highlight = createCodeHighlighter(true)
+    for (let index = 0; index < 8; index++) expect(highlight(oversized).language).toBeNull()
+    for (let index = 0; index < 4; index++) expect(highlight(exact).language).toBe('python')
+    expect(highlight(code).language).toBeNull()
+    expect(highlight(code, 'py').language).toBe('python')
+  })
 })

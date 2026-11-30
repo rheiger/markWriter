@@ -517,8 +517,9 @@ export const useAppStore = create<AppState>((set, get) => {
       fileOperations++
       try {
         if (format !== 'html') throw new Error(`Unsupported export format: ${format}`)
-        const highlighting = get().config.syntaxHighlighting
-        const html = await createHtmlExport(snapshot.content, `${snapshot.id}:${snapshot.revision ?? 0}:export:${crypto.randomUUID()}`, highlighting)
+        const { syntaxHighlighting, detectUnlabeledCodeFences } = get().config
+        const html = await createHtmlExport(snapshot.content, `${snapshot.id}:${snapshot.revision ?? 0}:export:${crypto.randomUUID()}`,
+          syntaxHighlighting, detectUnlabeledCodeFences)
         await invoke('export_document', { html, id: snapshot.id, content: snapshot.content, path, format })
       } catch (error) { set({ error: errorMessage(error, 'Failed to export document') }) }
       finally { fileOperations-- }

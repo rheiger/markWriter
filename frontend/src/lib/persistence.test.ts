@@ -243,10 +243,10 @@ it('accepts the newest cross-window preferences without echoing another windowâ€
   try {
     await vi.waitFor(() => expect(commit).toBeDefined())
     commit!({ id: 1, event: 'preferences-committed', payload: { version: 1, generation: 101,
-      config: { ...defaultConfig, defaultEditorMode: 'markdown', backupGenerations: 4 } } })
+      config: { ...defaultConfig, defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false } } })
     commit!({ id: 2, event: 'preferences-committed', payload: { version: 1, generation: 100, config: defaultConfig } })
     await flushPreferences()
-    expect(useAppStore.getState().config).toMatchObject({ defaultEditorMode: 'markdown', backupGenerations: 4 })
+    expect(useAppStore.getState().config).toMatchObject({ defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false })
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'save_preferences')).toBe(false)
   } finally {
     stop()
@@ -263,7 +263,7 @@ it('keeps a repaired commit received while retaining the rejected original', asy
   const retaining = Promise.withResolvers<void>()
   const retained = Promise.withResolvers<void>()
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === 'load_preferences') throw new Error('invalid settings')
+    if (command === 'load_preferences') return { version: 1, generation: 201, config: { detectUnlabeledCodeFences: 'invalid' } }
     if (command === 'retain_rejected_storage') {
       retaining.resolve()
       await retained.promise
@@ -277,11 +277,12 @@ it('keeps a repaired commit received while retaining the rejected original', asy
   try {
     await retaining.promise
     commit!({ id: 3, event: 'preferences-committed', payload: { version: 1, generation: 202,
-      config: defaultConfig, updateChoices: skipped } })
+      config: { ...defaultConfig, detectUnlabeledCodeFences: false }, updateChoices: skipped } })
     retained.resolve()
     await retained.promise
-    await applyPreferences({ ...defaultConfig, defaultEditorMode: 'markdown' })
+    await applyPreferences({ ...useAppStore.getState().config, defaultEditorMode: 'markdown' })
     expect(useAppStore.getState().updateChoices).toEqual(skipped)
+    expect(useAppStore.getState().config.detectUnlabeledCodeFences).toBe(false)
     const args = vi.mocked(invoke).mock.calls.find(([command]) => command === 'save_preferences')?.[1]
     expect(args?.repairGeneration).toBeUndefined()
   } finally {

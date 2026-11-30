@@ -520,6 +520,83 @@ describe('document fidelity with real editors', () => {
     expect(editor.getJSON()).toEqual(json)
   })
 
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('toggles unlabeled fences without changing %s source, selection or indented highlighting', async (_name, newline) => {
+    const prior = useAppStore.getState().config
+    useAppStore.getState().updateConfig({ syntaxHighlighting: true, detectUnlabeledCodeFences: true })
+    const python = (name: string) => `def ${name}(value):\n    print("Grüezi 😀", value)\n    return None`
+    const source = ['A hard break  \nnext line', python('indented').replace(/^/gm, '    '),
+      `\`\`\`\n${python('unlabeled')}\n\`\`\``, `\`\`\`py\n${python('explicit')}\n\`\`\``].join('\n\n').replaceAll('\n', newline)
+    const { ref, editor, container, unmount } = await mount(source)
+    const paintedIn = (surface: string, text: string) => [...container.querySelectorAll(surface)]
+      .find(block => block.textContent?.includes(`def ${text}`))?.querySelector('.hljs-keyword')?.textContent === 'def'
+    const rendered = '.tiptap pre'
+    const code = '.cm-line'
+    const preview = '.markwriter-preview pre'
+    const id = useAppStore.getState().currentDocument!.id
+    const revision = useAppStore.getState().currentDocument!.revision
+    try {
+      const renderedDoc = editor.state.doc
+      expect(paintedIn(rendered, 'unlabeled')).toBe(true)
+      expect(editor.getHTML()).not.toContain('language-python')
+      await markdown(ref)
+      await waitFor(() => expect(paintedIn(code, 'unlabeled') && paintedIn(preview, 'unlabeled')).toBe(true))
+      const cm = ref.current!.getEditorView()!
+      act(() => cm.dispatch({ selection: { anchor: 2, head: 7 } }))
+      const selection = cm.state.selection
+
+      act(() => useAppStore.getState().updateConfig({ detectUnlabeledCodeFences: false }))
+      await waitFor(() => {
+        for (const surface of [code, rendered, preview]) {
+          expect(paintedIn(surface, 'unlabeled')).toBe(false)
+          expect(paintedIn(surface, 'explicit')).toBe(true)
+          expect(paintedIn(surface, 'indented')).toBe(true)
+        }
+      })
+      expect(cm.state.selection.eq(selection)).toBe(true)
+      expect(editor.state.doc).toBe(renderedDoc)
+      expect(ref.current!.getMarkdown()).toBe(source)
+      expect(useAppStore.getState().currentDocument).toMatchObject({ id, isDirty: false, content: source })
+      expect(useAppStore.getState().currentDocument?.revision).toBe(revision)
+
+      act(() => useAppStore.getState().updateConfig({ syntaxHighlighting: false, detectUnlabeledCodeFences: true }))
+      await waitFor(() => expect(container.querySelector('.cm-content .hljs-keyword, .tiptap .hljs-keyword, .markwriter-preview .hljs-keyword')).toBeNull())
+      await wysiwyg(ref)
+      expect(editor.state.doc).toBe(renderedDoc)
+      expect(ref.current!.getMarkdown()).toBe(source)
+    } finally {
+      unmount()
+      useAppStore.setState({ config: prior })
+    }
+  })
+
+  it('follows canonical fence origin after multiline rendered editing, Undo and Redo', async () => {
+    const prior = useAppStore.getState().config
+    useAppStore.getState().updateConfig({ syntaxHighlighting: true, detectUnlabeledCodeFences: false })
+    const source = '    def hello(world):\n        print("hello", world)\n        return None'
+    const { ref, editor, container, unmount } = await mount(source)
+    try {
+      expect(container.querySelector('.tiptap .hljs-keyword')).not.toBeNull()
+      const position = editor.state.doc.firstChild!.textContent.indexOf('return None') + 1
+      act(() => editor.view.dispatch(editor.state.tr.insertText('print("more", world)\n    ', position)))
+      const fenced = '```\ndef hello(world):\n    print("hello", world)\n    print("more", world)\n    return None\n```'
+      expect(ref.current!.getMarkdown()).toBe(fenced)
+      expect(container.querySelector('.tiptap .hljs-keyword')).toBeNull()
+
+      await markdown(ref)
+      expect(container.querySelector('.cm-content .hljs-keyword, .markwriter-preview .hljs-keyword')).toBeNull()
+      await wysiwyg(ref)
+      act(() => ref.current!.undo())
+      expect(ref.current!.getMarkdown()).toBe(source)
+      expect(container.querySelector('.tiptap .hljs-keyword')).not.toBeNull()
+      act(() => ref.current!.redo())
+      expect(ref.current!.getMarkdown()).toBe(fenced)
+      expect(container.querySelector('.tiptap .hljs-keyword')).toBeNull()
+    } finally {
+      unmount()
+      useAppStore.setState({ config: prior })
+    }
+  })
+
   it('completes DOT Preview for a clean opened document whose initial revision is implicit zero', async () => {
     const { dotRenderer } = await import('../lib/dotRenderer')
     const spy = vi.spyOn(dotRenderer, 'render').mockResolvedValue('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>ready</text></svg>')
