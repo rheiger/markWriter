@@ -109,10 +109,14 @@ temporary directory for the measurements.
 
 ```sh
 evidence_dir=$(mktemp -d)
+git cat-file -e 'ed715305618dea13dea49be5b8ac5c1d89577227^{commit}' 2>/dev/null ||
+  git fetch origin refs/tags/v2.29.3
+git cat-file -e '2bb8c56275b0a024cd4ea2ad3af2c0a3713cd3b1^{commit}' 2>/dev/null ||
+  git fetch origin refs/pull/263/head
 git worktree add --detach "$evidence_dir/tagged" ed715305618dea13dea49be5b8ac5c1d89577227
 git worktree add --detach "$evidence_dir/tuned" 2bb8c56275b0a024cd4ea2ad3af2c0a3713cd3b1
-npm --prefix "$evidence_dir/tagged/frontend" ci
-npm --prefix "$evidence_dir/tuned/frontend" ci
+(cd "$evidence_dir/tagged/frontend" && npm ci)
+(cd "$evidence_dir/tuned/frontend" && npm ci)
 node tools/c-family-fence-classification.mjs --expect baseline --corpus all \
   --target "$evidence_dir/tagged" --bench > "$evidence_dir/baseline.json"
 node tools/c-family-fence-classification.mjs --expect candidate --corpus all \
