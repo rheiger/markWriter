@@ -1,0 +1,110 @@
+[
+  {
+    "id": "c-stdio",
+    "kind": "fence",
+    "label": null,
+    "expected": "c",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "root"
+  },
+  {
+    "id": "cpp-standard-library",
+    "kind": "fence",
+    "label": null,
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "root"
+  },
+  {
+    "id": "cpp-template",
+    "kind": "fence",
+    "label": null,
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "existing-positive",
+    "container": "root"
+  },
+  {
+    "id": "shared-function",
+    "kind": "fence",
+    "label": null,
+    "expected": null,
+    "plainAllowed": false,
+    "category": "ambiguous",
+    "container": "root"
+  },
+  {
+    "id": "short-expression",
+    "kind": "fence",
+    "label": null,
+    "expected": null,
+    "plainAllowed": false,
+    "category": "ambiguous",
+    "container": "root"
+  },
+  {
+    "id": "list-c-stdio",
+    "kind": "fence",
+    "label": null,
+    "expected": "c",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "list"
+  },
+  {
+    "id": "quote-cpp-standard-library",
+    "kind": "fence",
+    "label": null,
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "quote"
+  },
+  {
+    "id": "explicit-c",
+    "kind": "fence",
+    "label": "c",
+    "expected": "c",
+    "plainAllowed": false,
+    "category": "explicit",
+    "container": "root"
+  },
+  {
+    "id": "explicit-cpp",
+    "kind": "fence",
+    "label": "cpp",
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "explicit",
+    "container": "root"
+  },
+  {
+    "id": "alias-c-plus-plus",
+    "kind": "fence",
+    "label": "c++",
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "alias",
+    "container": "root"
+  },
+  {
+    "id": "explicit-text",
+    "kind": "fence",
+    "label": "text",
+    "expected": null,
+    "plainAllowed": false,
+    "category": "plain-label",
+    "container": "root"
+  },
+  {
+    "id": "unknown-label",
+    "kind": "fence",
+    "label": "unbundled-language",
+    "expected": null,
+    "plainAllowed": false,
+    "category": "unknown-label",
+    "container": "root"
+  }
+]
