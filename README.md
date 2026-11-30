@@ -31,7 +31,7 @@ npm run frontend:build
 
 On Windows x64, run `pwsh -File tools/stage-windows-preview.ps1` from the repository root before native tests or bundles. This step uses CMake and Visual Studio C++ to stage the bundled Explorer handler.
 
-The [Markdown comparison and source-fidelity fixtures](tools/fixtures/source-fidelity/README.md) include expected edits, automated checks and a disposable desktop walkthrough.
+The [synthetic examples index](docs/examples.md) links sample documents, expected results, Help topics and isolated desktop checks.
 
 For native development and a debug build without installation, follow the [isolated desktop launch and build instructions](docs/development-setup.md#5-launch-with-isolated-preferences-and-recovery). They use the pinned frontend Tauri CLI without a global CLI installation. A browser-only server does not provide native file dialogs, storage or menus.
 
