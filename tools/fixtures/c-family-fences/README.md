@@ -51,13 +51,18 @@ node tools/mixed-fence-classification.mjs --target "$candidate" \
   --expect candidate --bench > "$receipts/mixed-shipped.json"
 ```
 
-To reproduce the detector trial separately, use the pinned commit from
-the [classifier story](https://github.com/rheiger/markWriter/issues/261).
-The trial command records the failed check and exits with code 1.
+To reproduce the detector trial separately, fetch
+[PR #263](https://github.com/rheiger/markWriter/pull/263) if the pinned
+commit is missing locally. The trial command records the failed check and
+exits with code 1.
 
 ```sh
+trial_commit=2bb8c56275b0a024cd4ea2ad3af2c0a3713cd3b1
+if ! git cat-file -e "$trial_commit^{commit}" 2>/dev/null; then
+  git fetch origin refs/pull/263/head
+fi
 trial=$(mktemp -d)
-git worktree add --detach "$trial" 2bb8c56275b0a024cd4ea2ad3af2c0a3713cd3b1
+git worktree add --detach "$trial" "$trial_commit"
 (cd "$trial/frontend" && npm ci)
 node tools/c-family-fence-classification.mjs --target "$trial" \
   --expect candidate --baseline-receipt "$receipts/baseline.json" \
