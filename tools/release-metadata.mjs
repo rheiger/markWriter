@@ -133,6 +133,45 @@ async function collectBackupReceipt(executableSha256, packageSha256) {
  return verified
 }
 
+async function collectMixedFenceReceipt(source, executableSha256, packageSha256) {
+ const releaseResults = 'package-acceptance-results'
+ const prefix = process.platform === 'darwin' ? 'editor-export/' : ''
+ const path = `${prefix}mixed-fence-evidence.json`
+ const bytes = await readFile(join(root, releaseResults, path))
+ const receipt = JSON.parse(bytes)
+ assert.equal(receipt.passed, true)
+ assert.equal(receipt.platform, process.platform)
+ assert.equal(receipt.arch, process.arch)
+ assert.equal(receipt.source, source)
+ assert.equal(receipt.executableSha256, executableSha256)
+ const fixture = await readFile(join(root, 'tools/fixtures/mixed-fences/mixed.md'), 'utf8')
+ const crlf = fixture.replaceAll('\n', '\r\n')
+ assert.equal(receipt.fixtureSha256, sha(crlf))
+ const exports = {}
+ for (const phase of ['enabled', 'disabled']) {
+  const htmlPath = `${prefix}mixed-fence-${phase}.html`
+  const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
+  assert.equal(digest, receipt[`${phase}Export`])
+  exports[phase] = {path: htmlPath, sha256: digest}
+ }
+ assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
+ if (process.platform === 'darwin') {
+  assert.equal(receipt.packageSha256, packageSha256)
+  assert.equal(receipt.baselinePackageSha256, '28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4')
+  assert.equal(receipt.baselineExecutableSha256, 'fdc1a06e9b1ffe2ca0050558c83b7f86dde3e306842801f0d9a2df5481eedca7')
+  assert.equal(receipt.rollbackPreservedDetectionOff, true)
+  assert.equal(receipt.rollbackSavedKnownPreference, true)
+  const edited = crlf.replace(/^# /, '# Recovered ')
+  assert.equal(receipt.recoveredSha256, sha(edited))
+  assert.equal(receipt.savedSha256, receipt.recoveredSha256)
+ } else {
+  assert.deepEqual(receipt.ids, ['late-dockerfile', 'alias-python'])
+  assert.equal(receipt.savedSha256, receipt.fixtureSha256)
+  assert.ok(Number.isFinite(receipt.typingMs) && receipt.typingMs >= 0)
+ }
+ return {path, sha256: sha(bytes), exports}
+}
+
 if(args.includes('--check'))await check()
 if(args.includes('--check-frontend'))await checkFrontend()
 if(args.includes('--collect')){
@@ -227,6 +266,9 @@ if(args.includes('--collect')){
  }
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
+ }
+ if (version.startsWith('2.29.')) {
+  acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
  const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source,buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:packageSha256},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}

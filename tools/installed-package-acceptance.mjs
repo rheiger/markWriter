@@ -6,6 +6,7 @@ import { verifyRegex } from './regex-acceptance.mjs'
 import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
 import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
+import { verifyInstalledMixedFences } from './mixed-fence-installed-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
 import { sqlHighlightFixture } from './sql-highlight-fixtures.mjs'
 import { workflowSchema } from './fixtures/sql-import/workflow-schema.mjs'
@@ -372,6 +373,14 @@ try{
  const syntaxRestored=join(fixture,'syntax-restored.md');await menu('File','Save As...');await dialog(syntaxRestored);await wait(async()=>await readFile(syntaxRestored,'utf8').catch(()=>null)===syntaxSource,'restored syntax preference remains view-only through real Save As')
  await syntaxHighlighting(true,'toolbar');await themeChoice('Auto');await closeCurrentDocument()
  cases.push('abrupt restart retains syntax-off and Dark preferences in ordinary UI and both engines without changing saved bytes')
+ cases.push(await verifyInstalledMixedFences({ root, dir: fixture, artifacts, profile, binary, open: openDocument,
+   close: closeCurrentDocument, mode, menu, click, run, wait, syntaxHighlighting, restart: restartOwnedApplication,
+   saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
+   exportHtml: async path => { await menu('File', 'Export as HTML...'); await dialog(path) },
+   type: value => request('POST', `/session/${session}/actions`, { actions: [{ type: 'key', id: 'mixed-fence-typing', actions: [
+     { type: 'keyDown', value }, { type: 'keyUp', value },
+   ] }] }),
+ }))
  for(const markdown of [true,false]){
    const observations=[]
    await newDocument();await mode(markdown);await menu('Insert','DOT')
