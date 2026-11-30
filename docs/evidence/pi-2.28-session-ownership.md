@@ -27,18 +27,18 @@ The experiment models these choices as explicit commands. Read-only returns a di
 
 ## Reproduce
 
-Run these from the repository root on arm64 macOS using an ordinary user with local APFS temporary storage and Python 3.10 or later. The native driver also needs the macOS Swift toolchain and a logged-in desktop. Both scripts create a new private scratch directory and print its location. Preserve the failed and passing directories for diagnosis. The commands use generated fixtures and never open user documents.
+Run these from the repository root on arm64 macOS using an ordinary user with local APFS temporary storage and Python 3.10 or later. The native driver also needs the macOS Swift toolchain and a logged-in desktop with MarkWriter closed. Both scripts create a new private scratch directory and print its location. Preserve the failed and passing directories for diagnosis. The commands use generated fixtures and never open user documents.
 
 ```sh
 python3 tools/research/session-ownership/run_experiment.py
 python3 tools/research/session-ownership/native_macos.py /absolute/path/to/MarkWriter-2.27.3-macos-arm64.dmg
 ```
 
-The prototype creates real child processes and requires both to acknowledge readiness before releasing a common barrier. The native driver verifies the public package and bundle, checks the executable path for each process, and opens the same fixture in two disposable profiles. It treats ordinary same-instance Launch Services forwarding as a separate case. The tool directory is outside ordinary startup, IPC and packages.
+The prototype creates real child processes and requires both to acknowledge readiness before releasing a common barrier. The native driver verifies the public package and bundle, checks the executable path for each process, and opens the same fixture in two disposable profiles. It runs ordinary same-instance Launch Services forwarding separately. Before sending each warm Open, it checks that the verified experiment app is the only running MarkWriter instance. External native commands have explicit deadlines. The tool directory is outside ordinary startup, IPC and packages.
 
 ## Prototype receipts
 
-On macOS 27.3 (26C5047e) arm64, boot `B32CB65A-973E-40AC-B277-F4F99EF164D7`, APFS case variants resolved to the same observed identity. LF workers were `58495` and `58496`, with restart workers `58501`, `58504` and `58507`. CRLF workers were `58513` and `58514`, with restart workers `58519`, `58522` and `58525`. Both fixtures contained non-ASCII text, two hard-break spaces and no final newline. The table records distinct bytes at the second restart after an outside replacement. Each cell is SHA-256.
+On macOS 27.3 (26C5047e) arm64, boot `B32CB65A-973E-40AC-B277-F4F99EF164D7`, APFS case variants resolved to the same observed identity. The final prototype replay used LF workers `60033` and `60034` with restart workers `60039`, `60042` and `60045`, and CRLF workers `60051` and `60052` with restart workers `60057`, `60060` and `60063`. The first two restarts reused the crashed owner’s disposable profile sequentially. The final restart reused the profile whose document was discarded. Both fixtures contained non-ASCII text, two hard-break spaces and no final newline. The table records distinct bytes at the second restart after an outside replacement. Each cell is SHA-256.
 
 | Record | LF | CRLF |
 | --- | --- | --- |
@@ -51,16 +51,16 @@ On macOS 27.3 (26C5047e) arm64, boot `B32CB65A-973E-40AC-B277-F4F99EF164D7`, APF
 | --- | --- |
 | Contention and aliases | Exactly one claim. Second worker observed the live marker by exact path, symlink, hard link and case variant. A duplicate Open in the claiming worker returned the same document. A hard link retained old bytes on atomic replacement and still referred to the original observed identity. |
 | Live and unknown ownership | Read-only and Cancel left the marker unchanged. Edit anyway retained its own draft and refused replacement after a disk edit. Live, unknown-host and changed markers survived cleanup attempts. |
-| Crash and two restarts | `SIGKILL` after the verified checkpoint. An attempted newer checkpoint hit real permission denial and did not replace the last available checkpoint. Two new workers observed staleness. First recovered the exact newer draft. Second observed external edits, deletion and replacement while leaving the external bytes and the draft intact. |
+| Crash and two restarts | `SIGKILL` after the verified checkpoint. An attempted newer checkpoint hit real permission denial and did not replace the last available checkpoint. Two sequential relaunches observed staleness. The first recovered the exact newer draft and exited. The second observed external edits, deletion and replacement while leaving the external bytes and the draft intact. |
 | Missing evidence and owner identity | Missing, corrupted and unreadable drafts returned recovery unavailable. Missing or damaged baselines left the valid draft detached with uncertainty. A substituted live PID with the dead worker's start time appeared stale. An injected prior boot on the same host was stale. A different host UUID was unknown. These last tests inject records, without forcing PID reuse or rebooting the Mac. |
-| Save As, move, Close and Discard | Another worker's live destination refused Save As. An injected post-reservation failure preserved the source claim, draft and destination bytes. A new destination wrote exact bytes and inherited ownership. Closing a bypass left the other worker's marker intact. Moving preserved the token and document. Discard retired its checkpoint and claim through another restart. The earlier explicit-Save preimage remained readable. |
+| Save As, move, Close and Discard | Another worker's live destination refused Save As. An injected post-reservation failure preserved the source claim, draft and destination bytes. A new destination wrote exact bytes and inherited ownership. Closing a bypass left the other worker's marker intact. Moving preserved the token and document. Discard retired its checkpoint and claim. The worker exited before the same profile restarted and confirmed retirement. The earlier explicit-Save preimage remained readable. |
 | Storage and cleanup | Real marker permission denial yielded unknown. Occupied/corrupt and symlink names stayed untouched. An interrupted publish left an unpublished stage and released the guard through process exit. A fresh claim then succeeded. Confirmed stale cleanup was idempotent and left a newer marker and the unrelated sentinel intact. |
 
 An optional same-volume APFS `clonefile` and ordinary copy each produced the exact initial bytes and allowed independent modification. Repeating the clone into an existing name failed without clobbering it. All three files reported 8504 `st_blocks` for this payload, which does not establish physical space savings. File ownership checks are independent of clone availability.
 
 ## Native baseline
 
-The downloaded public v2.27.3 arm64 DMG verified at `165c359dfa401626e846588b2ceedd27c9922b16f9bc4913e6a2ae33cc3821bd`. The strictly verified sealed app copy ran from isolated scratch. Its main executable SHA-256 was `7292564ff7301e3264b19ec048e2e4baa91981a8d52108828d4bfe1c6518d324`. This was actual desktop execution of the packaged app without a system-wide installation.
+The [original successful native replay](https://github.com/rheiger/markWriter/tree/c3bd9cb59316793c1e9381e30d981a67a1f0ef95/tools/research/session-ownership) used the downloaded public v2.27.3 arm64 DMG verified at `165c359dfa401626e846588b2ceedd27c9922b16f9bc4913e6a2ae33cc3821bd`. The strictly verified sealed app copy ran from isolated scratch. Its main executable SHA-256 was `7292564ff7301e3264b19ec048e2e4baa91981a8d52108828d4bfe1c6518d324`. This was actual desktop execution of the packaged app without a system-wide installation.
 
 Ordinary warm Launch Services forwarding kept PID `58691` and delivered a second file to the existing profile. Reopening the first file activated its original tab UUID `5ab95040-f3e0-4180-8fd4-78ba96d1ef4b`. Two named tabs remained. The initial attempt to combine cold launches and document delivery with simultaneous `open -n` calls started two instances but left their scratch workspaces without the requested document. The reproducible native driver waits for each verified process and uses a barrier before sending native Open Documents Apple events directly to their PIDs. This isolates process contention from the failed cold fan-out.
 
@@ -70,6 +70,8 @@ Ordinary warm Launch Services forwarding kept PID `58691` and delivered a second
 | CRLF | `58757` in crlf-process-a and `58758` in crlf-process-b. The Open calls were released 1.29 ms apart. | `c8910681e9349d3ace5f82c15872a1a5d4596fd290794f15d6463dfd5c18b314` |
 
 Each process checkpointed its own clean tab with exact fixture bytes and a distinct tab UUID. Both native processes could open the same path in separate profiles, which is consistent with the current app's process-local ownership. The new marker and failure choices run only in the separate prototype. [PI 2.27 installed baseline](https://github.com/rheiger/markWriter/issues/231#issuecomment-7270899920)
+
+The revised harness refused before starting a disposable process while a regular MarkWriter instance was running. That app and its profile were left untouched. The positive native receipt above belongs to the original harness revision. The revised command deadlines were exercised separately.
 
 ## Product decision and remaining evidence
 

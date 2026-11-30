@@ -23,9 +23,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def run(*args):
-    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if result.returncode:
+def run(*args, timeout=15, expected_code=0):
+    try:
+        result = subprocess.run(
+            args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"{args[0]} timed out after {timeout} seconds") from error
+    if result.returncode != expected_code:
         raise RuntimeError(f"{args[0]} failed ({result.returncode}): {result.stdout.strip()}")
     return result.stdout.strip()
 
@@ -79,16 +84,17 @@ def main():
     executable = app / "Contents/MacOS/markwriter"
     dmg = root / args.dmg.name
     shutil.copyfile(args.dmg, dmg)
-    run("hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount))
+    run("hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", str(mount), timeout=45)
     try:
         run("ditto", str(mount / app.name), str(app))
     finally:
-        run("hdiutil", "detach", str(mount))
-    run("codesign", "--verify", "--deep", "--strict", str(app))
+        run("hdiutil", "detach", str(mount), timeout=30)
+    run("codesign", "--verify", "--deep", "--strict", str(app), timeout=30)
     assert digest(executable.read_bytes()) == BASELINE_APP
     assert run("lipo", "-archs", str(executable)) == "arm64"
     opener = root / "open-document"
-    run("xcrun", "swiftc", str(Path(__file__).with_name("open_document_macos.swift").resolve()), "-o", str(opener))
+    run("xcrun", "swiftc", str(Path(__file__).with_name("open_document_macos.swift").resolve()), "-o", str(opener), timeout=60)
+    run(str(opener), "check-clear")
     fixture = root / "Shared.md"
     another = root / "Forwarded.md"
     fixture.write_bytes(FIXTURE)
@@ -100,9 +106,8 @@ def main():
             "version": 1, "config": {"automaticUpdateChecks": False},
         }))
 
-    def open_file(profile, source, fresh):
-        options = ("-n",) if fresh else ()
-        run("open", *options, "-a", str(app), "--env", f"MARKWRITER_PROFILE_DIR={profile}", str(source))
+    def warm_open(pid, source):
+        run(str(opener), "warm", str(pid), str(executable), str(source), str(first), timeout=8)
 
     def stop():
         pids = owned_processes(executable)
@@ -114,14 +119,14 @@ def main():
         return next((doc for doc in documents(profile) if doc.get("path") == str(source)), None)
 
     try:
-        open_file(first, fixture, fresh=True)
+        run("open", "-n", "-a", str(app), "--env", f"MARKWRITER_PROFILE_DIR={first}")
         wait_for("first workspace", lambda: documents(first))
-        open_file(first, fixture, fresh=False)
-        original = wait_for("first profile's opened fixture", lambda: find(first, fixture))
         [single_pid] = owned_processes(executable)
-        open_file(first, another, fresh=False)
+        warm_open(single_pid, fixture)
+        original = wait_for("first profile's opened fixture", lambda: find(first, fixture))
+        warm_open(single_pid, another)
         wait_for("forwarded file in the same profile", lambda: find(first, another))
-        open_file(first, fixture, fresh=False)
+        warm_open(single_pid, fixture)
         time.sleep(1)
         assert owned_processes(executable) == {single_pid}
         assert [doc["id"] for doc in documents(first) if doc.get("path") == str(fixture)] == [original["id"]]
@@ -154,18 +159,27 @@ def main():
                 wait_for(f"{profile.name} workspace ready", lambda: documents(profile))
             pids = {process.pid for process in processes}
             assert len(pids) == 2 and owned_processes(executable) == pids
+            if label == "LF":
+                preflight_refusal = run(str(opener), "check-clear", expected_code=2)
+                warm_refusal = run(
+                    str(opener), "warm", str(processes[0].pid), str(executable), str(another), str(profiles[0]),
+                    timeout=8, expected_code=2,
+                )
+                assert "Close other running MarkWriter instances" in preflight_refusal
+                assert "only running MarkWriter instance" in warm_refusal
             barrier = threading.Barrier(2)
 
             def simultaneous(process):
                 barrier.wait(timeout=4)
                 start = time.monotonic_ns()
-                run(str(opener), str(process.pid), str(executable), str(fixture))
+                run(str(opener), "targeted", str(process.pid), str(executable), str(fixture), timeout=8)
                 return start
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 opens = list(pool.map(simultaneous, processes))
             opened = [wait_for(f"{profile.name} to open shared file", lambda: find(profile, fixture))
                       for profile in profiles]
+            assert all(not find(profile, another) for profile in profiles)
             assert opened[0]["id"] != opened[1]["id"]
             assert all(doc["savedContent"].encode() == doc["content"].encode() == data for doc in opened)
             observations = [
@@ -187,6 +201,7 @@ def main():
             "dmg_sha256": BASELINE_DMG,
             "app_executable_sha256": BASELINE_APP,
             "forwarding": forwarded,
+            "busy_desktop_preflight_and_warm_open_refused": True,
             "simultaneous": trials,
         }
         (root / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")

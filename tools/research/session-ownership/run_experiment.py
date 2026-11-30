@@ -20,10 +20,12 @@ WORKER = Path(__file__).with_name("prototype.py").resolve()
 
 
 class Actor:
-    def __init__(self, root, profile):
+    def __init__(self, root, profile, restart=None):
         self.profile = root / "profiles" / profile
-        self.profile.mkdir(mode=0o700)
-        self.log = (self.profile / "worker.log").open("wb")
+        if restart is None:
+            self.profile.mkdir(mode=0o700)
+        log_name = f"{restart}.log" if restart else "worker.log"
+        self.log = (self.profile / log_name).open("xb")
         self.process = subprocess.Popen(
             [sys.executable, str(WORKER), str(root), profile],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
@@ -33,13 +35,16 @@ class Actor:
         return self
 
     def __exit__(self, *_):
-        self.process.stdin.close()
         try:
-            self.process.wait(2)
+            self.stop()
         except subprocess.TimeoutExpired:
             self.kill()
         self.process.stdout.close()
         self.log.close()
+
+    def stop(self):
+        self.process.stdin.close()
+        return self.process.wait(2)
 
     def kill(self):
         self.process.kill()
@@ -174,7 +179,7 @@ def variant(root, newline):
         finally:
             owner.profile.chmod(0o700)
         owner.kill()
-        restarted = stack.enter_context(Actor(root, "restart-one"))
+        restarted = stack.enter_context(Actor(root, owner.profile.name, restart="restart-one"))
         assert restarted.process.pid not in ready
         assert observe(restarted, name, "stale")["marker"] == marker
         recovered = check_state(restarted, "recover", "detached", name=name)
@@ -182,8 +187,10 @@ def variant(root, newline):
             digest(capture), digest(capture), digest(draft), "matches",
         )
         results["first_restart"] = {"pid": restarted.process.pid, "observed_stale": marker, "checkpoint_write_refused": True, **recovered}
-        restarted = stack.enter_context(Actor(root, "restart-two"))
-        assert restarted.process.pid not in ready
+        first_restart_pid = restarted.process.pid
+        assert restarted.stop() == 0
+        restarted = stack.enter_context(Actor(root, owner.profile.name, restart="restart-two"))
+        assert restarted.process.pid not in (*ready, first_restart_pid)
         source.write_bytes(outside)
         changed = check_state(restarted, "recover", "detached", name=name)
         assert changed["original"] == digest(outside) and changed["correspondence"] == "different-or-missing"
@@ -262,40 +269,42 @@ def variant(root, newline):
         peer.ask("checkpoint", text=outside.decode())
         discarded = check_state(peer, "discard", "discarded")
         assert discarded["released"] and backup.read_bytes() == initial
-        second = stack.enter_context(Actor(root, "after-discard"))
-        observe(second, new_path.name, "unclaimed")
-        check_state(second, "recover", "unclaimed", name=new_path.name)
+        assert peer.stop() == 0
+        relaunched = stack.enter_context(Actor(root, peer.profile.name, restart="after-discard"))
+        assert relaunched.process.pid not in (*ready, first_restart_pid, restarted.process.pid)
+        observe(relaunched, new_path.name, "unclaimed")
+        check_state(relaunched, "recover", "unclaimed", name=new_path.name)
         assert not (peer.profile / (claim["document"] + ".draft")).exists()
         assert checkpoint.read_bytes() == initial_checkpoint and backup.read_bytes() == initial
         results["save_as_discard"] = {"claimed_destination_refused": True, "failure_released_tentative": True,
                                        "transfer": transfer, "discarded": discarded,
-                                       "restart_pid": second.process.pid, "retained_preimage": digest(backup.read_bytes())}
+                                       "restart_pid": relaunched.process.pid, "retained_preimage": digest(backup.read_bytes())}
 
         fresh = source.with_name("Storage.md")
         fresh.write_bytes(initial)
         registry = root / "registry"
         registry.chmod(0o500)
         try:
-            check_state(second, "open", "unknown", name=fresh.name)
+            check_state(relaunched, "open", "unknown", name=fresh.name)
         finally:
             registry.chmod(0o700)
         occupied = marker_file(root, fresh.name)
         occupied.write_bytes(b"unrecognized")
         occupied.chmod(0o600)
-        check_state(second, "open", "unknown", name=fresh.name)
+        check_state(relaunched, "open", "unknown", name=fresh.name)
         assert occupied.read_bytes() == b"unrecognized"
         occupied.unlink()
         occupied.symlink_to(sentinel)
-        check_state(second, "open", "unknown", name=fresh.name)
+        check_state(relaunched, "open", "unknown", name=fresh.name)
         assert occupied.is_symlink()
         occupied.unlink()
         interrupted = stack.enter_context(Actor(root, "interrupted"))
         interrupted.send("open", name=fresh.name, interrupt=True)
         assert interrupted.process.wait(3) == 71
         assert len(list(registry.glob(".stage-*"))) == 1
-        observe(second, fresh.name, "unclaimed")
-        check_state(second, "open", "claimed", name=fresh.name)
-        check_state(second, "discard", "discarded")
+        observe(relaunched, fresh.name, "unclaimed")
+        check_state(relaunched, "open", "claimed", name=fresh.name)
+        check_state(relaunched, "discard", "discarded")
         assert sentinel.read_bytes() == b"Unrelated synthetic sentinel\n"
         results["storage"] = {"real_denied_marker_create": True, "occupied_record_preserved": True,
                               "symlink_survived": True, "interrupted_before_publish": True,
