@@ -1,5 +1,5 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
-import { foldedRanges } from '@codemirror/language'
+import { foldEffect, foldedRanges } from '@codemirror/language'
 import { EditorView as CMView } from '@codemirror/view'
 import { SearchQuery, setSearchQuery, findNext, openSearchPanel } from '@codemirror/search'
 import { createRef } from 'react'
@@ -563,6 +563,72 @@ describe('document fidelity with real editors', () => {
       await wysiwyg(ref)
       expect(editor.state.doc).toBe(renderedDoc)
       expect(ref.current!.getMarkdown()).toBe(source)
+    } finally {
+      unmount()
+      useAppStore.setState({ config: prior })
+    }
+  })
+
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('paints C-family root and container fences without mutating %s document state', async (_name, newline) => {
+    const { redoDepth, undoDepth } = await import('@codemirror/commands')
+    const prior = useAppStore.getState().config
+    useAppStore.getState().updateConfig({ syntaxHighlighting: true, detectUnlabeledCodeFences: true, collapseSource: false })
+    const source = [
+      'Café 🧪  ', 'Hard-break continuation', '',
+      '```', '#include <stdio.h>', '_Static_assert(sizeof(int) >= 2, "C");',
+      'int main(void) { puts("café"); return 0; }', '```', '',
+      '- List fence', '', '  ```', '  #include <stddef.h>',
+      '  void clear_values(size_t count, int *restrict values) {',
+      '      for (size_t i = 0; i < count; ++i) values[i] = 0;',
+      '  }', '  ```', '',
+      '> ```', '> #include <iostream>', '> #include <vector>', '> int main() {',
+      '>     std::vector<int> values{1, 2};', '>     std::cout << values.front();', '> }', '> ```', '',
+      '```c++', 'constexpr int explicit_value = 4;', '```', '',
+      'Tail to fold', 'Last line.',
+    ].join(newline)
+    const { ref, editor, container, unmount } = await mount(source)
+    const spans = (selector: string) => [...container.querySelectorAll(`${selector} .hljs-keyword, ${selector} .hljs-built_in`)]
+      .map(element => element.textContent)
+    const markers = ['_Static_assert', 'restrict', 'front', 'constexpr']
+    const markerPresence = (selector: string) => {
+      const actual = spans(selector)
+      return markers.map(marker => actual.includes(marker))
+    }
+    try {
+      expect(markerPresence('.tiptap')).toEqual([true, true, true, true])
+      await markdown(ref)
+      const cm = ref.current!.getEditorView()!
+      await waitFor(() => {
+        expect(markerPresence('.cm-content')).toEqual([true, true, true, true])
+        expect(markerPresence('.markwriter-preview')).toEqual([true, true, true, true])
+      })
+      act(() => {
+        cm.dispatch({ changes: { from: 0, insert: 'Edit: ' } })
+        ref.current!.undo()
+        cm.dispatch({ selection: { anchor: 0, head: 4 },
+          effects: foldEffect.of({ from: cm.state.doc.line(cm.state.doc.lines - 1).to, to: cm.state.doc.length }) })
+      })
+      const selected = cm.state.selection
+      const folds = foldedRanges(cm.state)
+      expect(folds.size).toBe(1)
+      expect(redoDepth(cm.state)).toBe(1)
+      const model = editor.state.doc
+      const owner = useAppStore.getState().currentDocument!
+      expect(owner).toMatchObject({ content: source, isDirty: false })
+
+      const surfaces = ['.tiptap', '.cm-content', '.markwriter-preview']
+      act(() => useAppStore.getState().updateConfig({ detectUnlabeledCodeFences: false }))
+      await waitFor(() => surfaces.forEach(surface => expect(markerPresence(surface)).toEqual([false, false, false, true])))
+      act(() => useAppStore.getState().updateConfig({ syntaxHighlighting: false, detectUnlabeledCodeFences: true }))
+      await waitFor(() => surfaces.forEach(surface => expect(markerPresence(surface)).toEqual([false, false, false, false])))
+      expect(cm.state.selection.eq(selected)).toBe(true)
+      expect(foldedRanges(cm.state)).toBe(folds)
+      expect(undoDepth(cm.state)).toBe(0)
+      expect(redoDepth(cm.state)).toBe(1)
+      await wysiwyg(ref)
+      expect(editor.state.doc).toBe(model)
+      expect(ref.current!.getMarkdown()).toBe(source)
+      expect(useAppStore.getState().currentDocument).toMatchObject({ id: owner.id, revision: owner.revision, isDirty: false, content: source })
     } finally {
       unmount()
       useAppStore.setState({ config: prior })

@@ -22,6 +22,20 @@ it('maps native Preview endpoints through exact segments and explicit atom fallb
   expect(previewPoint(root, map, document.body, 0, 1)).toBeNull()
 })
 
+it('keeps exact CRLF navigation through a detected C++ span and a separate fence block fallback', () => {
+  const source = [
+    '```', '#include <iostream>', '#include <vector>', 'int main() {', '  std::vector<int> values{1, 2};',
+    '  std::cout << values.front();', '}', '```',
+  ].join('\r\n')
+  const map = renderMappedMarkdown(source, { documentId: 'A', revision: 1, generation: 1 })
+  const root = document.createElement('div')
+  root.innerHTML = map.html
+  const member = [...root.querySelectorAll('.hljs-built_in')].find(element => element.textContent === 'front')!
+  expect(member).toBeDefined()
+  expect(previewPoint(root, map, member.firstChild!, 2, 1)).toEqual({ position: source.indexOf('front') + 2, exact: true })
+  expect(previewPoint(root, map, root.querySelector('pre')!, 0, 1)).toEqual({ position: 0, exact: false })
+})
+
 it.each([false, true])('keeps exact source correspondence through nested syntax spans (caret: %s)', caret => {
   const source = "```js\nconst face = '😀';\n```"
   const codeFrom = source.indexOf('const'), codeTo = source.indexOf(';') + 1
