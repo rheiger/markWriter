@@ -1384,14 +1384,14 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
         return value?["config"] as? [String: Any] ?? [:]
     }
-    func verifyWorkspace(_ running: MacOSAppDriver, profile: URL, dirty: Bool) throws {
+    func verifyWorkspace(_ running: MacOSAppDriver, profile: URL, draft: String) throws {
         _ = try running.wait("exact mixed workspace draft and saved baseline") {
             guard let bytes = try? Data(contentsOf: profile.appendingPathComponent("workspace.json")),
                   let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                   let documents = value["documents"] as? [[String: Any]] else { return nil as Bool? }
             return documents.contains {
-                $0["path"] as? String == filePath && $0["isDirty"] as? Bool == dirty &&
-                    $0["content"] as? String == (dirty ? edited : original) && $0["savedContent"] as? String == original
+                $0["path"] as? String == filePath && $0["isDirty"] as? Bool == (draft != original) &&
+                    $0["content"] as? String == draft && $0["savedContent"] as? String == original
             } ? true : nil
         }
         try macOSAppRequire(Data(contentsOf: file) == Data(original.utf8), "The original mixed-fence file changed before Save")
@@ -1404,7 +1404,17 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
             throw MacOSAppAcceptanceError("Export lost the mixed-fence case \(id)")
         }
         let code = String(html[range])
-        return (code.contains("class=\"hljs-"), code.replacingOccurrences(of: "</?span(?: [^>]*)?>", with: "", options: .regularExpression))
+        var text = code.replacingOccurrences(of: "</?span(?: [^>]*)?>", with: "", options: .regularExpression)
+        for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&amp;", "&")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        let fence = try NSRegularExpression(pattern: "(?m)^## " + id + "\n\n```[^\n]*\n([\\s\\S]*?)^```$")
+        guard let fixtureMatch = fence.firstMatch(in: fixture, range: NSRange(fixture.startIndex..., in: fixture)),
+              let fixtureRange = Range(fixtureMatch.range(at: 1), in: fixture) else {
+            throw MacOSAppAcceptanceError("The source fixture lost code for \(id)")
+        }
+        try macOSAppRequire(text == fixture[fixtureRange], "Export changed fixture code for \(id)")
+        return (code.contains("class=\"hljs-"), text)
     }
     func export(_ running: MacOSAppDriver, phase: String, automatic: Bool) throws -> (digest: String, text: [String]) {
         let output = try running.exportHTML()
@@ -1424,7 +1434,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     driver = running
     try running.launch(executable, logFilename: "mixed-fence-candidate.log")
     try running.open(file)
-    try verifyWorkspace(running, profile: profile, dirty: false)
+    try verifyWorkspace(running, profile: profile, draft: original)
     try macOSAppRequire(config(profile)[preference] == nil, "The initial test profile is expected to predate the new preference")
     try running.setMixedFenceSetting(label, from: true, action: "Cancel")
     for mode in ["WYSIWYG", "Preview", "Split"] { try running.verifyMixedFenceView(mode, containing: title) }
@@ -1437,7 +1447,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try macOSAppRequire(enabled.text == disabled.text, "Highlighting changed exported code text")
     try running.saveAndVerify(file, equals: Data(original.utf8))
     try running.replaceBackupIntroduction(title, with: editedTitle)
-    try verifyWorkspace(running, profile: profile, dirty: true)
+    try verifyWorkspace(running, profile: profile, draft: edited)
     running.stopAfterRecoverySnapshot()
 
     // Run both versions on the same trial copy and keep the original candidate profile available.
@@ -1447,7 +1457,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     driver = older
     try older.launch(baselineExecutable, usingExistingProfile: trial, logFilename: "mixed-fence-v2283.log")
     try older.verifyMixedFenceView("Split", containing: editedTitle)
-    try verifyWorkspace(older, profile: trial, dirty: true)
+    let checkedTitle = "Verified " + editedTitle
+    try older.replaceBackupIntroduction(editedTitle, with: checkedTitle)
+    try verifyWorkspace(older, profile: trial, draft: edited.replacingOccurrences(of: editedTitle, with: checkedTitle))
+    try older.menu("Edit", "Undo")
+    try verifyWorkspace(older, profile: trial, draft: edited)
     try older.setMixedFenceSetting("Wrap source lines", from: true, action: "Apply")
     _ = try older.wait("v2.28.3 writes the adjusted supported preference") {
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
@@ -1459,7 +1473,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     driver = returned
     try returned.launch(executable, usingExistingProfile: trial, logFilename: "mixed-fence-return.log")
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
-    try verifyWorkspace(returned, profile: trial, dirty: true)
+    try verifyWorkspace(returned, profile: trial, draft: edited)
     try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
     try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
     try returned.saveAndVerify(file, equals: Data(edited.utf8))

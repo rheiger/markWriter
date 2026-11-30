@@ -16,7 +16,7 @@ resumes. Quit the previous version before returning to 2.29.3, and review any
 external-change warnings for documents changed during the downgrade.
 
 The **Detect language in unlabeled code fences** setting is available in 2.29.
-Profiles from 2.28.3 start with detection enabled. During a rollback, 2.28.3
+Profiles without the setting default to enabled. During a rollback, 2.28.3
 uses its original automatic-highlighting behavior. Check the detection setting
 in **Settings** when you return to 2.29, especially if you restored a different
 profile copy. The syntax highlighting switch controls highlighting as a whole.

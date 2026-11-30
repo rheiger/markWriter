@@ -18,6 +18,12 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
   const explicit = ordered.findIndex(entry => entry.label && entry.expected === 'python')
   assert.ok(late >= 4 && explicit >= 0, 'Mixed acceptance requires the late Dockerfile and an explicit Python control')
   const ids = [ordered[late].id, ordered[explicit].id]
+  const expectedText = ids.map(id => {
+    const section = fixture.split(`\n## ${id}\n`)[1]
+    const block = section?.match(/^\n```[^\n]*\n([\s\S]*?)\n```\n/)
+    assert.ok(block, `Missing fixture code for ${id}`)
+    return block[1]
+  })
   const input = fixture.replaceAll('\n', '\r\n')
   const file = join(dir, 'mixed-fences-crlf.md')
   await writeFile(file, input)
@@ -35,7 +41,7 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
   const verifyMode = async (markdown, expected) => {
     await mode(markdown)
     const selector = markdown ? '.markwriter-preview' : '.tiptap'
-    return await wait(async () => {
+    const observed = await wait(async () => {
       const result = await run(`const root = document.querySelector('[data-active=true] ' + arguments[0]);
         return arguments[1].map(id => {
           const heading = [...(root?.querySelectorAll('h2') ?? [])].find(heading => heading.textContent === id);
@@ -44,6 +50,7 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
         });`, selector, ids)
       return result.every((entry, index) => entry?.colored === expected[index]) && result
     }, `${selector} late automatic and explicit highlighting: ${expected.join(', ')}`)
+    assert.deepEqual(observed.map(({ text }) => text), expectedText, `${selector} preserves fixture code`)
   }
   const verifySource = async (code, expected) => {
     const line = code.split('\n').find(text => text.trim())
@@ -58,7 +65,7 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
       scroller.scrollTop = next;
       return false;`, line.trim(), expected), `CodeMirror late fence highlighting is ${expected}`)
   }
-  const verifyExport = async (phase, expected, blocks) => {
+  const verifyExport = async (phase, expected) => {
     const destination = join(dir, `mixed-fences-${phase}.html`)
     await exportHtml(destination)
     const html = await wait(() => readFile(destination, 'utf8').catch(() => null), `offline HTML export (${phase})`)
@@ -69,9 +76,9 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
           const node = heading?.nextElementSibling?.querySelector('code');
           return node ? { text: node.textContent.replace(/\\n$/, ''), colored: !!node.querySelector('[class*=hljs-]') } : null;
         }) };`, html, ids)
-    assert.deepEqual(rendered.blocks, blocks.map(({ text }, index) => ({ text, colored: expected[index] })))
+    assert.deepEqual(rendered.blocks, expectedText.map((text, index) => ({ text, colored: expected[index] })))
     assert.equal(rendered.scripts, 0)
-    assert.ok(rendered.links.some(link => /^https:\/\//.test(link)), 'Exported Markdown hyperlink remains active')
+    assert.ok(rendered.links.includes('https://example.com/'), 'Exported Markdown hyperlink retains its destination')
     await writeFile(join(artifacts, `mixed-fence-${phase}.html`), html)
     return hash(html)
   }
@@ -81,19 +88,19 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
   await openSettings(true)
   await click(control)
   await finishSettings('Cancel')
-  const enabled = await verifyMode(true, [true, true])
-  await verifySource(enabled[0].text, true)
-  assert.deepEqual(await verifyMode(false, [true, true]), enabled)
-  const enabledExport = await verifyExport('enabled', [true, true], enabled)
+  await verifyMode(true, [true, true])
+  await verifySource(expectedText[0], true)
+  await verifyMode(false, [true, true])
+  const enabledExport = await verifyExport('enabled', [true, true])
 
   await openSettings(true)
   await click(control)
   await finishSettings('Apply')
   await wait(async () => (await preferences())[preference] === false, 'detection disabled in the native profile')
   await verifyMode(true, [false, true])
-  await verifySource(enabled[0].text, false)
+  await verifySource(expectedText[0], false)
   await verifyMode(false, [false, true])
-  const disabledExport = await verifyExport('disabled', [false, true], enabled)
+  const disabledExport = await verifyExport('disabled', [false, true])
   await syntaxHighlighting(false, 'toolbar')
   await verifyMode(true, [false, false])
   await verifyMode(false, [false, false])
