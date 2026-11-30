@@ -84,6 +84,7 @@ throw 'No normal Open/Save confirmation button'
 
 } catch {
  $dialogFailure=$_
+ $evidenceDirectory = if ($env:MARKWRITER_PACKAGE_DIALOG_EVIDENCE) { $env:MARKWRITER_PACKAGE_DIALOG_EVIDENCE } else { 'package-acceptance-results' }
  try {
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
@@ -92,12 +93,12 @@ throw 'No normal Open/Save confirmation button'
   $graphics=[System.Drawing.Graphics]::FromImage($capture)
   try {
    $graphics.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bounds.Size)
-   $capture.Save((Join-Path (Get-Location) 'package-acceptance-results/os-dialog-failure.png'))
+   $capture.Save((Join-Path (Resolve-Path -LiteralPath $evidenceDirectory).Path 'os-dialog-failure.png'))
   } finally {$graphics.Dispose();$capture.Dispose()}
   if($dialog){
    $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 300 | ForEach-Object {
     @{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;class=$_.Current.ClassName;pid=$_.Current.ProcessId;offscreen=$_.Current.IsOffscreen}
-   } | ConvertTo-Json -Depth 4 | Set-Content package-acceptance-results/native-dialog-tree.json
+   } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidenceDirectory 'native-dialog-tree.json')
   }
  } catch {Write-Warning ('Native diagnostic capture failed: '+$_)}
  throw $dialogFailure

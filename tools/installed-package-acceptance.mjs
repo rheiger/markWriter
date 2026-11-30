@@ -7,6 +7,7 @@ import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
 import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
 import { verifyInstalledMixedFences } from './mixed-fence-installed-acceptance.mjs'
+import { exerciseProfileRollback, profileRollbackPhases } from './profile-rollback-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
 import { sqlHighlightFixture } from './sql-highlight-fixtures.mjs'
 import { workflowSchema } from './fixtures/sql-import/workflow-schema.mjs'
@@ -19,11 +20,19 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-const root=resolve(import.meta.dirname,'..'), artifacts=join(root,'package-acceptance-results')
+const root=resolve(import.meta.dirname,'..')
+const rollbackPhase = process.argv[2] === '--profile-rollback' ? process.argv[3] : undefined
+if (process.argv.length > 2) {
+ assert.ok(profileRollbackPhases.includes(rollbackPhase) && process.argv.length === 4 && process.env.MARKWRITER_ROLLBACK_WORKSPACE &&
+   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
+ 'Profile rollback requires a dedicated workspace on a disposable hosted runner')
+}
+const artifacts = join(root, 'package-acceptance-results', ...(rollbackPhase ? ['profile-rollback'] : []))
+const diagnostics = rollbackPhase ? join(artifacts, rollbackPhase) : artifacts
 const fixture=await mkdtemp(join(tmpdir(),'markwriter-installed-'))
 const profile=process.env.MARKWRITER_PROFILE_DIR
 assert.ok(profile && resolve(profile)===profile,'Explicit isolated production profile required')
-await mkdir(artifacts,{recursive:true}); await mkdir(profile,{recursive:true})
+await mkdir(diagnostics,{recursive:true}); await mkdir(profile,{recursive:true})
 const binary=process.env.MARKWRITER_BINARY; assert.ok(binary,'Installed binary path required')
 const source='# Installed package\n\nA paragraph with **same** and a [link](https://example.invalid).\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph {rankdir=LR; a [label=" a ",shape=box]; a -> b}\n```\n\n~~~~graphviz\ndigraph { offline -> ready }\n~~~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n'
 const original=join(fixture,'original.md'), saved=join(fixture,'saved.md'), exported=join(fixture,'export.html')
@@ -48,7 +57,10 @@ async function newDocument(){
  await menu('File','New')
  await wait(()=>run('const id=document.querySelector("[data-active=true]")?.getAttribute("data-document-id");return !!id&&id!==arguments[0]',previous),'new native document visible before editor interaction')
 }
-async function dialog(path){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path]:[join(root,'tools/package-dialog-linux.sh'),path],{stdio:['ignore','pipe','pipe']});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
+async function dialog(path){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path]:[join(root,'tools/package-dialog-linux.sh'),path],{stdio:['ignore','pipe','pipe'],env:rollbackPhase?{...process.env,MARKWRITER_PACKAGE_DIALOG_EVIDENCE:diagnostics}:process.env});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
+const typeNativeKey = value => request('POST', `/session/${session}/actions`, { actions: [{
+  type: 'key', id: 'mixed-fence-typing', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }],
+}] })
 async function mode(markdown){
  // A new tab's editor commits before its passive mode notification updates the
  // shared toolbar. Observe both surfaces settled before deciding to toggle.
@@ -269,8 +281,7 @@ const backups = includesBackupQualification(version) ? createInstalledBackupExer
 const cases=[]
 const alpha3CodeCases=[],alpha3Themes=[]
 let actualWebviewPaths=[],workerPolicy
-try{
- await wait(async()=>(await request('GET','/status')).ready,'driver');await launch()
+async function verifyInstalledPackage(){
  await verifyDesktopViewControls(); cases.push('View menu compares CRLF saved/current Markdown in side-by-side and full unified layouts'); cases.push('dirty Source, read-only Preview and Split focus, maximize/restore, fullscreen menu and F11, and byte-exact Undo')
  await verifyViewport(true); await verifyViewport(false); cases.push('first Open at top and closed-tab viewport restored')
  await verifyWrappedSourceViewport(); cases.push('wrapped Markdown source reopens within the same logical line')
@@ -377,9 +388,7 @@ try{
    close: closeCurrentDocument, mode, menu, click, run, wait, syntaxHighlighting, restart: restartOwnedApplication,
    saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
    exportHtml: async path => { await menu('File', 'Export as HTML...'); await dialog(path) },
-   type: value => request('POST', `/session/${session}/actions`, { actions: [{ type: 'key', id: 'mixed-fence-typing', actions: [
-     { type: 'keyDown', value }, { type: 'keyUp', value },
-   ] }] }),
+   type: typeNativeKey,
  }))
  for(const markdown of [true,false]){
    const observations=[]
@@ -464,5 +473,15 @@ try{
  await writeFile(join(artifacts,'technical-writing-evidence.json'),JSON.stringify(technical,null,2))
  await writeFile(join(artifacts,'result.json'),JSON.stringify({passed:true,platform:process.platform,arch:process.arch,binary,version,source:process.env.GITHUB_SHA??null,profile,cases,alpha3CodeCases,alpha3Themes,actualWebviewPaths,workerPolicy,recoverySource:recovery.content,os:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},null,2))
  console.log('Installed package accepted:',cases.length,'cases')
-}catch(error){if(session){const alert=await request('GET',`/session/${session}/alert/text`).catch(()=>null);if(alert)await writeFile(join(artifacts,'native-alert.json'),JSON.stringify({alert},null,2));const html=await request('GET',`/session/${session}/source`).catch(()=>null);if(html)await writeFile(join(artifacts,'failure.html'),html);const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(artifacts,'failure.png'),Buffer.from(shot,'base64'))}throw error}
-finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(artifacts,'driver.log'),log)}
+}
+try{
+ await wait(async()=>(await request('GET','/status')).ready,'driver');await launch()
+ if (rollbackPhase) {
+  await exerciseProfileRollback({
+   phase: rollbackPhase, state: process.env.MARKWRITER_ROLLBACK_WORKSPACE, profile, artifacts, binary,
+   candidateVersion: version, menu, click, run, wait, mode, open: openDocument, dialog, type: typeNativeKey,
+   stop: () => stopOwnedApplication(driver.pid, binary),
+  })
+ } else await verifyInstalledPackage()
+}catch(error){if(session){const alert=await request('GET',`/session/${session}/alert/text`).catch(()=>null);if(alert)await writeFile(join(diagnostics,'native-alert.json'),JSON.stringify({alert},null,2));const html=await request('GET',`/session/${session}/source`).catch(()=>null);if(html)await writeFile(join(diagnostics,'failure.html'),html);const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(diagnostics,'failure.png'),Buffer.from(shot,'base64'))}throw error}
+finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(diagnostics,'driver.log'),log)}

@@ -3,7 +3,7 @@ set -euo pipefail
 # Exercise GTK's real path entry, never an app-side explicit-path command.
 package_dialog_path=$1
 package_dialog_capture() {
-  scrot --overwrite "package-acceptance-results/os-dialog-$1.png" || true
+  scrot --overwrite "${MARKWRITER_PACKAGE_DIALOG_EVIDENCE:-package-acceptance-results}/os-dialog-$1.png" || true
   xdotool getwindowfocus getwindowname || true
 }
 trap 'package_dialog_capture failure' ERR
