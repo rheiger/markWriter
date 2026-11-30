@@ -29,9 +29,12 @@ receipt identifies its exact source. From the examples checkout, prepare
 the exact release baseline and run the shared highlighter against it.
 
 ```sh
+if ! git cat-file -e 'refs/tags/v2.29.3^{commit}' 2>/dev/null; then
+  git fetch origin tag v2.29.3
+fi
 baseline=$(mktemp -d)
 receipts=$(mktemp -d)
-git worktree add --detach "$baseline" v2.29.3
+git worktree add --detach "$baseline" refs/tags/v2.29.3
 (cd "$baseline/frontend" && npm ci)
 node tools/c-family-fence-classification.mjs --target "$baseline" \
   --expect baseline --bench > "$receipts/baseline.json"
