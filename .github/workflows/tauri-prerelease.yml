@@ -100,7 +100,7 @@ jobs:
         run: |
           $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $installer = "src-tauri/target/release/bundle/nsis/MarkWriter_${version}_x64-setup.exe"
-          & $env:MARKWRITER_GSUDO --integrity Medium node tools/package-licenses.mjs $installer (Split-Path -Parent $env:MARKWRITER_BINARY)
+          & $env:MARKWRITER_GSUDO --integrity Medium node tools/package-licenses.mjs $installer
           exit $LASTEXITCODE
       - name: Exercise the packaged Explorer preview at ordinary user privilege
         if: runner.os == 'Windows'

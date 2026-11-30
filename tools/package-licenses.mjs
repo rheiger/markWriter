@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
@@ -80,7 +80,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     win32: 'windows-x64',
     linux: 'ubuntu-26.04-x64',
   }[process.platform]
-  assert.ok(platform && installer && installed, 'Supply installer path and installed root')
+  const installedBinary = process.env.MARKWRITER_BINARY
+  const installedRoot = installed ?? (platform === 'windows-x64' && installedBinary && dirname(installedBinary))
+  assert.ok(platform && installer && installedRoot, 'Supply installer path and installed root')
   const packagePath = resolve(installer)
   const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
   const source = process.env.GITHUB_SHA ?? command('git', ['rev-parse', 'HEAD'])
@@ -92,10 +94,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.ok(mounted, 'Supply the read-only final DMG mount')
     await verifyLicenseFiles(resolve(mounted), receipt.files)
   } else if (platform === 'ubuntu-26.04-x64') {
-    assert.equal(resolve(installed), '/', 'Expected ordinary Ubuntu installation')
+    assert.equal(resolve(installedRoot), '/', 'Expected ordinary Ubuntu installation')
     await verifyDebianPackage(packagePath, version, receipt.files)
   }
-  await verifyLicenseFiles(resolve(installed), receipt.files)
+  await verifyLicenseFiles(resolve(installedRoot), receipt.files)
 
   const directory = join(root, 'package-acceptance-results')
   await mkdir(directory, { recursive: true })
