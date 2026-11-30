@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { arch, cpus, platform, release } from 'node:os'
@@ -14,12 +15,16 @@ const baselineMiss = 'late-dockerfile'
 const warmRuns = 25
 const digest = source => createHash('sha256').update(source).digest('hex')
 
-function codeCases(parser, source, expectations) {
+export function codeCases(parser, source, expectations) {
   const cases = []
   const tokens = parser.parse(source, {})
+  const containers = []
   let id
   for (const [index, token] of tokens.entries()) {
     if (token.type === 'heading_open' && token.tag === 'h2') id = tokens[index + 1].content
+    if (token.type === 'list_item_open') containers.push('list')
+    if (token.type === 'blockquote_open') containers.push('quote')
+    if (token.type === 'list_item_close' || token.type === 'blockquote_close') containers.pop()
     if (token.type !== 'fence' && token.type !== 'code_block') continue
     const expected = expectations[cases.length]
     assert.equal(id, expected?.id, 'Each case needs its own heading and ordered expectation')
@@ -27,6 +32,7 @@ function codeCases(parser, source, expectations) {
     const kind = token.type === 'code_block' ? 'indented' : token.info.trim() === 'mermaid' ? 'specialized' : 'fence'
     assert.equal(label, expected.label, id)
     assert.equal(kind, expected.kind, id)
+    if (expected.container) assert.equal(containers.at(-1) ?? 'root', expected.container, id)
     cases.push({ ...expected, code: token.content, info: token.info })
     id = undefined
   }
@@ -34,7 +40,7 @@ function codeCases(parser, source, expectations) {
   return cases
 }
 
-function classify(createCodeHighlighter, cases, enabled = true, detect = true) {
+export function classify(createCodeHighlighter, cases, enabled = true, detect = true) {
   const highlight = createCodeHighlighter(enabled, 'rendered', detect)
   return cases.map(({ id, kind, code, info }) => {
     if (kind === 'specialized') return { id, grammar: null, spans: 0, excludedLabel: info }
@@ -81,7 +87,7 @@ function benchmarkInputs(fixtureSource, expectations) {
   }
 }
 
-async function withHighlighter(frontend, use) {
+export async function withHighlighter(frontend, use) {
   const require = createRequire(join(frontend, 'package.json'))
   const MarkdownIt = require('markdown-it')
   const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)
@@ -189,4 +195,4 @@ async function main() {
   console.log(JSON.stringify({ sourceCommit, frontendDirty, expectation: values.expect, inputs, host, ...results }, null, 2))
 }
 
-await main()
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) await main()

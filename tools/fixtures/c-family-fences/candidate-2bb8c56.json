@@ -1,0 +1,294 @@
+{
+  "sourceCommit": "2bb8c56275b0a024cd4ea2ad3af2c0a3713cd3b1",
+  "frontendDirty": false,
+  "expectation": "candidate",
+  "host": {
+    "platform": "darwin",
+    "release": "27.3.0",
+    "arch": "arm64",
+    "cpu": "Apple M5",
+    "node": "v24.22.3",
+    "npm": "11.19.1",
+    "packages": {
+      "markdown-it": "15.0.3",
+      "vite": "8.3.6",
+      "lowlight": "3.3.0",
+      "highlight.js": "11.11.1"
+    }
+  },
+  "corpora": {
+    "tuning": {
+      "inputs": {
+        "lf": {
+          "filename": "tuning-lf.md",
+          "bytes": 2087,
+          "sha256": "9fa7b21ed270a55a5defa19ec40fa75d1fdb15c3267138dbdc5ad81f60e6aa68"
+        },
+        "crlf": {
+          "filename": "tuning-crlf.md",
+          "bytes": 2226,
+          "sha256": "2feef8ff340b7f6349ba0dbbf35eae99d1e789f1587dd8f115025af85cd9ff60"
+        }
+      },
+      "expectationsSha256": "7ea60f372506f5b902c91bcf4d79f67a37b67af3fd120792708d7d029fc3c2f3",
+      "cases": [
+        {
+          "id": "c-stdio",
+          "kind": "fence",
+          "label": null,
+          "expected": "c",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "root",
+          "grammar": "c",
+          "spans": 27,
+          "disposition": "correct"
+        },
+        {
+          "id": "cpp-standard-library",
+          "kind": "fence",
+          "label": null,
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "root",
+          "grammar": "cpp",
+          "spans": 22,
+          "disposition": "correct"
+        },
+        {
+          "id": "cpp-template",
+          "kind": "fence",
+          "label": null,
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "existing-positive",
+          "container": "root",
+          "grammar": "cpp",
+          "spans": 10,
+          "disposition": "correct"
+        },
+        {
+          "id": "shared-function",
+          "kind": "fence",
+          "label": null,
+          "expected": null,
+          "plainAllowed": false,
+          "category": "ambiguous",
+          "container": "root",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "plain-fallback"
+        },
+        {
+          "id": "short-expression",
+          "kind": "fence",
+          "label": null,
+          "expected": null,
+          "plainAllowed": false,
+          "category": "ambiguous",
+          "container": "root",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "plain-fallback"
+        },
+        {
+          "id": "list-c-stdio",
+          "kind": "fence",
+          "label": null,
+          "expected": "c",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "list",
+          "grammar": "c",
+          "spans": 22,
+          "disposition": "correct"
+        },
+        {
+          "id": "quote-cpp-standard-library",
+          "kind": "fence",
+          "label": null,
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "quote",
+          "grammar": "cpp",
+          "spans": 18,
+          "disposition": "correct"
+        },
+        {
+          "id": "explicit-c",
+          "kind": "fence",
+          "label": "c",
+          "expected": "c",
+          "plainAllowed": false,
+          "category": "explicit",
+          "container": "root",
+          "grammar": "c",
+          "spans": 8,
+          "disposition": "explicit-correct"
+        },
+        {
+          "id": "explicit-cpp",
+          "kind": "fence",
+          "label": "cpp",
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "explicit",
+          "container": "root",
+          "grammar": "cpp",
+          "spans": 10,
+          "disposition": "explicit-correct"
+        },
+        {
+          "id": "alias-c-plus-plus",
+          "kind": "fence",
+          "label": "c++",
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "alias",
+          "container": "root",
+          "grammar": "cpp",
+          "spans": 10,
+          "disposition": "explicit-correct"
+        },
+        {
+          "id": "explicit-text",
+          "kind": "fence",
+          "label": "text",
+          "expected": null,
+          "plainAllowed": false,
+          "category": "plain-label",
+          "container": "root",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "explicit-plain"
+        },
+        {
+          "id": "unknown-label",
+          "kind": "fence",
+          "label": "unbundled-language",
+          "expected": null,
+          "plainAllowed": false,
+          "category": "unknown-label",
+          "container": "root",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "explicit-plain"
+        }
+      ],
+      "timing": {
+        "firstPassMs": 62.921,
+        "sampleCount": 25,
+        "warm": {
+          "medianMs": 0.013,
+          "p95Ms": 0.042
+        },
+        "changed": {
+          "medianMs": 0.778,
+          "p95Ms": 1.534
+        }
+      }
+    },
+    "evaluation": {
+      "inputs": {
+        "lf": {
+          "filename": "evaluation-lf.md",
+          "bytes": 971,
+          "sha256": "40c9742334eae4e758f0be6b01986e859e44084e825ff22cb5d762964a05e7d5"
+        },
+        "crlf": {
+          "filename": "evaluation-crlf.md",
+          "bytes": 1034,
+          "sha256": "58208b99ae13bce267c2f0d31fa5f124003bb01b016c24fb08e65d426e85783d"
+        }
+      },
+      "expectationsSha256": "ab81837c3e0b190aa45efb300f4017e0558e6a85f7cc07bf840771018eb10b68",
+      "cases": [
+        {
+          "id": "evaluation-c",
+          "kind": "fence",
+          "label": null,
+          "expected": "c",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "root",
+          "grammar": "c",
+          "spans": 19,
+          "disposition": "correct"
+        },
+        {
+          "id": "evaluation-cpp",
+          "kind": "fence",
+          "label": null,
+          "expected": "cpp",
+          "plainAllowed": false,
+          "category": "required-positive",
+          "container": "list",
+          "grammar": "cpp",
+          "spans": 15,
+          "disposition": "correct"
+        },
+        {
+          "id": "evaluation-shared-stdio",
+          "kind": "fence",
+          "label": null,
+          "expected": null,
+          "plainAllowed": false,
+          "category": "ambiguous",
+          "container": "quote",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "plain-fallback"
+        },
+        {
+          "id": "evaluation-shared-array",
+          "kind": "fence",
+          "label": null,
+          "expected": null,
+          "plainAllowed": false,
+          "category": "ambiguous",
+          "container": "root",
+          "grammar": "sql",
+          "spans": 22,
+          "disposition": "wrong"
+        },
+        {
+          "id": "evaluation-comment-and-string",
+          "kind": "fence",
+          "label": null,
+          "expected": null,
+          "plainAllowed": false,
+          "category": "ambiguous",
+          "container": "root",
+          "grammar": null,
+          "spans": 0,
+          "disposition": "plain-fallback"
+        }
+      ],
+      "timing": {
+        "firstPassMs": 13.066,
+        "sampleCount": 25,
+        "warm": {
+          "medianMs": 0.008,
+          "p95Ms": 0.018
+        },
+        "changed": {
+          "medianMs": 0.509,
+          "p95Ms": 1.008
+        }
+      }
+    }
+  },
+  "qualification": {
+    "passed": false,
+    "improvements": [
+      "c-stdio",
+      "cpp-standard-library",
+      "list-c-stdio"
+    ],
+    "failures": [
+      "evaluation-shared-array: unexpected grammar or spans"
+    ]
+  }
+}
