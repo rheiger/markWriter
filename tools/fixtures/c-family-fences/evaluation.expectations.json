@@ -1,0 +1,47 @@
+[
+  {
+    "id": "evaluation-c",
+    "kind": "fence",
+    "label": null,
+    "expected": "c",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "root"
+  },
+  {
+    "id": "evaluation-cpp",
+    "kind": "fence",
+    "label": null,
+    "expected": "cpp",
+    "plainAllowed": false,
+    "category": "required-positive",
+    "container": "list"
+  },
+  {
+    "id": "evaluation-shared-stdio",
+    "kind": "fence",
+    "label": null,
+    "expected": null,
+    "plainAllowed": false,
+    "category": "ambiguous",
+    "container": "quote"
+  },
+  {
+    "id": "evaluation-shared-array",
+    "kind": "fence",
+    "label": null,
+    "expected": null,
+    "plainAllowed": false,
+    "category": "ambiguous",
+    "container": "root"
+  },
+  {
+    "id": "evaluation-comment-and-string",
+    "kind": "fence",
+    "label": null,
+    "expected": null,
+    "plainAllowed": false,
+    "category": "ambiguous",
+    "container": "root"
+  }
+]

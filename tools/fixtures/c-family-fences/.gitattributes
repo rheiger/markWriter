@@ -1,0 +1,2 @@
+# Preserve the LF inputs and their intentional Markdown hard breaks.
+*.md text eol=lf whitespace=-blank-at-eol
