@@ -1,0 +1,57 @@
+name: PI 2.28 public v2.27.3 license audit
+on:
+  push:
+    branches: [codex/pi-228-package-licenses]
+    paths: [.github/workflows/pi228-baseline-license-audit.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and inspect the exact public installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'MarkWriter-2.27.3-windows-x64.exe'
+          Invoke-WebRequest 'https://github.com/rheiger/markWriter/releases/download/v2.27.3/MarkWriter-2.27.3-windows-x64.exe' -OutFile $file
+          $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne 'd26065ac1ed08ed5680d3299d127d4aa649ce2605fff253b973b04982a09fe64') { throw 'Public installer digest mismatch' }
+          Write-Output "installerSha256: $hash"
+          & "$env:ProgramFiles/7-Zip/7z.exe" l $file
+          if ($LASTEXITCODE) { throw 'Could not list NSIS entries' }
+          $dest = Join-Path $env:ProgramFiles 'MarkWriter'
+          if (Test-Path -LiteralPath $dest) { throw 'Expected a clean disposable host' }
+          $install = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw "Installation failed ($($install.ExitCode))" }
+          $binary = Join-Path $dest 'markwriter.exe'
+          $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '3fb3ad2a6015664f3a9be28a585c4efee7aa03ee70952db5ebf5158b13f9895a') { throw 'Installed executable digest mismatch' }
+          Write-Output "installedExecutableSha256: $hash"
+          Get-ChildItem -LiteralPath $dest -Recurse | Select-Object FullName,Length | Format-Table -AutoSize
+          $licenseFiles = @(Get-ChildItem -LiteralPath $dest -Recurse -File | Where-Object Name -Match '(?i)licen[cs]e|copyright|notice')
+          if ($licenseFiles.Count -ne 0) { throw 'Inspect unexpected license paths manually' }
+          Write-Output 'Standalone license/notice files in the default installation: 0'
+  ubuntu:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and install the exact public Debian package
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          deb=MarkWriter-2.27.3-ubuntu-26.04-x64.deb
+          curl --fail --silent --show-error --location "https://github.com/rheiger/markWriter/releases/download/v2.27.3/$deb" -o "$deb"
+          printf '%s  %s\n' 56258ad35037b4c699e072cc9573dd4fd47288c20947034f5d66b5843760b348 "$deb" | sha256sum --check
+          dpkg-deb --contents "$deb"
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends "./$deb"
+          dpkg-query -W -f='${Version}\n' mark-writer | grep -Fx '2.27.3'
+          printf '%s  %s\n' 925d0a5dfef033b7e5ab372f393d93a2712eda49ea0ff09ffad9f69352d11177 /usr/bin/markwriter | sha256sum --check
+          dpkg-query -L mark-writer
+          if dpkg-query -L mark-writer | grep -Ei 'licen[cs]e|copyright|notice'; then
+            echo 'Inspect unexpected license paths manually' >&2
+            exit 1
+          fi
+          echo 'Standalone license/notice files in the installed package: 0'
