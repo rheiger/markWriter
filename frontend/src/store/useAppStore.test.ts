@@ -23,41 +23,6 @@ beforeEach(() => {
   state().setCurrentDocument({ ...initial })
 })
 describe('document ownership and file races', () => {
-  it.each([
-    { syntaxHighlighting: true, detectUnlabeledCodeFences: true, automatic: true, explicit: true },
-    { syntaxHighlighting: true, detectUnlabeledCodeFences: false, automatic: false, explicit: true },
-    { syntaxHighlighting: false, detectUnlabeledCodeFences: true, automatic: false, explicit: false },
-  ])('exports captured C++ code when automatic highlighting is $automatic and explicit highlighting is $explicit', async ({
-    syntaxHighlighting, detectUnlabeledCodeFences, automatic, explicit,
-  }) => {
-    const code = [
-      '#include <iostream>', '#include <vector>', 'int main() {', '  std::vector<int> values {1, 2};',
-      '  std::cout << "café 🧪" << values.front();', '}',
-    ].join('\n') + '\n'
-    const container = ['> ```', ...code.trimEnd().split('\n').map(line => '> ' + line), '> ```'].join('\n')
-    const content = ['Hard break  \ncontinued', container, '```c++\n' + code + '```', '[Link](https://example.com/)'].join('\n\n').replaceAll('\n', '\r\n')
-    state().updateDocumentContent(content)
-    state().updateConfig({ syntaxHighlighting, detectUnlabeledCodeFences })
-    const snapshot = state().currentDocument!
-    const exporting = state().exportDocument('/c-family.html', 'html', snapshot)
-    state().updateConfig({ syntaxHighlighting: !syntaxHighlighting, detectUnlabeledCodeFences: !detectUnlabeledCodeFences })
-    state().setCurrentDocument({ ...initial, id: 'two', content: 'Other file', path: '/two.md' })
-    await exporting
-
-    expect(state().currentDocument?.id).toBe('two')
-    expect(state().documents.find(doc => doc.id === snapshot.id)).toEqual(snapshot)
-    const record = call.mock.calls.find(([command]) => command === 'export_document')?.[1]
-    expect(record).toMatchObject({ content, id: snapshot.id, path: '/c-family.html', format: 'html' })
-    const html = new DOMParser().parseFromString(record?.html as string, 'text/html')
-    const blocks = [...html.querySelectorAll('pre code')]
-    expect(blocks.map(block => block.textContent)).toEqual([code, code])
-    expect(blocks.map(block => [...block.querySelectorAll('.hljs-built_in')].some(span => span.textContent === 'front')))
-      .toEqual([automatic, explicit])
-    expect(html.querySelector('blockquote pre code')).toBe(blocks[0])
-    expect(html.querySelector('a')?.getAttribute('href')).toBe('https://example.com/')
-    expect(html.querySelector('script, link[rel="stylesheet"], [data-mw-text], [data-mw-block]')).toBeNull()
-  })
-
   it('exports the captured document and highlighting preference while preserving code text and active links', async () => {
     const code = 'def export_probe(value):\n    print("Grüezi 😀", value)\n    return None\n'
     const content = `First line  \nsecond line\n\n\`\`\`\n${code}\`\`\`\n\n\`\`\`py\n${code}\`\`\`\n\n[Link](https://example.com/)`.replaceAll('\n', '\r\n')

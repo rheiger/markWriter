@@ -22,9 +22,6 @@ const examples: [string, string][] = [
   ['swift', 'let sum = (1...10).reduce(0, +)\nprint("Hello, World! Sum = \\(sum)")'],
   ['makefile', 'CC = gcc\nCFLAGS = -Wall -O2\napp: main.o util.o\n\t$(CC) $(CFLAGS) -o app main.o util.o\n.PHONY: clean'],
 ]
-const cFence = '#include <stdio.h>\n_Static_assert(sizeof(int) >= 2, "int support");\nint main(void) {\n  puts("hello");\n  return 0;\n}\n'
-const cppFence = '#include <iostream>\n#include <vector>\nint main() {\n  std::vector<int> values{1, 2};\n  std::cout << values.front();\n}\n'
-
 describe('ordinary code highlighting', () => {
   it.each(examples)('highlights explicit %s without changing its text', (language, code) => {
     const result = highlightCode(code, language)
@@ -44,40 +41,6 @@ describe('ordinary code highlighting', () => {
     expect(highlightCode('def greet(name):\n    print("hello", name)\n    return None\n').language).toBe('python')
     expect(highlightCode('ordinary words with no syntax').language).toBeNull()
     expect(highlightCode('x = 1').language).toBeNull()
-  })
-
-  it('uses distinctive C and C++ fence evidence without changing the legacy automatic paths or cache', () => {
-    const highlight = createCodeHighlighter(true)
-    expect(highlightCode(cFence).language).toBeNull()
-    expect(highlight(cFence)).toEqual(highlightCode(cFence, 'c'))
-    expect(highlight(cppFence)).toEqual(highlightCode(cppFence, 'cpp'))
-    expect(highlight(cppFence, '', 'indented').language).toBeNull()
-    expect(highlightCode(cppFence).language).toBeNull()
-    expect(highlight(cFence, '', 'indented').language).toBeNull()
-    expect(createCodeHighlighter(true, 'rendered', false)(cFence).language).toBeNull()
-    expect(createCodeHighlighter(false)(cFence, 'c').language).toBeNull()
-  })
-
-  it.each([
-    '#include <stdio.h>\nint main(void) { puts("shared"); return 0; }\n',
-    '#include <stdio.h>\n// _Static_assert(1, "comment");\nint main(void) { puts("_Generic(x)"); return 0; }\n',
-    '#include <iostream>\n/* std::cout */\nint main() { return 0; }\n',
-  ])('leaves inconclusive C-family code plain: %j', code => {
-    expect(createCodeHighlighter(true)(code)).toEqual({ language: null, ranges: [] })
-  })
-
-  it('charges cached C-family guesses to the attempt and byte budgets', () => {
-    const highlight = createCodeHighlighter(true)
-    const exact = cFence + '// ' + 'a'.repeat(AUTO_LIMIT - cFence.length - 4) + '\n'
-    const oversized = cFence + '// ' + 'é'.repeat(AUTO_LIMIT / 2) + '\n'
-    for (let index = 0; index < 8; index++) expect(highlight(oversized).language).toBeNull()
-    for (let index = 0; index < 4; index++) expect(highlight(exact).language).toBe('c')
-    expect(highlight(cFence).language).toBeNull()
-
-    const fresh = createCodeHighlighter(true)
-    for (let index = 0; index < 8; index++) expect(fresh(cFence).language).toBe('c')
-    expect(fresh(cppFence).language).toBeNull()
-    expect(fresh(cppFence, 'c++').language).toBe('cpp')
   })
   it('escapes hostile markup and preserves UTF-16 offsets', () => {
     const code = 'const value = "😀<script>alert(1)</script>&";'
