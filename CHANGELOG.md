@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.28.3
+
+- Include offline copies of the project MIT license and applicable third-party notices in the three main installers. [#239](https://github.com/rheiger/markWriter/issues/239)
+- Index synthetic examples with expected results, Help references and isolated checks. [#244](https://github.com/rheiger/markWriter/issues/244)
+
+[Release notes](docs/releases/2.28.3.md) · [Installation, restoration and rollback](docs/install-2.28.3.md)
+
 ## 2.27.3
 
 - Keep up to ten byte-exact backup generations on modified explicit Saves. Backups are off by default. [#198](https://github.com/rheiger/markWriter/issues/198)

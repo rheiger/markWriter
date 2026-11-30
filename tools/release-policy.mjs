@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-// PI 2.27 requires its own explicit release authorization.
-export const releasePolicy = Object.freeze({ version: '2.27.3', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.27.3.md' })
+// PI 2.28 requires its own explicit release authorization.
+export const releasePolicy = Object.freeze({ version: '2.28.3', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.28.3.md' })
 
 export function draftReleaseArgs(version, names) {
   assert.equal(version, releasePolicy.version, 'Only the reviewed release version can be staged')
