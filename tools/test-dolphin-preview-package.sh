@@ -17,6 +17,9 @@ test ! -e "$plugin"
 sudo apt-get install --no-install-recommends -y "$archive"
 trap 'sudo apt-get remove -y markwriter-dolphin-preview' EXIT
 cmp "$plugin" "$test_root/extracted$plugin"
+copyright=/usr/share/doc/markwriter-dolphin-preview/copyright
+cmp "$root/LICENSE" "$test_root/extracted$copyright"
+cmp "$root/LICENSE" "$copyright"
 plugin_digest=$(sha256sum "$plugin" | cut -d ' ' -f 1)
 export XDG_CONFIG_HOME="$test_root/config" XDG_DATA_HOME="$test_root/data" XDG_CACHE_HOME="$test_root/cache"
 export MARKWRITER_DISPOSABLE=1 QT_QPA_PLATFORM=xcb XDG_CURRENT_DESKTOP=KDE
@@ -43,6 +46,7 @@ import { writeFileSync } from 'node:fs'
 const [path, baseline, assetSha256, installedSha256] = process.argv.slice(2)
 writeFileSync(path, JSON.stringify({ passed: true, baseline, assetSha256, installedSha256, cases: [
   'Installed KF6 KIO worker output matches the MarkWriter renderer',
+  'Packaged and installed copyright files match the complete project MIT license',
   'Dolphin omits the MarkWriter thumbnail when the provider is disabled',
   'Dolphin shows the matching MarkWriter thumbnail when the installed provider is enabled',
   'Uninstall removes the plugin and fresh Dolphin view has no MarkWriter thumbnail',

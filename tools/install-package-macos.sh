@@ -44,7 +44,9 @@ hdiutil verify "$package_dmg"
 
 mount_package "$package_dmg"
 test "$(readlink "$package_mount/Applications")" = /Applications
+codesign --verify --deep --strict "$package_mount/MarkWriter.app"
 ditto "$package_mount/MarkWriter.app" "$package_install/MarkWriter.app"
+node tools/package-licenses.mjs "$package_dmg" "$package_install" "$package_mount"
 unmount_package
 
 package_app="$package_install/MarkWriter.app"

@@ -1,5 +1,9 @@
 {
   "bundle": {
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../frontend/public/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
     "fileAssociations": [{
       "ext": ["md", "markdown"],
       "name": "Markdown document",

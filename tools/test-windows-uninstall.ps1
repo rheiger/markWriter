@@ -55,8 +55,11 @@ try {
             Start-Sleep -Seconds 2
         }
     }
+    $license = Join-Path $dir 'LICENSE.txt'
+    $notices = Join-Path $dir 'THIRD_PARTY_NOTICES.txt'
     if ((Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath $dll) -or
-        (Test-Path -LiteralPath $env:MARKWRITER_BINARY) -or (Test-Path -LiteralPath $server)) {
+        (Test-Path -LiteralPath $env:MARKWRITER_BINARY) -or (Test-Path -LiteralPath $server) -or
+        (Test-Path -LiteralPath $license) -or (Test-Path -LiteralPath $notices)) {
         throw 'Uninstall did not remove the installed package and handler.'
     }
     if ((Get-Item -LiteralPath $competingKey).GetValue('') -ine $competing) { throw 'Uninstall removed a competing preview handler.' }
