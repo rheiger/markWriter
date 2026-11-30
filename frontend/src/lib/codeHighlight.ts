@@ -99,6 +99,61 @@ function rangesFor(tree: Root, spanLimit: number): CodeRange[] | null {
   return ranges.length > spanLimit ? null : ranges
 }
 
+const cHeader = /^<(?:assert|complex|ctype|errno|fenv|float|inttypes|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|string|tgmath|threads|time|uchar|wchar|wctype)\.h>$/
+const cppHeader = /^<(?:algorithm|array|atomic|bit|cassert|cstddef|cstdint|cstdio|cstdlib|cstring|chrono|concepts|deque|filesystem|format|fstream|functional|iostream|iterator|list|map|memory|mutex|numeric|optional|queue|ranges|set|span|sstream|string|string_view|thread|tuple|type_traits|unordered_map|unordered_set|utility|variant|vector)>$/
+
+function cFamilyEvidence(code: string, tree: Root) {
+  const ranges = rangesFor(tree, SPAN_LIMIT)
+  if (!ranges) return null
+  let includesC = false, includesCpp = false
+  let codeWithoutLiterals = '', from = 0
+  for (const range of ranges) {
+    if (!/\bhljs-(?:comment|string)\b/.test(range.className)) continue
+    if (range.className === 'hljs-meta hljs-string' &&
+        /^[\t ]*#[\t ]*include[\t ]*$/.test(code.slice(code.lastIndexOf('\n', range.from - 1) + 1, range.from))) {
+      const header = code.slice(range.from, range.to)
+      includesC ||= cHeader.test(header)
+      includesCpp ||= cppHeader.test(header)
+    }
+    codeWithoutLiterals += code.slice(from, range.from) + ' '
+    from = range.to
+  }
+  codeWithoutLiterals += code.slice(from)
+  const cSyntax = /\b(?:_Generic|_Static_assert)\s*\(|\*\s*restrict\s+[a-zA-Z_]\w*/.test(codeWithoutLiterals)
+  const cppSyntax = /\bstd\s*::\s*[a-zA-Z_]/.test(codeWithoutLiterals)
+  if (includesC && cSyntax && !includesCpp && !cppSyntax) return 'c'
+  if (includesCpp && cppSyntax && !cSyntax) return 'cpp'
+  return null
+}
+
+function automaticTree(code: string, cFamilyFence: boolean) {
+  // Compare the pinned grammars to retain a runner-up without private emitter APIs.
+  let candidate: Root | undefined, cTree: Root | undefined, cppTree: Root | undefined
+  let best = 0, second = 0, outsideCFamily = 0
+  for (const name of automaticGrammars) {
+    const tree = lowlight.highlight(name, code)
+    const relevance = tree.data?.relevance ?? 0
+    if (relevance > best) {
+      candidate = tree
+      second = best
+      best = relevance
+    } else second = Math.max(second, relevance)
+    if (name === 'c') cTree = tree
+    else if (name === 'cpp') cppTree = tree
+    else outsideCFamily = Math.max(outsideCFamily, relevance)
+  }
+  const legacy = best >= 5 && best - second >= 2 && best >= second * 1.25 ? candidate : undefined
+  if (!cFamilyFence || !cTree || !cppTree || (legacy && legacy !== cTree && legacy !== cppTree)) return legacy
+  const minimum = Math.max(5, outsideCFamily + 2)
+  if (Math.max(cTree.data?.relevance ?? 0, cppTree.data?.relevance ?? 0) < minimum) return legacy
+  // Related grammars can score similarly even on distinct source. Require an
+  // actual standard-library include and language-specific syntax to choose one.
+  const evidence = cFamilyEvidence(code, cppTree)
+  if (evidence === 'c' && (cTree.data?.relevance ?? 0) >= minimum) return cTree
+  if (evidence === 'cpp' && (cppTree.data?.relevance ?? 0) >= minimum) return cppTree
+  return legacy
+}
+
 export function codeLanguage(info: string) {
   const word = info.trim().split(/\s/, 1)[0].toLowerCase()
   return Object.hasOwn(aliases, word) ? aliases[word] : word
@@ -134,30 +189,14 @@ export function highlightCode(code: string, info = ''): CodeHighlight {
 }
 
 function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_LIMIT,
-  fallback = language === 'sql' ? sqlFallback : plain): CodeHighlight {
-  const key = spanLimit + '\0' + language + '\0' + (fallback.language ?? '') + '\0' + code
+  fallback = language === 'sql' ? sqlFallback : plain, cFamilyFence = false): CodeHighlight {
+  // Keep fence-specific results out of the legacy automatic cache.
+  const key = spanLimit + '\0' + language + '\0' + (fallback.language ?? '') + (cFamilyFence ? '\u0001' : '\0') + code
   const cached = cache.get(key)
   if (cached) { cache.delete(key); cache.set(key, cached); return cached }
   let result: CodeHighlight = plain
   try {
-    let tree: Root | undefined
-    if (language) tree = lowlight.highlight(language, code)
-    else {
-      // Relevance is a heuristic, not a language guarantee. Close/weak matches stay plain.
-      // Comparing a fixed set gives a runner-up without relying on private emitter APIs.
-      let candidate: Root | undefined
-      let best = 0, second = 0
-      for (const name of automaticGrammars) {
-        const tree = lowlight.highlight(name, code)
-        const relevance = tree.data?.relevance ?? 0
-        if (relevance > best) {
-          candidate = tree
-          second = best
-          best = relevance
-        } else second = Math.max(second, relevance)
-      }
-      if (best >= 5 && best - second >= 2 && best >= second * 1.25) tree = candidate
-    }
+    const tree = language ? lowlight.highlight(language, code) : automaticTree(code, cFamilyFence)
     if (tree) {
       const ranges = rangesFor(tree, spanLimit)
       if (language || ranges?.length) {
@@ -217,7 +256,7 @@ export function createCodeHighlighter(enabled: boolean, surface: 'editor' | 'ren
       if (bytes > AUTO_LIMIT || bytes > fenceBytes) return plain
       fenceAttempts--
       fenceBytes -= bytes
-      return highlightEligibleCode(detectorInput, language)
+      return highlightEligibleCode(detectorInput, language, SPAN_LIMIT, plain, detectorInput.includes('#'))
     }
     const longer = longerGrammar(language)
     const available = language === 'sql' ? sqlRemaining : longer ? longerRemaining : remaining
