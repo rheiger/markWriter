@@ -34,25 +34,36 @@ if [[ "$backup_qualification" == true ]]; then
   flags+=(-D HOSTED_BACKUP_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.27.* ]]; then
-  baseline="$work/MarkWriter-2.26.2-macos-arm64.dmg"
-  baseline_sha256=19a973faf02977851a18340c1deb14c8ed27aa9960af15d042159fb326032f80
+stage_baseline() {
+  local baseline_version=$1 baseline_sha256=$2 baseline mount
+  baseline="$work/MarkWriter-${baseline_version}-macos-arm64.dmg"
   curl --fail --silent --show-error --location --retry 3 --proto '=https' \
-    https://github.com/rheiger/markWriter/releases/download/v2.26.2/MarkWriter-2.26.2-macos-arm64.dmg -o "$baseline"
+    "https://github.com/rheiger/markWriter/releases/download/v${baseline_version}/${baseline##*/}" -o "$baseline"
   printf '%s  %s\n' "$baseline_sha256" "$baseline" | shasum -a 256 -c
   hdiutil verify "$baseline"
   mount="$work/baseline-mount"
   mkdir "$mount"
   hdiutil attach "$baseline" -nobrowse -readonly -mountpoint "$mount"
-  trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+  trap 'hdiutil detach "$work/baseline-mount" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
   baseline_app="$work/MarkWriter.app"
   ditto "$mount/MarkWriter.app" "$baseline_app"
   hdiutil detach "$mount"
   trap 'rm -rf -- "$work"' EXIT
   codesign --verify --deep --strict "$baseline_app"
   test "$(lipo -archs "$baseline_app/Contents/MacOS/markwriter")" = arm64
-  test "$(plutil -extract CFBundleShortVersionString raw "$baseline_app/Contents/Info.plist")" = 2.26.2
+  test "$(plutil -extract CFBundleShortVersionString raw "$baseline_app/Contents/Info.plist")" = "$baseline_version"
+}
+
+if [[ "$version" == 2.27.* ]]; then
+  baseline_sha256=19a973faf02977851a18340c1deb14c8ed27aa9960af15d042159fb326032f80
+  stage_baseline 2.26.2 "$baseline_sha256"
   export MARKWRITER_BACKUP_BASELINE_APP="$baseline_app" MARKWRITER_BACKUP_BASELINE_SHA256="$baseline_sha256"
+fi
+if [[ "$version" == 2.29.* ]]; then
+  baseline_sha256=28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4
+  stage_baseline 2.28.3 "$baseline_sha256"
+  export MARKWRITER_MIXED_FENCE_BASELINE_APP="$baseline_app" MARKWRITER_MIXED_FENCE_BASELINE_SHA256="$baseline_sha256"
+  flags+=(-D HOSTED_MIXED_FENCE_ACCEPTANCE)
 fi
 
 xcrun swiftc "${flags[@]}" "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
