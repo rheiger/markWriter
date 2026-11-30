@@ -143,6 +143,17 @@ private func macOSAppHash(_ bytes: Data) -> String {
     SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
 
+#if HOSTED_BACKUP_ACCEPTANCE
+private func macOSAppPhysicalPath(_ url: URL) throws -> String {
+    // Foundation can abbreviate /private/var as /var. Match Rust's canonicalize.
+    guard let physical = url.path.withCString({ realpath($0, nil) }) else {
+        throw MacOSAppAcceptanceError("Cannot resolve the hosted fixture at \(url.lastPathComponent)")
+    }
+    defer { free(physical) }
+    return String(cString: physical)
+}
+#endif
+
 private func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -1147,13 +1158,7 @@ private func exerciseMacOSBackups(driver: inout MacOSAppDriver?, executable: URL
                                   packageSha256: String, executableSha256: String) throws {
     guard let running = driver else { throw MacOSAppAcceptanceError("No running installed app") }
     let fs = FileManager.default
-    // Foundation can abbreviate /private/var as /var. Use the same physical
-    // path as Rust's canonicalize for workspace ownership and the history key.
-    guard let physicalWork = running.work.path.withCString({ realpath($0, nil) }) else {
-        throw MacOSAppAcceptanceError("Cannot resolve the hosted backup fixture directory")
-    }
-    let work = URL(fileURLWithPath: String(cString: physicalWork), isDirectory: true)
-    free(physicalWork)
+    let work = URL(fileURLWithPath: try macOSAppPhysicalPath(running.work), isDirectory: true)
     let original = work.appendingPathComponent("backup-original.md")
     let restored = work.appendingPathComponent("backup-restored.md")
     let profile = work.appendingPathComponent("profile", isDirectory: true)
@@ -1363,8 +1368,9 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
-    let journey = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
-    try fs.createDirectory(at: journey, withIntermediateDirectories: false)
+    let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
+    try fs.createDirectory(at: scratch, withIntermediateDirectories: false)
+    let journey = URL(fileURLWithPath: try macOSAppPhysicalPath(scratch), isDirectory: true)
     let profile = journey.appendingPathComponent("profile", isDirectory: true)
     let file = journey.appendingPathComponent("mixed-fences-crlf.md")
     let fixture = try String(contentsOf: fixtures.appendingPathComponent("mixed-fences/mixed.md"), encoding: .utf8)
@@ -1377,24 +1383,38 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     let edited = original.replacingOccurrences(of: "# " + title, with: "# " + editedTitle)
     try macOSAppRequire(original != edited && !fixture.hasSuffix("\n"), "Mixed fixture must include the title and omit its final newline")
     try Data(original.utf8).write(to: file, options: .withoutOverwriting)
-    let filePath = file.resolvingSymlinksInPath().path
+    let filePath = try macOSAppPhysicalPath(file)
 
     func config(_ path: URL) throws -> [String: Any] {
         let bytes = try Data(contentsOf: path.appendingPathComponent("preferences.json"))
         let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
         return value?["config"] as? [String: Any] ?? [:]
     }
-    func verifyWorkspace(_ running: MacOSAppDriver, profile: URL, draft: String) throws {
-        _ = try running.wait("exact mixed workspace draft and saved baseline") {
+    func verifyWorkspace(_ running: MacOSAppDriver, profile: URL, phase: String, draft: String,
+                         saved: String? = nil) throws {
+        let expectedDraft = Data(draft.utf8)
+        let expectedSaved = Data((saved ?? original).utf8)
+        var checkpoint: Data?
+        defer {
+            if let checkpoint {
+                try? checkpoint.write(to: results.appendingPathComponent("mixed-workspace-\(phase).json"), options: .atomic)
+            }
+        }
+        _ = try running.wait("exact mixed workspace draft and disk baseline after \(phase)") {
             guard let bytes = try? Data(contentsOf: profile.appendingPathComponent("workspace.json")),
-                  let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                  bytes.count <= 32 * 1024 else { return nil as Bool? }
+            checkpoint = bytes
+            guard let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                   let documents = value["documents"] as? [[String: Any]] else { return nil as Bool? }
-            return documents.contains {
-                $0["path"] as? String == filePath && $0["isDirty"] as? Bool == (draft != original) &&
-                    $0["content"] as? String == draft && $0["savedContent"] as? String == original
+            return documents.contains { document in
+                guard document["path"] as? String == filePath,
+                      document["isDirty"] as? Bool == (expectedDraft != expectedSaved),
+                      let draft = document["content"] as? String,
+                      let saved = document["savedContent"] as? String else { return false }
+                return Data(draft.utf8) == expectedDraft && Data(saved.utf8) == expectedSaved
             } ? true : nil
         }
-        try macOSAppRequire(Data(contentsOf: file) == Data(original.utf8), "The original mixed-fence file changed before Save")
+        try macOSAppRequire(Data(contentsOf: file) == expectedSaved, "Mixed-fence disk bytes changed after \(phase)")
     }
     func codeBlock(_ html: String, after id: String) throws -> (colored: Bool, text: String) {
         let pattern = "<h2(?:\\s[^>]*)?>" + id + "</h2>\\s*<pre(?:\\s[^>]*)?><code(?:\\s[^>]*)?>([\\s\\S]*?)</code></pre>"
@@ -1413,7 +1433,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
               let fixtureRange = Range(fixtureMatch.range(at: 1), in: fixture) else {
             throw MacOSAppAcceptanceError("The source fixture lost code for \(id)")
         }
-        try macOSAppRequire(text == fixture[fixtureRange], "Export changed fixture code for \(id)")
+        try macOSAppRequire(text.utf8.elementsEqual(fixture[fixtureRange].utf8), "Export changed fixture code for \(id)")
         return (code.contains("class=\"hljs-"), text)
     }
     func export(_ running: MacOSAppDriver, phase: String, automatic: Bool) throws -> (digest: String, text: [String]) {
@@ -1434,7 +1454,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     driver = running
     try running.launch(executable, logFilename: "mixed-fence-candidate.log")
     try running.open(file)
-    try verifyWorkspace(running, profile: profile, draft: original)
+    try verifyWorkspace(running, profile: profile, phase: "opened", draft: original)
     try macOSAppRequire(config(profile)[preference] == nil, "The initial test profile is expected to predate the new preference")
     try running.setMixedFenceSetting(label, from: true, action: "Cancel")
     for mode in ["WYSIWYG", "Preview", "Split"] { try running.verifyMixedFenceView(mode, containing: title) }
@@ -1447,7 +1467,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try macOSAppRequire(enabled.text == disabled.text, "Highlighting changed exported code text")
     try running.saveAndVerify(file, equals: Data(original.utf8))
     try running.replaceBackupIntroduction(title, with: editedTitle)
-    try verifyWorkspace(running, profile: profile, draft: edited)
+    try verifyWorkspace(running, profile: profile, phase: "candidate-draft", draft: edited)
     running.stopAfterRecoverySnapshot()
 
     // Run both versions on the same trial copy and keep the original candidate profile available.
@@ -1459,9 +1479,10 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try older.verifyMixedFenceView("Split", containing: editedTitle)
     let checkedTitle = "Verified " + editedTitle
     try older.replaceBackupIntroduction(editedTitle, with: checkedTitle)
-    try verifyWorkspace(older, profile: trial, draft: edited.replacingOccurrences(of: editedTitle, with: checkedTitle))
+    try verifyWorkspace(older, profile: trial, phase: "baseline-edit",
+                        draft: edited.replacingOccurrences(of: editedTitle, with: checkedTitle))
     try older.menu("Edit", "Undo")
-    try verifyWorkspace(older, profile: trial, draft: edited)
+    try verifyWorkspace(older, profile: trial, phase: "baseline-undo", draft: edited)
     try older.setMixedFenceSetting("Wrap source lines", from: true, action: "Apply")
     _ = try older.wait("v2.28.3 writes the adjusted supported preference") {
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
@@ -1473,19 +1494,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     driver = returned
     try returned.launch(executable, usingExistingProfile: trial, logFilename: "mixed-fence-return.log")
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
-    try verifyWorkspace(returned, profile: trial, draft: edited)
+    try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited)
     try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
     try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
     try returned.saveAndVerify(file, equals: Data(edited.utf8))
-    _ = try returned.wait("the recovered Save is acknowledged by its owner") {
-        guard let bytes = try? Data(contentsOf: trial.appendingPathComponent("workspace.json")),
-              let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              let documents = value["documents"] as? [[String: Any]] else { return nil as Bool? }
-        return documents.contains {
-            $0["path"] as? String == filePath && $0["isDirty"] as? Bool == false &&
-                $0["content"] as? String == edited && $0["savedContent"] as? String == edited
-        } ? true : nil
-    }
+    try verifyWorkspace(returned, profile: trial, phase: "candidate-saved", draft: edited, saved: edited)
     let saved = try Data(contentsOf: file)
     try returned.quitForBackupRestart()
     let receipt = MacOSMixedFenceReceipt(source: environment["GITHUB_SHA"], packageSha256: packageSha256,
