@@ -89,7 +89,8 @@ jobs:
           node tools/build-samples.mjs "$sample_dir"
           archive="$sample_dir/MarkWriter-$version-samples.zip"
           if [[ "$RUNNER_OS" == Windows ]]; then
-            tar -xf "$archive" -C "$sample_dir"
+            MARKWRITER_SAMPLE_ARCHIVE="$archive" MARKWRITER_SAMPLE_DIR="$sample_dir" \
+              pwsh -NoProfile -Command 'Expand-Archive -LiteralPath $env:MARKWRITER_SAMPLE_ARCHIVE -DestinationPath $env:MARKWRITER_SAMPLE_DIR'
           else
             unzip -q "$archive" -d "$sample_dir"
           fi

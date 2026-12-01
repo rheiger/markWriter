@@ -1134,7 +1134,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         #endif
         #if HOSTED_SAMPLES_ACCEPTANCE
         try step("sample-help", ["Opened the offline User Guide and found the download action by searching",
-                                 "Opened a writable extracted sample and retained exact bytes on native Save"],
+                                 "Opened a writable extracted sample and verified exact bytes after one native Save"],
                  ["sample-help.json", "sample-help-accessibility.json"]) {
             driver?.stop()
             let sample = results.deletingLastPathComponent()
@@ -1150,7 +1150,11 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try sampleDriver.launch(executable, logFilename: "sample-help.log", denyOutboundIP: true)
             try sampleDriver.verifySampleHelp()
             try sampleDriver.open(copy)
-            try sampleDriver.saveAndVerify(copy, equals: expected)
+            try sampleDriver.selectView("WYSIWYG")
+            try sampleDriver.insertFidelityPrefix()
+            let edited = try Data(contentsOf: fixtures.appendingPathComponent("source-fidelity/installed.expected.md"))
+            try macOSAppRequire(Data("Edited ".utf8) + expected == edited, "Unexpected edit fixture")
+            try sampleDriver.saveAndVerify(copy, equals: edited)
             guard let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                   let source = ProcessInfo.processInfo.environment["GITHUB_SHA"] else {
                 throw MacOSAppAcceptanceError("Missing installed sample Help provenance")
