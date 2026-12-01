@@ -118,6 +118,22 @@ private struct MacOSSampleHelpReceipt: Encodable {
     let fixtureSha256: String
     let archiveSha256: String
 }
+
+private struct MacOSSampleSaveObservation: Encodable {
+    let diskSha256: String?
+    let ownedEditorFocused: Bool
+    let tabDirty: Bool?
+    let editedIntroduction: Bool
+}
+
+private struct MacOSSampleSaveFailure: Encodable {
+    let originalSha256: String
+    let expectedSha256: String
+    let before: MacOSSampleSaveObservation
+    let after: MacOSSampleSaveObservation
+    let saveClickPosted: Bool
+    let reason: String
+}
 #endif
 
 private struct MacOSAppCase: Encodable {
@@ -153,7 +169,7 @@ private func macOSAppHash(_ bytes: Data) -> String {
     SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
 
-#if HOSTED_BACKUP_ACCEPTANCE
+#if HOSTED_BACKUP_ACCEPTANCE || HOSTED_SAMPLES_ACCEPTANCE
 private func macOSAppPhysicalPath(_ url: URL) throws -> String {
     // Foundation can abbreviate /private/var as /var. Match Rust's canonicalize.
     guard let physical = url.path.withCString({ realpath($0, nil) }) else {
@@ -700,6 +716,59 @@ private final class MacOSAppDriver {
             self.containsText("A guide available offline", in: self.elements) ? nil : true
         }
     }
+
+    func saveEditedSample(_ file: URL, original: Data, expected: Data) throws {
+        let title = file.lastPathComponent
+        let path = try macOSAppPhysicalPath(file)
+
+        func observeEditor() -> (window: AXUIElement?, dirty: Bool?, edited: Bool) {
+            guard ownsForeground, let window, MacOSAppAX.title(window) == title,
+                  let focused: AXUIElement = MacOSAppAX.value(application, kAXFocusedWindowAttribute),
+                  MacOSAppAX.same(window, focused) else { return (nil, nil, false) }
+            let nodes = MacOSAppAX.elements(window)
+            let names = nodes.first {
+                ["AXTab", "AXRadioButton", "AXButton"].contains(MacOSAppAX.role($0)) &&
+                    MacOSAppAX.text($0).contains(path)
+            }.map(MacOSAppAX.text) ?? []
+            let dirty = names.contains("Unsaved " + title) ? true : (names.contains(title) ? false : nil)
+            let edited = observedView(nodes).mode == "WYSIWYG" &&
+                containsText("Edited Intro paragraph.", in: nodes, prefix: true)
+            return (window, dirty, edited)
+        }
+
+        func diagnostic() -> MacOSSampleSaveObservation {
+            let state = observeEditor()
+            return MacOSSampleSaveObservation(
+                diskSha256: (try? Data(contentsOf: file)).map(macOSAppHash),
+                ownedEditorFocused: state.window != nil, tabDirty: state.dirty, editedIntroduction: state.edited
+            )
+        }
+
+        var before = diagnostic()
+        var saveClickPosted = false
+        do {
+            let editor = try wait("owned, focused sample with a dirty tab and edited introduction") {
+                let state = observeEditor()
+                return state.dirty == true && state.edited ? state.window : nil
+            }
+            before = diagnostic()
+            try macOSAppRequire(Data(contentsOf: file) == original, "Sample bytes changed before the native Save")
+            try menu("File", "Save", pointerFallback: true)
+            saveClickPosted = true
+            _ = try wait("one native Save writes exact sample bytes and clears the dirty mark") {
+                guard (try? Data(contentsOf: file)) == expected else { return nil as Bool? }
+                let state = observeEditor()
+                guard let current = state.window, MacOSAppAX.same(current, editor),
+                      state.dirty == false, state.edited else { return nil }
+                return true
+            }
+        } catch {
+            let failure = MacOSSampleSaveFailure(originalSha256: macOSAppHash(original), expectedSha256: macOSAppHash(expected),
+                before: before, after: diagnostic(), saveClickPosted: saveClickPosted, reason: error.localizedDescription)
+            try? writeMacOSAppJSON(failure, to: results.appendingPathComponent("sample-save-failure.json"))
+            throw error
+        }
+    }
     #endif
 
     func reverseDependency() throws {
@@ -1213,7 +1282,7 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try sampleDriver.insertFidelityPrefix()
             let edited = try Data(contentsOf: fixtures.appendingPathComponent("source-fidelity/installed.expected.md"))
             try macOSAppRequire(Data("Edited ".utf8) + expected == edited, "Unexpected edit fixture")
-            try sampleDriver.saveAndVerify(copy, equals: edited)
+            try sampleDriver.saveEditedSample(copy, original: expected, expected: edited)
             guard let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                   let source = ProcessInfo.processInfo.environment["GITHUB_SHA"] else {
                 throw MacOSAppAcceptanceError("Missing installed sample Help provenance")
