@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.31.4
+## 2.31.6
 
 - Download a reproducible ZIP of synthetic Markdown examples from the offline User Guide. The pack covers source fidelity, technical writing, and offline HTML export. [#267](https://github.com/rheiger/markWriter/issues/267)
 - Record an Apple silicon offline PDF print experiment and a private Developer ID signing runbook. [#266](https://github.com/rheiger/markWriter/issues/266) · [#268](https://github.com/rheiger/markWriter/issues/268)
 - Patch two transitive frontend development dependencies and retain the existing npm audit gate. [#271](https://github.com/rheiger/markWriter/issues/271)
 
-[Release notes](docs/releases/2.31.4.md) · [Installation, restoration and rollback](docs/install-2.31.4.md)
+[Release notes](docs/releases/2.31.6.md) · [Installation, restoration and rollback](docs/install-2.31.6.md)
 
 ## 2.30.2
 

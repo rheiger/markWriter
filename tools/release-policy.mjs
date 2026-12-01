@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // PI 2.31 requires its own explicit release authorization.
-export const releasePolicy = Object.freeze({ version: '2.31.4', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.31.4.md' })
+export const releasePolicy = Object.freeze({ version: '2.31.6', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.31.6.md' })
 
 export const rollbackBaseline = Object.freeze({
   version: '2.30.2',

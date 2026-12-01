@@ -81,7 +81,7 @@ test('requires installed backup evidence on every target and a macOS profile rol
   await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })
 
-for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.4', '2.30.2']]) {
+for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.6', '2.30.2']]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
     const sha256 = 'a'.repeat(64)
