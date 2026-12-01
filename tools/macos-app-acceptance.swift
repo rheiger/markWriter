@@ -185,6 +185,7 @@ private struct MacOSAppViewRetry: Encodable {
     let observed: String
     let attempt: Int
     let ownedAppFrontmost: Bool
+    let inputMethod: String?
 }
 
 private struct MacOSAppMenuHit: Encodable {
@@ -371,7 +372,7 @@ private final class MacOSAppDriver {
         return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
     }
 
-    func menu(_ name: String, _ title: String) throws {
+    func menu(_ name: String, _ title: String, pointerFallback: Bool = false) throws {
         if !ownsForeground {
             _ = NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
             _ = try wait("verified MarkWriter PID in the foreground", timeout: 4) {
@@ -381,7 +382,7 @@ private final class MacOSAppDriver {
         let top: AXUIElement = try wait("native \(name) menu") {
             self.nativeMenu(name)
         }
-        if pointerMenus {
+        if pointerMenus || pointerFallback {
             try clickMenu(top, "native \(name) menu")
             let item = try waitForPointerMenuItem(name, title)
             try clickMenu(item, "native \(name) → \(title)", requiresEnabled: true)
@@ -679,16 +680,28 @@ private final class MacOSAppDriver {
         // new active document. Retry only an idempotent mode selection whose
         // pane has not appeared. The renderer has its own subsequent wait.
         for attempt in 1...3 {
-            try menu("View", mode)
+            #if HOSTED_MARKDOWN_COMPARISON
+            // On hosted macOS, an AX press sometimes reports success while
+            // the previous pane remains visible. Retry through the verified
+            // on-screen menu controls instead of repeating the AX press.
+            let pointerFallback = !pointerMenus && attempt > 1
+            let inputMethod: String? = pointerMenus ? nil : (pointerFallback ? "verified-pointer" : "accessibility")
+            #else
+            let pointerFallback = false
+            let inputMethod: String? = nil
+            #endif
+            try menu("View", mode, pointerFallback: pointerFallback)
             var observed = "unrecognized"
             let appeared = try observe("native View → \(mode) pane", timeout: 3) {
                 observed = self.observedView(self.elements).mode
                 return observed == mode ? true : nil
             }
-            if appeared != nil { return }
+            if appeared != nil && !pointerFallback { return }
             viewRetries.append(MacOSAppViewRetry(requested: mode, observed: observed,
-                                                  attempt: attempt, ownedAppFrontmost: ownsForeground))
+                                                  attempt: attempt, ownedAppFrontmost: ownsForeground,
+                                                  inputMethod: inputMethod))
             try writeMacOSAppJSON(viewRetries, to: results.appendingPathComponent("view-retries.json"))
+            if appeared != nil { return }
         }
         throw MacOSAppAcceptanceError("Native View → \(mode) did not expose the corresponding pane after three attempts")
     }
@@ -1067,9 +1080,10 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         try step("mixed-fence-preferences-and-rollback",
                  ["Used the ordinary Settings dialog and canceled then applied unlabeled-detection changes",
                   "Compared actual offline HTML exports and kept exact CRLF document bytes through view cycles",
-                  "Ran the public v2.28.3 binary on a disposable trial profile and returned to the candidate",
-                  "The older build preserved the recovered draft, saved bytes and new preference while changing a known preference"],
-                 ["mixed-fence-evidence.json", "mixed-fence-enabled.html", "mixed-fence-disabled.html"]) {
+                  "Ran the exact public rollback binary on a disposable trial profile and returned to the candidate",
+                  "The older build preserved the recovered draft, saved bytes, document owner and detection opt-out while changing a known preference"],
+                 ["mixed-fence-evidence.json", "mixed-fence-enabled.html", "mixed-fence-disabled.html",
+                  "mixed-fence-global-off.html", "mixed-workspace-baseline-opened.json"]) {
             guard let packageSha256 = receipt.packageSha256, let executableSha256 = receipt.executableSha256 else {
                 throw MacOSAppAcceptanceError("Missing exact package and installed executable digests")
             }
@@ -1343,6 +1357,7 @@ private struct MacOSMixedFenceReceipt: Encodable {
     let source: String?
     let packageSha256: String
     let executableSha256: String
+    let baselineVersion: String
     let baselinePackageSha256: String
     let baselineExecutableSha256: String
     let fixtureSha256: String
@@ -1350,7 +1365,10 @@ private struct MacOSMixedFenceReceipt: Encodable {
     let savedSha256: String
     let enabledExport: String
     let disabledExport: String
+    let globalOffExport: String?
+    let rollbackDocumentId: String
     let rollbackPreservedDetectionOff: Bool
+    let rollbackVerifiedDetectionOffInSettings: Bool
     let rollbackSavedKnownPreference: Bool
 }
 
@@ -1363,9 +1381,14 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     let preference = "detectUnlabeledCodeFences"
     guard let baselinePath = environment["MARKWRITER_MIXED_FENCE_BASELINE_APP"],
           let baselinePackageSha256 = environment["MARKWRITER_MIXED_FENCE_BASELINE_SHA256"] else {
-        throw MacOSAppAcceptanceError("Verified public v2.28.3 baseline is required for the installed rollback")
+        throw MacOSAppAcceptanceError("A verified public baseline is required for the installed rollback")
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
+    guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+          ["2.28.3", "2.29.3"].contains(baselineVersion) else {
+        throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
+    }
+    let baselineSupportsDetection = baselineVersion == "2.29.3"
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -1390,6 +1413,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
         return value?["config"] as? [String: Any] ?? [:]
     }
+    var documentId: String?
     func verifyWorkspace(_ running: MacOSAppDriver, profile: URL, phase: String, draft: String,
                          saved: String? = nil) throws {
         let expectedDraft = Data(draft.utf8)
@@ -1400,20 +1424,23 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
                 try? checkpoint.write(to: results.appendingPathComponent("mixed-workspace-\(phase).json"), options: .atomic)
             }
         }
-        _ = try running.wait("exact mixed workspace draft and disk baseline after \(phase)") {
+        let owner: String = try running.wait("exact mixed workspace draft and disk baseline after \(phase)") {
             guard let bytes = try? Data(contentsOf: profile.appendingPathComponent("workspace.json")),
-                  bytes.count <= 32 * 1024 else { return nil as Bool? }
+                  bytes.count <= 32 * 1024 else { return nil }
             checkpoint = bytes
             guard let value = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let documents = value["documents"] as? [[String: Any]] else { return nil as Bool? }
-            return documents.contains { document in
-                guard document["path"] as? String == filePath,
-                      document["isDirty"] as? Bool == (expectedDraft != expectedSaved),
-                      let draft = document["content"] as? String,
-                      let saved = document["savedContent"] as? String else { return false }
-                return Data(draft.utf8) == expectedDraft && Data(saved.utf8) == expectedSaved
-            } ? true : nil
+                  let documents = value["documents"] as? [[String: Any]] else { return nil }
+            let owned = documents.filter { $0["path"] as? String == filePath }
+            guard owned.count == 1, let document = owned.first,
+                  let owner = document["id"] as? String, !owner.isEmpty,
+                  value["activeId"] as? String == owner,
+                  document["isDirty"] as? Bool == (expectedDraft != expectedSaved),
+                  let draft = document["content"] as? String, Data(draft.utf8) == expectedDraft,
+                  let saved = document["savedContent"] as? String, Data(saved.utf8) == expectedSaved else { return nil }
+            return owner
         }
+        try macOSAppRequire(documentId == nil || documentId == owner, "Mixed-fence document owner changed after \(phase)")
+        documentId = owner
         try macOSAppRequire(Data(contentsOf: file) == expectedSaved, "Mixed-fence disk bytes changed after \(phase)")
     }
     func codeBlock(_ html: String, after id: String) throws -> (colored: Bool, text: String) {
@@ -1436,14 +1463,15 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         try macOSAppRequire(text.utf8.elementsEqual(fixture[fixtureRange].utf8), "Export changed fixture code for \(id)")
         return (code.contains("class=\"hljs-"), text)
     }
-    func export(_ running: MacOSAppDriver, phase: String, automatic: Bool) throws -> (digest: String, text: [String]) {
+    func export(_ running: MacOSAppDriver, phase: String, automatic: Bool,
+                explicit: Bool = true) throws -> (digest: String, text: [String]) {
         let output = try running.exportHTML()
         let bytes = try Data(contentsOf: output)
         let html = String(decoding: bytes, as: UTF8.self)
         let docker = try codeBlock(html, after: "late-dockerfile")
         let python = try codeBlock(html, after: "alias-python")
-        try macOSAppRequire(docker.colored == automatic && python.colored,
-                            "Export did not keep explicit Python and honor the automatic-fence preference")
+        try macOSAppRequire(docker.colored == automatic && python.colored == explicit,
+                            "Export did not honor both syntax highlighting settings")
         try macOSAppRequire(html.contains("href=\"https://example.com/\"") && !html.contains("<script"),
                             "Offline mixed-fence export lost the active link or contains executable markup")
         try fs.moveItem(at: output, to: results.appendingPathComponent("mixed-fence-\(phase).html"))
@@ -1465,6 +1493,21 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let disabled = try export(running, phase: "disabled", automatic: false)
     try macOSAppRequire(enabled.text == disabled.text, "Highlighting changed exported code text")
+    var globalOffExport: String?
+    if baselineSupportsDetection {
+        try running.menu("View", "Syntax highlighting")
+        _ = try running.wait("global syntax highlighting off") {
+            try config(profile)["syntaxHighlighting"] as? Bool == false ? true : nil
+        }
+        let globalOff = try export(running, phase: "global-off", automatic: false, explicit: false)
+        try macOSAppRequire(enabled.text == globalOff.text, "Disabling all highlighting changed exported code text")
+        globalOffExport = globalOff.digest
+        try running.menu("View", "Syntax highlighting")
+        _ = try running.wait("global syntax highlighting restored with detection still off") {
+            let restored = try config(profile)
+            return restored["syntaxHighlighting"] as? Bool == true && restored[preference] as? Bool == false ? true : nil
+        }
+    }
     try running.saveAndVerify(file, equals: Data(original.utf8))
     try running.replaceBackupIntroduction(title, with: editedTitle)
     try verifyWorkspace(running, profile: profile, phase: "candidate-draft", draft: edited)
@@ -1475,8 +1518,12 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try fs.copyItem(at: profile, to: trial)
     let older = MacOSAppDriver(app: baselineApp, work: journey, results: results, pointerMenus: pointerMenus)
     driver = older
-    try older.launch(baselineExecutable, usingExistingProfile: trial, logFilename: "mixed-fence-v2283.log")
+    try older.launch(baselineExecutable, usingExistingProfile: trial, logFilename: "mixed-fence-baseline.log")
     try older.verifyMixedFenceView("Split", containing: editedTitle)
+    try verifyWorkspace(older, profile: trial, phase: "baseline-opened", draft: edited)
+    if baselineSupportsDetection {
+        try older.setMixedFenceSetting(label, from: false, action: "Cancel")
+    }
     let checkedTitle = "Verified " + editedTitle
     try older.replaceBackupIntroduction(editedTitle, with: checkedTitle)
     try verifyWorkspace(older, profile: trial, phase: "baseline-edit",
@@ -1484,10 +1531,10 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try older.menu("Edit", "Undo")
     try verifyWorkspace(older, profile: trial, phase: "baseline-undo", draft: edited)
     try older.setMixedFenceSetting("Wrap source lines", from: true, action: "Apply")
-    _ = try older.wait("v2.28.3 writes the adjusted supported preference") {
+    _ = try older.wait("v\(baselineVersion) writes the adjusted supported preference") {
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
     }
-    try macOSAppRequire(config(trial)[preference] as? Bool == false, "v2.28.3 rewrote the new preference")
+    try macOSAppRequire(config(trial)[preference] as? Bool == false, "v\(baselineVersion) did not preserve the detection opt-out")
     older.stopAfterRecoverySnapshot()
 
     let returned = MacOSAppDriver(app: app, work: journey, results: results, pointerMenus: pointerMenus)
@@ -1501,11 +1548,14 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try verifyWorkspace(returned, profile: trial, phase: "candidate-saved", draft: edited, saved: edited)
     let saved = try Data(contentsOf: file)
     try returned.quitForBackupRestart()
+    guard let documentId else { throw MacOSAppAcceptanceError("Missing verified rollback document owner") }
     let receipt = MacOSMixedFenceReceipt(source: environment["GITHUB_SHA"], packageSha256: packageSha256,
-        executableSha256: executableSha256, baselinePackageSha256: baselinePackageSha256,
+        executableSha256: executableSha256, baselineVersion: baselineVersion, baselinePackageSha256: baselinePackageSha256,
         baselineExecutableSha256: baselineExecutableSha256, fixtureSha256: macOSAppHash(Data(original.utf8)),
         recoveredSha256: macOSAppHash(Data(edited.utf8)), savedSha256: macOSAppHash(saved), enabledExport: enabled.digest,
-        disabledExport: disabled.digest, rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true)
+        disabledExport: disabled.digest, globalOffExport: globalOffExport, rollbackDocumentId: documentId,
+        rollbackPreservedDetectionOff: true, rollbackVerifiedDetectionOffInSettings: baselineSupportsDetection,
+        rollbackSavedKnownPreference: true)
     try writeMacOSAppJSON(receipt, to: results.appendingPathComponent("mixed-fence-evidence.json"))
 }
 #endif

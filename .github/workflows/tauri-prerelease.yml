@@ -158,6 +158,9 @@ jobs:
         run: |
           ./tools/test-windows-uninstall.ps1
           node tools/shell-preview-assets.mjs explorer release-assets package-acceptance-results/explorer-preview.json
+      - name: Rehearse installed v2.29.3 profile rollback
+        if: runner.os != 'macOS'
+        run: node tools/run-profile-rollback.mjs && node tools/release-metadata.mjs --attach-profile-rollback
       - name: Retain production packages and provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

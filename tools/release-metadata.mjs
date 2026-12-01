@@ -148,8 +148,10 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  const crlf = fixture.replaceAll('\n', '\r\n')
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
- for (const phase of ['enabled', 'disabled']) {
-  const htmlPath = `${prefix}mixed-fence-${phase}.html`
+ const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
+ if (process.platform === 'darwin' && version.startsWith('2.30.')) phases.push(['globalOff', 'global-off'])
+ for (const [phase, filename] of phases) {
+  const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
   assert.equal(digest, receipt[`${phase}Export`])
   exports[phase] = {path: htmlPath, sha256: digest}
@@ -157,8 +159,17 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  assert.equal(receipt.baselinePackageSha256, '28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4')
-  assert.equal(receipt.baselineExecutableSha256, 'fdc1a06e9b1ffe2ca0050558c83b7f86dde3e306842801f0d9a2df5481eedca7')
+  if (version.startsWith('2.30.')) {
+   assert.equal(receipt.baselineVersion, '2.29.3')
+   assert.equal(receipt.baselinePackageSha256, '70d8a4808f2160b41bf1f67eb6ce7c47a1fed93146c93afe47437d16099a0ed1')
+   assert.equal(receipt.baselineExecutableSha256, '2c0b04fb16c83434ef7bbaeed92d3dedde24b7b04eba5065d989a1345988f55a')
+   assert.equal(receipt.rollbackVerifiedDetectionOffInSettings, true)
+   assert.ok(typeof receipt.rollbackDocumentId === 'string' && receipt.rollbackDocumentId)
+   assert.notEqual(exports.globalOff.sha256, exports.disabled.sha256)
+  } else {
+   assert.equal(receipt.baselinePackageSha256, '28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4')
+   assert.equal(receipt.baselineExecutableSha256, 'fdc1a06e9b1ffe2ca0050558c83b7f86dde3e306842801f0d9a2df5481eedca7')
+  }
   assert.equal(receipt.rollbackPreservedDetectionOff, true)
   assert.equal(receipt.rollbackSavedKnownPreference, true)
   const edited = crlf.replace(/^# /, '# Recovered ')
@@ -267,7 +278,7 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (version.startsWith('2.29.')) {
+ if (/^2\.(29|30)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
@@ -279,6 +290,37 @@ if(args.includes('--collect')){
  const installationGuide=await readFile(join(root,releasePolicy.installationGuide),'utf8')
  await writeFile(join(assets,'INSTALL-UPGRADE-ROLLBACK.md'),installationGuide.replaceAll('\r\n','\n'))
  console.log('Collected',file,manifest.asset.sha256)
+}
+if(args.includes('--attach-profile-rollback')){
+ assert.ok(version.startsWith('2.30.'))
+ const baselines = {
+  win32: {platform: 'windows-x64', package: 'c18dbb03ffbcf8dc99e6525b5143b5b8245f6753544c37043039e3fb45caa8b7', executable: '3844825063b882b81aaa994391de995df133b74c014eedace7b8f1d4ab153f9d'},
+  linux: {platform: 'ubuntu-26.04-x64', package: '3590f1258830751653dc5b3ab56f67a87b689a2aa62fb3a863031576d234b0e3', executable: '8ddac8dc549d06bc84f3dc40453aca6f0ff0e91419067f78ad265b00c11e2e96'},
+ }
+ const baseline = baselines[process.platform]
+ assert.ok(baseline && process.arch === 'x64')
+ const manifestPath = join(assets, `${baseline.platform}.manifest.json`)
+ const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+ const path = 'profile-rollback.json'
+ const bytes = await readFile(join(root, 'package-acceptance-results', path))
+ const receipt = JSON.parse(bytes)
+ const fixture = '# Profile rollback\r\n\r\nGrüße, café 🧪.  \r\nFinal line'
+ assert.match(process.env.GITHUB_SHA, /^[0-9a-f]{40}$/)
+ assert.equal(manifest.version, version)
+ assert.equal(manifest.source, process.env.GITHUB_SHA)
+ assert.equal(manifest.platform, baseline.platform)
+ assert.equal(manifest.acceptance.passed, true)
+ for (const [field, value] of Object.entries({
+  passed: true, source: manifest.source, platform: process.platform, arch: process.arch,
+  candidateVersion: version, candidatePackageSha256: manifest.asset.sha256,
+  candidateExecutableSha256: manifest.binaryInspection.sha256,
+  baselineVersion: '2.29.3', baselineSource: 'ed715305618dea13dea49be5b8ac5c1d89577227',
+  baselinePackageSha256: baseline.package, baselineExecutableSha256: baseline.executable,
+  fixtureSha256: sha(fixture), recoveredSha256: sha('Z' + fixture), savedSha256: sha('Z' + fixture),
+  rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true, candidateReturnVerified: true,
+ })) assert.equal(receipt[field], value, `Installed profile rollback receipt: ${field}`)
+ manifest.acceptance.profileRollback = {path, sha256: sha(bytes), baselineVersion: receipt.baselineVersion}
+ await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
 }
 if(args.includes('--aggregate')){
  const manifests=await Promise.all((await readdir(assets)).filter(name=>name.endsWith('.manifest.json')).map(async name=>JSON.parse(await readFile(join(assets,name),'utf8'))))

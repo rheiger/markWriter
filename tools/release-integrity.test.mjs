@@ -80,3 +80,28 @@ test('requires installed backup evidence on every target and a macOS profile rol
   delete manifests[2].acceptance.backupGenerations
   await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })
+
+test('requires mixed fences and v2.29.3 profile rollback evidence for 2.30', async () => {
+  const { dir, manifests, expected } = await fixture('2.30.2')
+  const sha256 = 'a'.repeat(64)
+  for (const manifest of manifests) {
+    const macOS = manifest.platform === 'macos-arm64'
+    const prefix = macOS ? 'editor-export/' : ''
+    manifest.acceptance.backupGenerations = {path: prefix + 'backup-generations.json', sha256}
+    manifest.acceptance.mixedFences = {
+      path: prefix + 'mixed-fence-evidence.json', sha256,
+      exports: {
+        enabled: {path: prefix + 'mixed-fence-enabled.html', sha256},
+        disabled: {path: prefix + 'mixed-fence-disabled.html', sha256},
+        ...(macOS ? {globalOff: {path: prefix + 'mixed-fence-global-off.html', sha256}} : {}),
+      },
+    }
+    if (!macOS) manifest.acceptance.profileRollback = {path: 'profile-rollback.json', sha256, baselineVersion: '2.29.3'}
+  }
+  await verifyReleaseAssets(dir, manifests, expected)
+  manifests[2].acceptance.profileRollback.baselineVersion = '2.28.3'
+  await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /2\.29\.3/)
+  manifests[2].acceptance.profileRollback.baselineVersion = '2.29.3'
+  delete manifests[0].acceptance.mixedFences.exports.globalOff
+  await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /mixed-fence HTML receipt/)
+})

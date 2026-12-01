@@ -59,9 +59,19 @@ if [[ "$version" == 2.27.* ]]; then
   stage_baseline 2.26.2 "$baseline_sha256"
   export MARKWRITER_BACKUP_BASELINE_APP="$baseline_app" MARKWRITER_BACKUP_BASELINE_SHA256="$baseline_sha256"
 fi
-if [[ "$version" == 2.29.* ]]; then
-  baseline_sha256=28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4
-  stage_baseline 2.28.3 "$baseline_sha256"
+mixed_fence_baseline=''
+case "$version" in
+  2.29.*)
+    mixed_fence_baseline=2.28.3
+    baseline_sha256=28bea20243485cdb985293d26a9b3061d8527240c3da1867012f1d6194833fb4
+    ;;
+  2.30.*)
+    mixed_fence_baseline=2.29.3
+    baseline_sha256=70d8a4808f2160b41bf1f67eb6ce7c47a1fed93146c93afe47437d16099a0ed1
+    ;;
+esac
+if [[ -n "$mixed_fence_baseline" ]]; then
+  stage_baseline "$mixed_fence_baseline" "$baseline_sha256"
   export MARKWRITER_MIXED_FENCE_BASELINE_APP="$baseline_app" MARKWRITER_MIXED_FENCE_BASELINE_SHA256="$baseline_sha256"
   flags+=(-D HOSTED_MIXED_FENCE_ACCEPTANCE)
 fi
