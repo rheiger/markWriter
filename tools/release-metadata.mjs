@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile, readdir, mkdir, copyFile } from 'node:fs/promises'
+import { readFile, writeFile, readdir, mkdir, copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve, basename, relative } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
-import { releasePolicy, draftReleaseArgs } from './release-policy.mjs'
+import { releasePolicy, rollbackBaseline, draftReleaseArgs } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { includesBackupQualification } from './backup-acceptance.mjs'
@@ -133,6 +134,19 @@ async function collectBackupReceipt(executableSha256, packageSha256) {
  return verified
 }
 
+async function collectSampleHelpReceipt(source) {
+ const path = process.platform === 'darwin' ? 'editor-export/sample-help.json' : 'sample-help.json'
+ const results = join(root, 'package-acceptance-results')
+ const bytes = await readFile(join(results, path))
+ const archive = await readFile(join(results, 'sample-pack', `MarkWriter-${version}-samples.zip`))
+ const archiveSha256 = sha(archive)
+ assert.deepEqual(JSON.parse(bytes), {
+  passed: true, source, version, archiveSha256,
+  fixtureSha256: sha(await readFile(join(root, 'tools/fixtures/source-fidelity/installed.input.md'))),
+ })
+ return {path, sha256: sha(bytes), archiveSha256}
+}
+
 async function collectMixedFenceReceipt(source, executableSha256, packageSha256) {
  const releaseResults = 'package-acceptance-results'
  const prefix = process.platform === 'darwin' ? 'editor-export/' : ''
@@ -149,7 +163,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && version.startsWith('2.30.')) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && /^2\.(30|31)\./.test(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -159,10 +173,18 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (version.startsWith('2.30.')) {
-   assert.equal(receipt.baselineVersion, '2.29.3')
-   assert.equal(receipt.baselinePackageSha256, '70d8a4808f2160b41bf1f67eb6ce7c47a1fed93146c93afe47437d16099a0ed1')
-   assert.equal(receipt.baselineExecutableSha256, '2c0b04fb16c83434ef7bbaeed92d3dedde24b7b04eba5065d989a1345988f55a')
+  if (/^2\.(30|31)\./.test(version)) {
+   const baseline = version.startsWith('2.31.') ? {
+    version: rollbackBaseline.version,
+    ...rollbackBaseline.packages['macos-arm64'],
+   } : {
+    version: '2.29.3',
+    packageSha256: '70d8a4808f2160b41bf1f67eb6ce7c47a1fed93146c93afe47437d16099a0ed1',
+    executableSha256: '2c0b04fb16c83434ef7bbaeed92d3dedde24b7b04eba5065d989a1345988f55a',
+   }
+   assert.equal(receipt.baselineVersion, baseline.version)
+   assert.equal(receipt.baselinePackageSha256, baseline.packageSha256)
+   assert.equal(receipt.baselineExecutableSha256, baseline.executableSha256)
    assert.equal(receipt.rollbackVerifiedDetectionOffInSettings, true)
    assert.ok(typeof receipt.rollbackDocumentId === 'string' && receipt.rollbackDocumentId)
    assert.notEqual(exports.globalOff.sha256, exports.disabled.sha256)
@@ -278,9 +300,10 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30)\./.test(version)) {
+ if (/^2\.(29|30|31)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
+ if (version.startsWith('2.31.')) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
  const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source,buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:packageSha256},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}
  await writeFile(join(assets,`${platform}.manifest.json`),JSON.stringify(manifest,null,2)+'\n')
@@ -292,14 +315,12 @@ if(args.includes('--collect')){
  console.log('Collected',file,manifest.asset.sha256)
 }
 if(args.includes('--attach-profile-rollback')){
- assert.ok(version.startsWith('2.30.'))
- const baselines = {
-  win32: {platform: 'windows-x64', package: 'c18dbb03ffbcf8dc99e6525b5143b5b8245f6753544c37043039e3fb45caa8b7', executable: '3844825063b882b81aaa994391de995df133b74c014eedace7b8f1d4ab153f9d'},
-  linux: {platform: 'ubuntu-26.04-x64', package: '3590f1258830751653dc5b3ab56f67a87b689a2aa62fb3a863031576d234b0e3', executable: '8ddac8dc549d06bc84f3dc40453aca6f0ff0e91419067f78ad265b00c11e2e96'},
- }
- const baseline = baselines[process.platform]
+ assert.equal(version, releasePolicy.version)
+ const platforms = {win32: 'windows-x64', linux: 'ubuntu-26.04-x64'}
+ const platform = platforms[process.platform]
+ const baseline = rollbackBaseline.packages[platform]
  assert.ok(baseline && process.arch === 'x64')
- const manifestPath = join(assets, `${baseline.platform}.manifest.json`)
+ const manifestPath = join(assets, `${platform}.manifest.json`)
  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
  const path = 'profile-rollback.json'
  const bytes = await readFile(join(root, 'package-acceptance-results', path))
@@ -308,27 +329,58 @@ if(args.includes('--attach-profile-rollback')){
  assert.match(process.env.GITHUB_SHA, /^[0-9a-f]{40}$/)
  assert.equal(manifest.version, version)
  assert.equal(manifest.source, process.env.GITHUB_SHA)
- assert.equal(manifest.platform, baseline.platform)
+ assert.equal(manifest.platform, platform)
  assert.equal(manifest.acceptance.passed, true)
  for (const [field, value] of Object.entries({
   passed: true, source: manifest.source, platform: process.platform, arch: process.arch,
   candidateVersion: version, candidatePackageSha256: manifest.asset.sha256,
   candidateExecutableSha256: manifest.binaryInspection.sha256,
-  baselineVersion: '2.29.3', baselineSource: 'ed715305618dea13dea49be5b8ac5c1d89577227',
-  baselinePackageSha256: baseline.package, baselineExecutableSha256: baseline.executable,
+  baselineVersion: rollbackBaseline.version, baselineSource: rollbackBaseline.source,
+  baselinePackageSha256: baseline.packageSha256, baselineExecutableSha256: baseline.executableSha256,
   fixtureSha256: sha(fixture), recoveredSha256: sha('Z' + fixture), savedSha256: sha('Z' + fixture),
-  rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true, candidateReturnVerified: true,
+  rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true, candidateReturnVerified: true, originalProfilePreserved: true,
  })) assert.equal(receipt[field], value, `Installed profile rollback receipt: ${field}`)
  manifest.acceptance.profileRollback = {path, sha256: sha(bytes), baselineVersion: receipt.baselineVersion}
  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
 }
+async function stageSampleArchive(source) {
+ assert.equal(command('git', ['rev-parse', 'HEAD']), source, 'Build samples from the qualified release checkout')
+ assert.equal(command('git', ['status', '--porcelain', '--untracked-files=no']), '', 'Release inputs must match the qualified revision')
+ const name = `MarkWriter-${version}-samples.zip`
+ const scratch = await mkdtemp(join(tmpdir(), 'markwriter-release-samples-'))
+ try {
+  const builds = [join(scratch, 'first'), join(scratch, 'second')]
+  const archives = []
+  for (const output of builds) {
+   await mkdir(output)
+   command(process.execPath, ['tools/build-samples.mjs', output])
+   assert.deepEqual(await readdir(output), [name], 'One versioned sample archive is required')
+   archives.push(await readFile(join(output, name)))
+  }
+  assert.ok(archives[0].equals(archives[1]), 'The sample archive must rebuild byte-for-byte')
+  assert.ok(archives[0].length > 0)
+  await writeFile(join(assets, name), archives[0])
+  return {name, version, source, size: archives[0].length, sha256: sha(archives[0])}
+ } finally {
+  await rm(scratch, {recursive: true, force: true})
+ }
+}
+
 if(args.includes('--aggregate')){
  const manifests=await Promise.all((await readdir(assets)).filter(name=>name.endsWith('.manifest.json')).map(async name=>JSON.parse(await readFile(join(assets,name),'utf8'))))
  await verifyReleaseAssets(assets,manifests,{version,source:process.env.GITHUB_SHA})
  const notices = await readFile(join(assets, 'THIRD_PARTY_NOTICES.txt'))
  assert.ok(notices.equals(await readFile(thirdPartyNotices)), 'Public notices must match the offline package notices')
  const shellPreviews=await verifyShellPreviewAssets(assets,{version,source:process.env.GITHUB_SHA})
- await writeFile(join(assets,'release-manifest.json'),JSON.stringify({schemaVersion:1,version,source:process.env.GITHUB_SHA,prerelease:releasePolicy.prerelease,makeLatest:releasePolicy.makeLatest,platforms:manifests,shellPreviews},null,2)+'\n')
+ const samples = await stageSampleArchive(process.env.GITHUB_SHA)
+ for (const manifest of manifests) {
+  const receipt = manifest.acceptance.sampleHelp
+  const path = manifest.platform === 'macos-arm64' ? 'editor-export/sample-help.json' : 'sample-help.json'
+  assert.equal(receipt?.path, path, 'Installed sample walkthrough required')
+  assert.match(receipt.sha256, /^[a-f0-9]{64}$/)
+  assert.equal(receipt.archiveSha256, samples.sha256, 'Installed walkthrough must use the staged archive bytes')
+ }
+ await writeFile(join(assets,'release-manifest.json'),JSON.stringify({schemaVersion:1,version,source:process.env.GITHUB_SHA,prerelease:releasePolicy.prerelease,makeLatest:releasePolicy.makeLatest,platforms:manifests,shellPreviews,samples},null,2)+'\n')
  const sums=[];for(const name of (await readdir(assets)).filter(n=>n!=='SHA256SUMS').sort())sums.push(`${sha(await readFile(join(assets,name)))}  ${name}`)
  await writeFile(join(assets,'SHA256SUMS'),sums.join('\n')+'\n')
  console.log('Verified final assets and generated SHA256SUMS')

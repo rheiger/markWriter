@@ -7,7 +7,7 @@ import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
 import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
 import { verifyInstalledMixedFences } from './mixed-fence-installed-acceptance.mjs'
-import { exerciseProfileRollback, profileRollbackPhases } from './profile-rollback-acceptance.mjs'
+import { exerciseProfileRollback, profileRollbackPhases, sha256 } from './profile-rollback-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
 import { sqlHighlightFixture } from './sql-highlight-fixtures.mjs'
 import { workflowSchema } from './fixtures/sql-import/workflow-schema.mjs'
@@ -281,6 +281,31 @@ const backups = includesBackupQualification(version) ? createInstalledBackupExer
 const cases=[]
 const alpha3CodeCases=[],alpha3Themes=[]
 let actualWebviewPaths=[],workerPolicy
+async function verifyInstalledSamples(version) {
+ const dir = join(artifacts, 'sample-pack')
+ const path = join(dir, 'source-fidelity.md')
+ const bytes = await readFile(path)
+ const archive = await readFile(join(dir, `MarkWriter-${version}-samples.zip`))
+ assert.deepEqual(bytes, await readFile(join(root, 'tools/fixtures/source-fidelity/installed.input.md')))
+ await menu('Help', 'User Guide')
+ await wait(() => run('return document.querySelector(".help-dialog[open]")?.textContent.includes("A guide available offline")'), 'native offline User Guide')
+ await run(`const input = document.querySelector(".help-dialog input[type=search]");
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, arguments[0]);
+   input.dispatchEvent(new Event("input", { bubbles: true }))`, 'download sample documents')
+ await wait(() => run(`return [...document.querySelectorAll(".help-dialog article button")]
+   .some(button => button.textContent.trim() === "Download sample documents" && !button.disabled)`), 'download entry exposed by Help search')
+ await click('//dialog[contains(@class,"help-dialog")]//button[normalize-space(.)="Close"]')
+ await openDocument(path, 'source-fidelity.md')
+ const copy = join(fixture, 'sample-copy.md')
+ await menu('File', 'Save As...')
+ await dialog(copy)
+ await wait(async () => (await readFile(copy).catch(() => null))?.equals(bytes), 'Save As preserves extracted sample bytes')
+ await closeCurrentDocument()
+ await writeFile(join(artifacts, 'sample-help.json'), JSON.stringify({
+  passed: true, source: process.env.GITHUB_SHA, version, fixtureSha256: sha256(bytes), archiveSha256: sha256(archive),
+ }) + '\n')
+}
+
 async function verifyInstalledPackage(){
  await verifyDesktopViewControls(); cases.push('View menu compares CRLF saved/current Markdown in side-by-side and full unified layouts'); cases.push('dirty Source, read-only Preview and Split focus, maximize/restore, fullscreen menu and F11, and byte-exact Undo')
  await verifyViewport(true); await verifyViewport(false); cases.push('first Open at top and closed-tab viewport restored')
@@ -293,6 +318,10 @@ async function verifyInstalledPackage(){
  }
  await menu('Help','About MarkWriter');const version=JSON.parse(await readFile(join(root,'frontend/package.json'),'utf8')).version
  assert.ok(await run('return document.querySelector("dialog[open]").textContent.includes(arguments[0])','Version '+version));assert.ok(await run(`return document.querySelector('dialog[open]').textContent.includes("This program was completely built using vibe coding under the direction of 'Richie'.")`));await click('//dialog//button[normalize-space(.)="Close"]');cases.push('installed native/bundled About and credit')
+ if (version.startsWith('2.31.')) {
+  await verifyInstalledSamples(version)
+  cases.push('offline User Guide search and exact Save As of an extracted sample')
+ }
  await menu('File','Open...');await dialog(original);await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes("original.md")'),'native document after OS Open');await mode(true);await diagrams();cases.push('ordinary OS Open dialog and offline diagrams')
  workerPolicy=await verifyNativeWorkerResponse(request,session,join(root,'frontend/dist/assets'));cases.push('installed production worker response bytes, MIME and exact CSP')
  await run(`const text=document.querySelector('[data-active=true] .markwriter-preview [data-mw-text]').firstChild,range=document.createRange();range.setStart(text,0);range.setEnd(text,3);getSelection().removeAllRanges();getSelection().addRange(range)`)

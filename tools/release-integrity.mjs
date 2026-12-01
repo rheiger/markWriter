@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { includesBackupQualification } from './backup-acceptance.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
+import { rollbackBaseline } from './release-policy.mjs'
 
 export async function verifyReleaseAssets(directory, manifests, expected) {
  const targets={'macos-arm64':['arm64','dmg'],'windows-x64':['x64','exe'],'ubuntu-26.04-x64':['x64','deb']}
@@ -32,7 +33,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
    }
   }
-  if (expected.version.startsWith('2.30.')) {
+  if (/^2\.(30|31)\./.test(expected.version)) {
    const macOS = m.platform === 'macos-arm64'
    const prefix = macOS ? 'editor-export/' : ''
    const mixedFences = m.acceptance.mixedFences
@@ -47,7 +48,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
    if (!macOS) {
     const rollback = m.acceptance.profileRollback
     assert.equal(rollback?.path, 'profile-rollback.json', 'Installed profile rollback qualification required')
-    assert.equal(rollback.baselineVersion, '2.29.3')
+    assert.equal(rollback.baselineVersion, expected.version.startsWith('2.31.') ? rollbackBaseline.version : '2.29.3')
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/)
    }
   }

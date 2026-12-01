@@ -110,6 +110,16 @@ private struct MacOSAppFidelityEvidence: Encodable {
     let exactMatch: Bool
 }
 
+#if HOSTED_SAMPLES_ACCEPTANCE
+private struct MacOSSampleHelpReceipt: Encodable {
+    let passed: Bool
+    let version: String
+    let source: String
+    let fixtureSha256: String
+    let archiveSha256: String
+}
+#endif
+
 private struct MacOSAppCase: Encodable {
     let name: String
     let passed: Bool
@@ -271,7 +281,7 @@ private final class MacOSAppDriver {
     }
 
     func launch(_ executable: URL, usingExistingProfile existingProfile: URL? = nil,
-                logFilename: String = "app.log") throws {
+                logFilename: String = "app.log", denyOutboundIP: Bool = false) throws {
         let profile = existingProfile ?? work.appendingPathComponent("profile", isDirectory: true)
         if existingProfile == nil {
             try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
@@ -288,7 +298,12 @@ private final class MacOSAppDriver {
         try Data().write(to: path)
         let output = try FileHandle(forWritingTo: path)
         log = output
-        process.executableURL = executable
+        if denyOutboundIP {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            process.arguments = ["-p", "(version 1)(allow default)(deny network-outbound (remote ip))", executable.path]
+        } else {
+            process.executableURL = executable
+        }
         process.currentDirectoryURL = work
         var environment = ProcessInfo.processInfo.environment
         environment["MARKWRITER_PROFILE_DIR"] = profile.path
@@ -618,6 +633,30 @@ private final class MacOSAppDriver {
         try pressButton(close, "Close comparison")
         _ = try wait("comparison dismissed") {
             self.containsText("Markdown comparison — ", in: self.elements, prefix: true) ? nil : true
+        }
+    }
+    #endif
+
+    #if HOSTED_SAMPLES_ACCEPTANCE
+    func verifySampleHelp() throws {
+        try menu("Help", "User Guide")
+        let search: AXUIElement = try wait("offline User Guide search") {
+            let nodes = self.elements
+            guard self.containsText("A guide available offline", in: nodes) else { return nil }
+            return nodes.first {
+                ["AXSearchField", "AXTextField", "AXComboBox"].contains(MacOSAppAX.role($0)) &&
+                MacOSAppAX.text($0).contains(where: { ["Search help", "Search topics"].contains($0) })
+            }
+        }
+        try fill(search, "download sample documents")
+        _ = try wait("download button in searched Help") {
+            self.button("Download sample documents", in: self.elements)
+        }
+        try snapshot("sample-help-accessibility.json")
+        let close = try wait("User Guide close button") { self.button("Close", in: self.elements) }
+        try pressButton(close, "Close User Guide")
+        _ = try wait("User Guide dismissed") {
+            self.containsText("A guide available offline", in: self.elements) ? nil : true
         }
     }
     #endif
@@ -1093,6 +1132,35 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                                          executableSha256: executableSha256, pointerMenus: pointerMenus)
         }
         #endif
+        #if HOSTED_SAMPLES_ACCEPTANCE
+        try step("sample-help", ["Opened the offline User Guide and found the download action by searching",
+                                 "Opened a writable extracted sample and retained exact bytes on native Save"],
+                 ["sample-help.json", "sample-help-accessibility.json"]) {
+            driver?.stop()
+            let sample = results.deletingLastPathComponent()
+                .appendingPathComponent("sample-pack/source-fidelity.md")
+            let expected = try Data(contentsOf: fixtures.appendingPathComponent("source-fidelity/installed.input.md"))
+            try macOSAppRequire(Data(contentsOf: sample) == expected, "Extracted sample differs from the tracked fixture")
+            let scratch = work.appendingPathComponent("sample-help", isDirectory: true)
+            try fs.createDirectory(at: scratch, withIntermediateDirectories: false)
+            let copy = scratch.appendingPathComponent(sample.lastPathComponent)
+            try fs.copyItem(at: sample, to: copy)
+            let sampleDriver = MacOSAppDriver(app: app, work: scratch, results: results, pointerMenus: pointerMenus)
+            driver = sampleDriver
+            try sampleDriver.launch(executable, logFilename: "sample-help.log", denyOutboundIP: true)
+            try sampleDriver.verifySampleHelp()
+            try sampleDriver.open(copy)
+            try sampleDriver.saveAndVerify(copy, equals: expected)
+            guard let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  let source = ProcessInfo.processInfo.environment["GITHUB_SHA"] else {
+                throw MacOSAppAcceptanceError("Missing installed sample Help provenance")
+            }
+            let archive = sample.deletingLastPathComponent().appendingPathComponent("MarkWriter-\(version)-samples.zip")
+            let evidence = try MacOSSampleHelpReceipt(passed: true, version: version, source: source,
+                fixtureSha256: macOSAppHash(expected), archiveSha256: macOSAppHash(Data(contentsOf: archive)))
+            try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("sample-help.json"))
+        }
+        #endif
         receipt.passed = true
         try writeMacOSAppJSON(receipt, to: resultPath)
     } catch {
@@ -1385,10 +1453,10 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
-    let baselineSupportsDetection = baselineVersion == "2.29.3"
+    let baselineSupportsDetection = baselineVersion != "2.28.3"
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -1535,13 +1603,18 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
     }
     try macOSAppRequire(config(trial)[preference] as? Bool == false, "v\(baselineVersion) did not preserve the detection opt-out")
+    if baselineVersion == "2.30.2" {
+        try older.saveAndVerify(file, equals: Data(edited.utf8))
+        try verifyWorkspace(older, profile: trial, phase: "baseline-saved", draft: edited, saved: edited)
+    }
     older.stopAfterRecoverySnapshot()
 
     let returned = MacOSAppDriver(app: app, work: journey, results: results, pointerMenus: pointerMenus)
     driver = returned
     try returned.launch(executable, usingExistingProfile: trial, logFilename: "mixed-fence-return.log")
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
-    try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited)
+    try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited,
+                        saved: baselineVersion == "2.30.2" ? edited : nil)
     try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
     try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
     try returned.saveAndVerify(file, equals: Data(edited.utf8))
