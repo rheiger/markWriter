@@ -645,14 +645,46 @@ private final class MacOSAppDriver {
     #endif
 
     #if HOSTED_SAMPLES_ACCEPTANCE
+    private func sampleGuideAppeared(in nodes: [AXUIElement]) -> Bool {
+        containsText("MarkWriter Help", in: nodes) || containsText("A guide available offline", in: nodes)
+    }
+
+    private func readySampleWindow() -> AXUIElement? {
+        guard ownsForeground, let window, MacOSAppAX.title(window) == "Untitled",
+              let focused: AXUIElement = MacOSAppAX.value(application, kAXFocusedWindowAttribute),
+              MacOSAppAX.same(window, focused) else { return nil }
+        let nodes = MacOSAppAX.elements(window)
+        guard !sampleGuideAppeared(in: nodes),
+              !nodes.contains(where: { ["AXDialog", "AXSheet"].contains(MacOSAppAX.role($0)) }),
+              observedView(nodes).mode == "WYSIWYG",
+              nodes.contains(where: { MacOSAppAX.role($0) == "AXTextArea" }),
+              containsText("Ready", in: nodes) else { return nil }
+        return window
+    }
+
     func verifySampleHelp() throws {
-        try menu("Help", "User Guide")
+        let ready = try wait("focused, ready Untitled editor before opening the User Guide") {
+            self.readySampleWindow()
+        }
+        try menu("Help", "User Guide", pointerFallback: true)
+        let opened = try observe("native User Guide after verified pointer input", timeout: 4) {
+            self.sampleGuideAppeared(in: self.elements) ? true : nil
+        }
+        if opened == nil {
+            try snapshot("sample-help-after-pointer.json")
+            // A visible or still-mounting guide must proceed to search verification.
+            // Retry once only while the same ready editor is still exposed.
+            if let current = readySampleWindow(), MacOSAppAX.same(current, ready) {
+                try menu("Help", "User Guide")
+            }
+        }
         let search: AXUIElement = try wait("offline User Guide search") {
             let nodes = self.elements
             guard self.containsText("A guide available offline", in: nodes) else { return nil }
             return nodes.first {
                 ["AXSearchField", "AXTextField", "AXComboBox"].contains(MacOSAppAX.role($0)) &&
-                MacOSAppAX.text($0).contains(where: { ["Search help", "Search topics"].contains($0) })
+                (MacOSAppAX.text($0).contains(where: { ["Search help", "Search topics"].contains($0) }) ||
+                 MacOSAppAX.string($0, kAXPlaceholderValueAttribute) == "Search topics")
             }
         }
         try fill(search, "download sample documents")
