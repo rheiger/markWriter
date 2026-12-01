@@ -196,6 +196,13 @@ private struct MacOSAppViewRetry: Encodable {
     let attempt: Int
     let ownedAppFrontmost: Bool
     let inputMethod: String?
+    let nativeMenu: MacOSAppViewMenuState?
+}
+
+private struct MacOSAppViewMenuState: Encodable {
+    let selected: Bool?
+    let markedModeTitles: [String]
+    let mainWindowIsFocused: Bool?
 }
 
 private struct MacOSAppMenuHit: Encodable {
@@ -722,10 +729,10 @@ private final class MacOSAppDriver {
         // pane has not appeared. The renderer has its own subsequent wait.
         for attempt in 1...3 {
             #if HOSTED_MARKDOWN_COMPARISON
-            // On hosted macOS, an AX press sometimes reports success while
-            // the previous pane remains visible. Retry through the verified
-            // on-screen menu controls instead of repeating the AX press.
-            let pointerFallback = !pointerMenus && attempt > 1
+            // Both hosted failures started with AXPress while the same
+            // executable passed through the pinned offline pointer driver.
+            // Use the verified pointer path first, with one AX fallback.
+            let pointerFallback = !pointerMenus && attempt != 2
             let inputMethod: String? = pointerMenus ? nil : (pointerFallback ? "verified-pointer" : "accessibility")
             #else
             let pointerFallback = false
@@ -737,14 +744,32 @@ private final class MacOSAppDriver {
                 observed = self.observedView(self.elements).mode
                 return observed == mode ? true : nil
             }
-            if appeared != nil && !pointerFallback { return }
+            if appeared != nil && (inputMethod == nil || attempt == 1) { return }
+            let nativeState = inputMethod == nil ? nil : hostedViewMenuState()
             viewRetries.append(MacOSAppViewRetry(requested: mode, observed: observed,
                                                   attempt: attempt, ownedAppFrontmost: ownsForeground,
-                                                  inputMethod: inputMethod))
+                                                  inputMethod: inputMethod, nativeMenu: nativeState))
             try writeMacOSAppJSON(viewRetries, to: results.appendingPathComponent("view-retries.json"))
             if appeared != nil { return }
         }
         throw MacOSAppAcceptanceError("Native View → \(mode) did not expose the corresponding pane after three attempts")
+    }
+
+    private func hostedViewMenuState() -> MacOSAppViewMenuState {
+        let view = nativeMenu("View")
+        let checkedModes = view.map { menu in
+            MacOSAppAX.elements(menu, maximum: 128).filter { element in
+                MacOSAppAX.role(element) == "AXMenuItem" &&
+                    ["Source", "Split", "Preview", "WYSIWYG"].contains(MacOSAppAX.title(element)) &&
+                    !(MacOSAppAX.string(element, kAXMenuItemMarkCharAttribute) ?? "").isEmpty
+            }.map(MacOSAppAX.title)
+        } ?? []
+        let focused: AXUIElement? = MacOSAppAX.value(application, kAXFocusedWindowAttribute)
+        return MacOSAppViewMenuState(
+            selected: view.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
+            markedModeTitles: checkedModes,
+            mainWindowIsFocused: focused.flatMap { target in window.map { MacOSAppAX.same(target, $0) } }
+        )
     }
 
     func verifyView(_ mode: String, diagram: [String], rejected: Bool) throws {
