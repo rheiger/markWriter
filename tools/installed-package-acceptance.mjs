@@ -16,7 +16,7 @@ import { codeFixtureCases } from './code-fixtures.mjs'
 import { spawn } from 'node:child_process'
 import { stopOwnedApplication, processInventory, ownedDescendants } from './owned-process.mjs'
 import { verifyNativeWorkerResponse } from './worker-response-acceptance.mjs'
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -122,10 +122,11 @@ async function mode(markdown){
 }
 async function diagrams(){await wait(()=>run('return document.querySelectorAll("[data-active=true] .markwriter-preview svg").length===3'),'offline Mermaid and DOT Preview')}
 async function openDocument(path,title){
+ const expectedPath=process.platform==='linux'?await realpath(path):null
  await menu('File','Open...');await dialog(path)
  await wait(()=>run(`const tab = document.querySelector('[role=tab][aria-selected=true]');
    return tab?.textContent.includes(arguments[0]) && (!arguments[1] || tab.title === arguments[1]);`,
-   title,process.platform==='linux'?path:null),'ordinary OS Open '+title)
+   title,expectedPath),'ordinary OS Open '+title)
 }
 async function closeCurrentDocument(){
  const id=await run('return document.querySelector("[data-active=true]")?.getAttribute("data-document-id")')
