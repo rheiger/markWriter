@@ -340,6 +340,7 @@ fn main() {
             native_menu::sync_native_menu,
             update_policy::check_updates,
             update_policy::open_update_link,
+            update_policy::open_sample_documents,
             window_service::take_os_open,
             sql_import::pick_sql_source,
             settings_profile::import_settings_profile,

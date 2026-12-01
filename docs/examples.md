@@ -6,6 +6,38 @@ fresh profile for persistence checks. The [isolated desktop setup](development-s
 explains how to start MarkWriter with `MARKWRITER_PROFILE_DIR`. In the app,
 open **Help → User Guide** to find the Help topics below.
 
+## Downloadable samples
+
+In MarkWriter, open **Help → User Guide**, then choose **Download sample
+documents** under **Getting started**. The system browser downloads
+`MarkWriter-<version>-samples.zip` from the GitHub release for the running
+version. Extract the ZIP to a writable folder and follow its README. The download
+requires internet access. The extracted examples and their rendered diagrams
+work offline.
+
+| Archive entry | Repository source |
+| --- | --- |
+| `README.md` | [Sample walkthrough](../tools/samples/README.md) |
+| `LICENSE` | [MarkWriter MIT license and attribution](../LICENSE) |
+| `source-fidelity.md` | [Source fidelity fixture](../tools/fixtures/source-fidelity/installed.input.md) |
+| `technical-writing.md` | [Technical writing fixture](../tools/fixtures/technical-writing-2.5.md) |
+| `mixed-fences.md` | [Mixed fences fixture](../tools/fixtures/mixed-fences/mixed.md) |
+
+Each document is original synthetic MarkWriter project material distributed
+under the included MIT license. The ZIP contains no bundled third-party code,
+fonts, or images. The HTML export exercise includes a link to example.com and
+requires a connection only to visit that destination.
+
+Build and verify the ZIP from the release tree with Node 24 and `unzip`.
+
+```sh
+node tools/build-samples.mjs /path/to/new/staging-directory
+node --test tools/build-samples.test.mjs
+```
+
+The test uses an independent extractor, compares every extracted entry byte
+for byte with its repository source and checks the digest across two builds.
+
 ## Saving and recovering documents
 
 | Example | Expected result | Help and checks |

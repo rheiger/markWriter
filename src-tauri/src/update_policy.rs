@@ -282,6 +282,22 @@ pub async fn open_update_link(version: String, url: String) -> Result<(), String
     if !is_update_link(InstallerPlatform::current(), &version, &url) {
         return Err("Invalid MarkWriter release link".to_owned());
     }
+    hand_off_to_browser(url).await
+}
+
+fn sample_documents_url(version: &str) -> String {
+    asset_url(
+        &format!("v{version}"),
+        &format!("MarkWriter-{version}-samples.zip"),
+    )
+}
+
+#[tauri::command]
+pub async fn open_sample_documents() -> Result<(), String> {
+    hand_off_to_browser(sample_documents_url(env!("CARGO_PKG_VERSION"))).await
+}
+
+async fn hand_off_to_browser(url: String) -> Result<(), String> {
     match tauri::async_runtime::spawn_blocking(move || open_in_default_browser(&url)).await {
         Ok(true) => Ok(()),
         _ => Err("Could not open the default browser".to_owned()),
@@ -352,6 +368,14 @@ fn open_in_default_browser(_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn samples_download_targets_the_running_release() {
+        assert_eq!(
+            sample_documents_url("2.31.3"),
+            "https://github.com/rheiger/markWriter/releases/download/v2.31.3/MarkWriter-2.31.3-samples.zip"
+        );
+    }
+
     fn release(tag: &str, draft: bool, prerelease: bool) -> Release {
         Release {
             tag_name: tag.into(),
