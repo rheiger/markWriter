@@ -19,6 +19,12 @@ if [[ -z "$package_dialog_window" ]]; then
   exit 1
 fi
 package_dialog_capture before
+package_dialog_name=$(xdotool getwindowname "$package_dialog_window")
+if [[ "$package_dialog_name" == Open || "$package_dialog_name" == 'Open File' ]]; then
+  # Bound the helper as a whole as well as each accessibility/readiness wait.
+  exec timeout --kill-after=2 30 /usr/bin/python3 -B "$(dirname "$0")/package-open-linux.py" \
+    "$package_dialog_window" "$package_dialog_name" "$package_dialog_path"
+fi
 for package_input_attempt in {1..3}; do
   xdotool windowactivate --sync "$package_dialog_window"
   xdotool windowfocus --sync "$package_dialog_window"
