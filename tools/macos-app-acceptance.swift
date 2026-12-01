@@ -649,8 +649,10 @@ private final class MacOSAppDriver {
             }
         }
         try fill(search, "download sample documents")
-        _ = try wait("download button in searched Help") {
-            self.button("Download sample documents", in: self.elements)
+        _ = try wait("download button in searched Help") { () -> AXUIElement? in
+            let nodes = self.elements
+            guard self.containsText("1 topic found", in: nodes) else { return nil }
+            return self.button("Download sample documents", in: nodes)
         }
         try snapshot("sample-help-accessibility.json")
         let close = try wait("User Guide close button") { self.button("Close", in: self.elements) }

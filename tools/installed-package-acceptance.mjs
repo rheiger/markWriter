@@ -292,8 +292,9 @@ async function verifyInstalledSamples(version) {
  await run(`const input = document.querySelector(".help-dialog input[type=search]");
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, arguments[0]);
    input.dispatchEvent(new Event("input", { bubbles: true }))`, 'download sample documents')
- await wait(() => run(`return [...document.querySelectorAll(".help-dialog article button")]
-   .some(button => button.textContent.trim() === "Download sample documents" && !button.disabled)`), 'download entry exposed by Help search')
+ await wait(() => run(`return document.querySelector(".help-dialog [aria-live=polite]")?.textContent.trim() === "1 topic found"
+   && [...document.querySelectorAll(".help-dialog article button")]
+     .some(button => button.textContent.trim() === "Download sample documents" && !button.disabled)`), 'download entry exposed by Help search')
  await click('//dialog[contains(@class,"help-dialog")]//button[normalize-space(.)="Close"]')
  await openDocument(path, 'source-fidelity.md')
  const copy = join(fixture, 'sample-copy.md')
