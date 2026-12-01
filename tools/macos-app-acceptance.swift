@@ -110,6 +110,32 @@ private struct MacOSAppFidelityEvidence: Encodable {
     let exactMatch: Bool
 }
 
+#if HOSTED_SAMPLES_ACCEPTANCE
+private struct MacOSSampleHelpReceipt: Encodable {
+    let passed: Bool
+    let version: String
+    let source: String
+    let fixtureSha256: String
+    let archiveSha256: String
+}
+
+private struct MacOSSampleSaveObservation: Encodable {
+    let diskSha256: String?
+    let ownedEditorFocused: Bool
+    let tabDirty: Bool?
+    let editedIntroduction: Bool
+}
+
+private struct MacOSSampleSaveFailure: Encodable {
+    let originalSha256: String
+    let expectedSha256: String
+    let before: MacOSSampleSaveObservation
+    let after: MacOSSampleSaveObservation
+    let saveClickPosted: Bool
+    let reason: String
+}
+#endif
+
 private struct MacOSAppCase: Encodable {
     let name: String
     let passed: Bool
@@ -143,7 +169,7 @@ private func macOSAppHash(_ bytes: Data) -> String {
     SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
 
-#if HOSTED_BACKUP_ACCEPTANCE
+#if HOSTED_BACKUP_ACCEPTANCE || HOSTED_SAMPLES_ACCEPTANCE
 private func macOSAppPhysicalPath(_ url: URL) throws -> String {
     // Foundation can abbreviate /private/var as /var. Match Rust's canonicalize.
     guard let physical = url.path.withCString({ realpath($0, nil) }) else {
@@ -186,6 +212,13 @@ private struct MacOSAppViewRetry: Encodable {
     let attempt: Int
     let ownedAppFrontmost: Bool
     let inputMethod: String?
+    let nativeMenu: MacOSAppViewMenuState?
+}
+
+private struct MacOSAppViewMenuState: Encodable {
+    let selected: Bool?
+    let markedModeTitles: [String]
+    let mainWindowIsFocused: Bool?
 }
 
 private struct MacOSAppMenuHit: Encodable {
@@ -271,7 +304,7 @@ private final class MacOSAppDriver {
     }
 
     func launch(_ executable: URL, usingExistingProfile existingProfile: URL? = nil,
-                logFilename: String = "app.log") throws {
+                logFilename: String = "app.log", denyOutboundIP: Bool = false) throws {
         let profile = existingProfile ?? work.appendingPathComponent("profile", isDirectory: true)
         if existingProfile == nil {
             try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
@@ -288,7 +321,12 @@ private final class MacOSAppDriver {
         try Data().write(to: path)
         let output = try FileHandle(forWritingTo: path)
         log = output
-        process.executableURL = executable
+        if denyOutboundIP {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            process.arguments = ["-p", "(version 1)(allow default)(deny network-outbound (remote ip))", executable.path]
+        } else {
+            process.executableURL = executable
+        }
         process.currentDirectoryURL = work
         var environment = ProcessInfo.processInfo.environment
         environment["MARKWRITER_PROFILE_DIR"] = profile.path
@@ -622,6 +660,117 @@ private final class MacOSAppDriver {
     }
     #endif
 
+    #if HOSTED_SAMPLES_ACCEPTANCE
+    private func sampleGuideAppeared(in nodes: [AXUIElement]) -> Bool {
+        containsText("MarkWriter Help", in: nodes) || containsText("A guide available offline", in: nodes)
+    }
+
+    private func readySampleWindow() -> AXUIElement? {
+        guard ownsForeground, let window, MacOSAppAX.title(window) == "Untitled",
+              let focused: AXUIElement = MacOSAppAX.value(application, kAXFocusedWindowAttribute),
+              MacOSAppAX.same(window, focused) else { return nil }
+        let nodes = MacOSAppAX.elements(window)
+        guard !sampleGuideAppeared(in: nodes),
+              !nodes.contains(where: { ["AXDialog", "AXSheet"].contains(MacOSAppAX.role($0)) }),
+              observedView(nodes).mode == "WYSIWYG",
+              nodes.contains(where: { MacOSAppAX.role($0) == "AXTextArea" }),
+              containsText("Ready", in: nodes) else { return nil }
+        return window
+    }
+
+    func verifySampleHelp() throws {
+        let ready = try wait("focused, ready Untitled editor before opening the User Guide") {
+            self.readySampleWindow()
+        }
+        try menu("Help", "User Guide", pointerFallback: true)
+        let opened = try observe("native User Guide after verified pointer input", timeout: 4) {
+            self.sampleGuideAppeared(in: self.elements) ? true : nil
+        }
+        if opened == nil {
+            try snapshot("sample-help-after-pointer.json")
+            // A visible or still-mounting guide must proceed to search verification.
+            // Retry once only while the same ready editor is still exposed.
+            if let current = readySampleWindow(), MacOSAppAX.same(current, ready) {
+                try menu("Help", "User Guide")
+            }
+        }
+        let search: AXUIElement = try wait("offline User Guide search") {
+            let nodes = self.elements
+            guard self.containsText("A guide available offline", in: nodes) else { return nil }
+            return nodes.first {
+                ["AXSearchField", "AXTextField", "AXComboBox"].contains(MacOSAppAX.role($0)) &&
+                (MacOSAppAX.text($0).contains(where: { ["Search help", "Search topics"].contains($0) }) ||
+                 MacOSAppAX.string($0, kAXPlaceholderValueAttribute) == "Search topics")
+            }
+        }
+        try fill(search, "download sample documents")
+        _ = try wait("download button in searched Help") { () -> AXUIElement? in
+            let nodes = self.elements
+            guard self.containsText("1 topic found", in: nodes) else { return nil }
+            return self.button("Download sample documents", in: nodes)
+        }
+        try snapshot("sample-help-accessibility.json")
+        let close = try wait("User Guide close button") { self.button("Close", in: self.elements) }
+        try pressButton(close, "Close User Guide")
+        _ = try wait("User Guide dismissed") {
+            self.containsText("A guide available offline", in: self.elements) ? nil : true
+        }
+    }
+
+    func saveEditedSample(_ file: URL, original: Data, expected: Data) throws {
+        let title = file.lastPathComponent
+        let path = try macOSAppPhysicalPath(file)
+
+        func observeEditor() -> (window: AXUIElement?, dirty: Bool?, edited: Bool) {
+            guard ownsForeground, let window, MacOSAppAX.title(window) == title,
+                  let focused: AXUIElement = MacOSAppAX.value(application, kAXFocusedWindowAttribute),
+                  MacOSAppAX.same(window, focused) else { return (nil, nil, false) }
+            let nodes = MacOSAppAX.elements(window)
+            let names = nodes.first {
+                ["AXTab", "AXRadioButton", "AXButton"].contains(MacOSAppAX.role($0)) &&
+                    MacOSAppAX.text($0).contains(path)
+            }.map(MacOSAppAX.text) ?? []
+            let dirty = names.contains("Unsaved " + title) ? true : (names.contains(title) ? false : nil)
+            let edited = observedView(nodes).mode == "WYSIWYG" &&
+                containsText("Edited Intro paragraph.", in: nodes, prefix: true)
+            return (window, dirty, edited)
+        }
+
+        func diagnostic() -> MacOSSampleSaveObservation {
+            let state = observeEditor()
+            return MacOSSampleSaveObservation(
+                diskSha256: (try? Data(contentsOf: file)).map(macOSAppHash),
+                ownedEditorFocused: state.window != nil, tabDirty: state.dirty, editedIntroduction: state.edited
+            )
+        }
+
+        var before = diagnostic()
+        var saveClickPosted = false
+        do {
+            let editor = try wait("owned, focused sample with a dirty tab and edited introduction") {
+                let state = observeEditor()
+                return state.dirty == true && state.edited ? state.window : nil
+            }
+            before = diagnostic()
+            try macOSAppRequire(Data(contentsOf: file) == original, "Sample bytes changed before the native Save")
+            try menu("File", "Save", pointerFallback: true)
+            saveClickPosted = true
+            _ = try wait("one native Save writes exact sample bytes and clears the dirty mark") {
+                guard (try? Data(contentsOf: file)) == expected else { return nil as Bool? }
+                let state = observeEditor()
+                guard let current = state.window, MacOSAppAX.same(current, editor),
+                      state.dirty == false, state.edited else { return nil }
+                return true
+            }
+        } catch {
+            let failure = MacOSSampleSaveFailure(originalSha256: macOSAppHash(original), expectedSha256: macOSAppHash(expected),
+                before: before, after: diagnostic(), saveClickPosted: saveClickPosted, reason: error.localizedDescription)
+            try? writeMacOSAppJSON(failure, to: results.appendingPathComponent("sample-save-failure.json"))
+            throw error
+        }
+    }
+    #endif
+
     func reverseDependency() throws {
         try menu("Edit", "Replace")
         try setSourceSearchRegex(true)
@@ -681,10 +830,10 @@ private final class MacOSAppDriver {
         // pane has not appeared. The renderer has its own subsequent wait.
         for attempt in 1...3 {
             #if HOSTED_MARKDOWN_COMPARISON
-            // On hosted macOS, an AX press sometimes reports success while
-            // the previous pane remains visible. Retry through the verified
-            // on-screen menu controls instead of repeating the AX press.
-            let pointerFallback = !pointerMenus && attempt > 1
+            // Both hosted failures started with AXPress while the same
+            // executable passed through the pinned offline pointer driver.
+            // Use the verified pointer path first, with one AX fallback.
+            let pointerFallback = !pointerMenus && attempt != 2
             let inputMethod: String? = pointerMenus ? nil : (pointerFallback ? "verified-pointer" : "accessibility")
             #else
             let pointerFallback = false
@@ -696,14 +845,32 @@ private final class MacOSAppDriver {
                 observed = self.observedView(self.elements).mode
                 return observed == mode ? true : nil
             }
-            if appeared != nil && !pointerFallback { return }
+            if appeared != nil && (inputMethod == nil || attempt == 1) { return }
+            let nativeState = inputMethod == nil ? nil : hostedViewMenuState()
             viewRetries.append(MacOSAppViewRetry(requested: mode, observed: observed,
                                                   attempt: attempt, ownedAppFrontmost: ownsForeground,
-                                                  inputMethod: inputMethod))
+                                                  inputMethod: inputMethod, nativeMenu: nativeState))
             try writeMacOSAppJSON(viewRetries, to: results.appendingPathComponent("view-retries.json"))
             if appeared != nil { return }
         }
         throw MacOSAppAcceptanceError("Native View → \(mode) did not expose the corresponding pane after three attempts")
+    }
+
+    private func hostedViewMenuState() -> MacOSAppViewMenuState {
+        let view = nativeMenu("View")
+        let checkedModes = view.map { menu in
+            MacOSAppAX.elements(menu, maximum: 128).filter { element in
+                MacOSAppAX.role(element) == "AXMenuItem" &&
+                    ["Source", "Split", "Preview", "WYSIWYG"].contains(MacOSAppAX.title(element)) &&
+                    !(MacOSAppAX.string(element, kAXMenuItemMarkCharAttribute) ?? "").isEmpty
+            }.map(MacOSAppAX.title)
+        } ?? []
+        let focused: AXUIElement? = MacOSAppAX.value(application, kAXFocusedWindowAttribute)
+        return MacOSAppViewMenuState(
+            selected: view.flatMap { MacOSAppAX.value($0, kAXSelectedAttribute) },
+            markedModeTitles: checkedModes,
+            mainWindowIsFocused: focused.flatMap { target in window.map { MacOSAppAX.same(target, $0) } }
+        )
     }
 
     func verifyView(_ mode: String, diagram: [String], rejected: Bool) throws {
@@ -1093,6 +1260,39 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
                                          executableSha256: executableSha256, pointerMenus: pointerMenus)
         }
         #endif
+        #if HOSTED_SAMPLES_ACCEPTANCE
+        try step("sample-help", ["Opened the offline User Guide and found the download action by searching",
+                                 "Opened a writable extracted sample and verified exact bytes after one native Save"],
+                 ["sample-help.json", "sample-help-accessibility.json"]) {
+            driver?.stop()
+            let sample = results.deletingLastPathComponent()
+                .appendingPathComponent("sample-pack/source-fidelity.md")
+            let expected = try Data(contentsOf: fixtures.appendingPathComponent("source-fidelity/installed.input.md"))
+            try macOSAppRequire(Data(contentsOf: sample) == expected, "Extracted sample differs from the tracked fixture")
+            let scratch = work.appendingPathComponent("sample-help", isDirectory: true)
+            try fs.createDirectory(at: scratch, withIntermediateDirectories: false)
+            let copy = scratch.appendingPathComponent(sample.lastPathComponent)
+            try fs.copyItem(at: sample, to: copy)
+            let sampleDriver = MacOSAppDriver(app: app, work: scratch, results: results, pointerMenus: pointerMenus)
+            driver = sampleDriver
+            try sampleDriver.launch(executable, logFilename: "sample-help.log", denyOutboundIP: true)
+            try sampleDriver.verifySampleHelp()
+            try sampleDriver.open(copy)
+            try sampleDriver.selectView("WYSIWYG")
+            try sampleDriver.insertFidelityPrefix()
+            let edited = try Data(contentsOf: fixtures.appendingPathComponent("source-fidelity/installed.expected.md"))
+            try macOSAppRequire(Data("Edited ".utf8) + expected == edited, "Unexpected edit fixture")
+            try sampleDriver.saveEditedSample(copy, original: expected, expected: edited)
+            guard let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  let source = ProcessInfo.processInfo.environment["GITHUB_SHA"] else {
+                throw MacOSAppAcceptanceError("Missing installed sample Help provenance")
+            }
+            let archive = sample.deletingLastPathComponent().appendingPathComponent("MarkWriter-\(version)-samples.zip")
+            let evidence = try MacOSSampleHelpReceipt(passed: true, version: version, source: source,
+                fixtureSha256: macOSAppHash(expected), archiveSha256: macOSAppHash(Data(contentsOf: archive)))
+            try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("sample-help.json"))
+        }
+        #endif
         receipt.passed = true
         try writeMacOSAppJSON(receipt, to: resultPath)
     } catch {
@@ -1385,10 +1585,10 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
-    let baselineSupportsDetection = baselineVersion == "2.29.3"
+    let baselineSupportsDetection = baselineVersion != "2.28.3"
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -1535,13 +1735,18 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
     }
     try macOSAppRequire(config(trial)[preference] as? Bool == false, "v\(baselineVersion) did not preserve the detection opt-out")
+    if baselineVersion == "2.30.2" {
+        try older.saveAndVerify(file, equals: Data(edited.utf8))
+        try verifyWorkspace(older, profile: trial, phase: "baseline-saved", draft: edited, saved: edited)
+    }
     older.stopAfterRecoverySnapshot()
 
     let returned = MacOSAppDriver(app: app, work: journey, results: results, pointerMenus: pointerMenus)
     driver = returned
     try returned.launch(executable, usingExistingProfile: trial, logFilename: "mixed-fence-return.log")
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
-    try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited)
+    try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited,
+                        saved: baselineVersion == "2.30.2" ? edited : nil)
     try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
     try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
     try returned.saveAndVerify(file, equals: Data(edited.utf8))

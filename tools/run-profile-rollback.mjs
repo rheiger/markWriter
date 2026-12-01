@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { baselineVersion, recoveredMarkdown, savedMarkdown, sha256 } from './profile-rollback-acceptance.mjs'
+import { recoveredMarkdown, savedMarkdown, sha256 } from './profile-rollback-acceptance.mjs'
+import { releasePolicy, rollbackBaseline } from './release-policy.mjs'
 
 const platform = process.platform
 const windows = platform === 'win32'
@@ -24,13 +25,11 @@ const platformName = windows ? 'windows-x64' : 'ubuntu-26.04-x64'
 const binary = windows ? join(env.ProgramFiles, 'MarkWriter', 'markwriter.exe') : '/usr/bin/markwriter'
 assert.equal(await realpath(env.MARKWRITER_BINARY), await realpath(binary), 'Use the ordinary installed package path')
 if (windows) assert.ok(env.MARKWRITER_GSUDO && env.MARKWRITER_NATIVE_DRIVER, 'Use the qualified Windows desktop driver')
-const baselineSource = 'ed715305618dea13dea49be5b8ac5c1d89577227'
-const baselinePackageSha256 = windows
-  ? 'c18dbb03ffbcf8dc99e6525b5143b5b8245f6753544c37043039e3fb45caa8b7'
-  : '3590f1258830751653dc5b3ab56f67a87b689a2aa62fb3a863031576d234b0e3'
-const baselineExecutableSha256 = windows
-  ? '3844825063b882b81aaa994391de995df133b74c014eedace7b8f1d4ab153f9d'
-  : '8ddac8dc549d06bc84f3dc40453aca6f0ff0e91419067f78ad265b00c11e2e96'
+const { version: baselineVersion, source: baselineSource } = rollbackBaseline
+const {
+  packageSha256: baselinePackageSha256,
+  executableSha256: baselineExecutableSha256,
+} = rollbackBaseline.packages[platformName]
 const suffix = windows ? '.exe' : '.deb'
 const root = resolve(import.meta.dirname, '..')
 const assets = join(root, 'release-assets')
@@ -100,7 +99,7 @@ async function exercise(phase, version, executableSha256) {
 
 try {
   const { version } = await readJson(join(root, 'src-tauri/tauri.conf.json'))
-  assert.match(version, /^2\.30\.\d+$/)
+  assert.equal(version, releasePolicy.version)
   const manifest = await readJson(join(assets, platformName + '.manifest.json'))
   assert.equal(manifest.version, version)
   assert.equal(manifest.source, env.GITHUB_SHA)

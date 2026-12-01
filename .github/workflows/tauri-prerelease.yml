@@ -81,6 +81,20 @@ jobs:
           # Tauri bundles without a signing identity. macOS seals the final DMG below.
           CI: true
         run: node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --ci --bundles ${{ matrix.bundles }}
+      - name: Extract versioned samples for installed Help acceptance
+        run: |
+          version=$(node -p "require('./frontend/package.json').version")
+          sample_dir=package-acceptance-results/sample-pack
+          mkdir -p "$sample_dir"
+          node tools/build-samples.mjs "$sample_dir"
+          archive="$sample_dir/MarkWriter-$version-samples.zip"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            MARKWRITER_SAMPLE_ARCHIVE="$archive" MARKWRITER_SAMPLE_DIR="$sample_dir" \
+              pwsh -NoProfile -Command 'Expand-Archive -LiteralPath $env:MARKWRITER_SAMPLE_ARCHIVE -DestinationPath $env:MARKWRITER_SAMPLE_DIR'
+          else
+            unzip -q "$archive" -d "$sample_dir"
+          fi
+          cmp "$sample_dir/source-fidelity.md" tools/fixtures/source-fidelity/installed.input.md
       - name: Install external native test driver
         if: runner.os != 'macOS'
         run: cargo install tauri-driver --version 2.1.0 --locked
@@ -158,7 +172,7 @@ jobs:
         run: |
           ./tools/test-windows-uninstall.ps1
           node tools/shell-preview-assets.mjs explorer release-assets package-acceptance-results/explorer-preview.json
-      - name: Rehearse installed v2.29.3 profile rollback
+      - name: Rehearse installed v2.30.2 profile rollback
         if: runner.os != 'macOS'
         run: node tools/run-profile-rollback.mjs && node tools/release-metadata.mjs --attach-profile-rollback
       - name: Retain production packages and provenance
