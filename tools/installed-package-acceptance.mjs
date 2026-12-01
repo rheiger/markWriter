@@ -16,7 +16,7 @@ import { codeFixtureCases } from './code-fixtures.mjs'
 import { spawn } from 'node:child_process'
 import { stopOwnedApplication, processInventory, ownedDescendants } from './owned-process.mjs'
 import { verifyNativeWorkerResponse } from './worker-response-acceptance.mjs'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -44,14 +44,65 @@ async function request(method,path,body){const r=await fetch('http://127.0.0.1:4
 const run=(script,...args)=>request('POST',`/session/${session}/execute/sync`,{script,args})
 async function wait(check,name,timeout=30000){const end=Date.now()+timeout;let error;while(Date.now()<end){if(launchError)throw launchError;try{const v=await check();if(v)return v}catch(e){error=e}await delay(100)}throw new Error('Timed out: '+name+(error?': '+error:''))}
 async function click(xpath){const e=await request('POST',`/session/${session}/element`,{using:'xpath',value:xpath});await request('POST',`/session/${session}/element/${e['element-6066-11e4-a52e-4f735466cecf']}/click`,{})}
+const clickViewport = (id, { x, y }) => request('POST', `/session/${session}/actions`, { actions: [{
+ type: 'pointer', id, parameters: { pointerType: 'mouse' },
+ actions: [{ type: 'pointerMove', duration: 0, origin: 'viewport', x, y },
+   { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }],
+}] })
 async function closeMenu(){
  // Exercise outside-click dismissal using real pointer input at a viewport
  // edge; the overlay center can overlap the dropdown at 800px.
  const point=await run('return {x:innerWidth-8,y:innerHeight-8}')
- await request('POST',`/session/${session}/actions`,{actions:[{type:'pointer',id:'menu-dismiss',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:0,origin:'viewport',x:point.x,y:point.y},{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
+ await clickViewport('menu-dismiss',point)
  await wait(()=>run('return !document.querySelector(".menu-overlay,.menu-dropdown")'),'ordinary menu dismissed by outside click')
 }
-async function menu(name,option){await click(`//button[normalize-space(.)="${name}"]`);await click(`//button[normalize-space(.)="${option}" or .//span[normalize-space(.)="${option}"]]`)}
+async function clickLinuxMenu(xpath, label) {
+ let initial, observed
+ try {
+  const point = await wait(async () => {
+   observed = await run(`
+    const target = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue;
+    const inert = !!target?.closest('[inert]');
+    const modal = document.querySelector('dialog[open]')?.getAttribute('aria-label') ?? null;
+    const dialogOpen = !!document.querySelector('dialog[open]');
+    const rect = target?.getBoundingClientRect();
+    const x = rect ? Math.floor(rect.left + rect.width / 2) : -1;
+    const y = rect ? Math.floor(rect.top + rect.height / 2) : -1;
+    const hit = document.elementFromPoint(x, y);
+    const hitTarget = !!target && (target === hit || target.contains(hit));
+    const animating = !!target?.closest('.menu-dropdown')?.getAnimations()
+      .some(animation => animation.pending || animation.playState === 'running');
+    const ready = !!target && !inert && !dialogOpen && !target.disabled &&
+      rect.width > 0 && rect.height > 0 && hitTarget && !animating;
+    return { x, y, ready, inert, modal, dialogOpen, animating, hitTarget,
+      found: !!target, disabled: target?.disabled, focus: document.hasFocus(),
+      hitClass: hit?.getAttribute('class'), activeTab: document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim(),
+      openMenu: document.querySelector('.menu-trigger.active')?.textContent.trim() };`, xpath)
+   initial ??= observed
+   return observed.ready && observed
+  }, 'ready Ubuntu menu control: ' + label, 5000)
+  // WebKitGTK's element-click rejected the File trigger across modal teardown
+  // and restart. Use real pointer input once the exact control can be hit.
+  await clickViewport('ubuntu-menu', point)
+  if (!initial.ready) await appendFile(join(diagnostics, 'ubuntu-menu-readiness.jsonl'), JSON.stringify({ label, initial, ready: point }) + '\n')
+ } catch (error) {
+  await writeFile(join(diagnostics, 'ubuntu-menu-failure.json'), JSON.stringify({ label, xpath, initial, observed }, null, 2))
+  throw error
+ }
+}
+async function menu(name,option){
+ const trigger = `//button[normalize-space(.)="${name}"]`
+ const entry = `//button[normalize-space(.)="${option}" or .//span[normalize-space(.)="${option}"]]`
+ if(process.platform==='linux'){
+  const linuxTrigger = `//button[contains(concat(" ",normalize-space(@class)," ")," menu-trigger ") and normalize-space(.)="${name}"]`
+  const linuxEntry = `${linuxTrigger}/following-sibling::div[contains(concat(" ",normalize-space(@class)," ")," menu-dropdown ")]${entry}`
+  await clickLinuxMenu(linuxTrigger,name+' → '+option+' (trigger)')
+  await clickLinuxMenu(linuxEntry,name+' → '+option)
+ } else {
+  await click(trigger)
+  await click(entry)
+ }
+}
 async function newDocument(){
  const previous=await run('return document.querySelector("[data-active=true]")?.getAttribute("data-document-id")')
  await menu('File','New')
@@ -71,8 +122,11 @@ async function mode(markdown){
 }
 async function diagrams(){await wait(()=>run('return document.querySelectorAll("[data-active=true] .markwriter-preview svg").length===3'),'offline Mermaid and DOT Preview')}
 async function openDocument(path,title){
+ const expectedPath=process.platform==='linux'?await realpath(path):null
  await menu('File','Open...');await dialog(path)
- await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes(arguments[0])',title),'ordinary OS Open '+title)
+ await wait(()=>run(`const tab = document.querySelector('[role=tab][aria-selected=true]');
+   return tab?.textContent.includes(arguments[0]) && (!arguments[1] || tab.title === arguments[1]);`,
+   title,expectedPath),'ordinary OS Open '+title)
 }
 async function closeCurrentDocument(){
  const id=await run('return document.querySelector("[data-active=true]")?.getAttribute("data-document-id")')
