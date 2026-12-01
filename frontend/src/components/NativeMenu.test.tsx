@@ -169,6 +169,12 @@ describe('native Mac menu dispatch', () => {
     act(() => send('help'))
     expect(screen.getByRole('dialog')).toBeVisible()
     expect(screen.getByRole('heading', { name: /help/i })).toBeVisible()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'download sample documents' } })
+    expect(screen.getByText(/requires an internet connection/)).toBeVisible()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download sample documents' }))
+    })
+    expect(invoke).toHaveBeenCalledWith('open_sample_documents')
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })

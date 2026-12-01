@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { findHelpTopics, helpTopics, type HelpTopic } from './HelpContent'
 import './HelpDialog.css'
@@ -7,12 +8,35 @@ interface HelpDialogProps {
   returnFocusRef?: RefObject<HTMLElement>
 }
 
+function SampleDownload({ label }: { label: string }) {
+  const [opening, setOpening] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function openDownload() {
+    setOpening(true)
+    setFailed(false)
+    try {
+      await invoke('open_sample_documents')
+    } catch {
+      setFailed(true)
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return <>
+    <p><button className="help-button" type="button" disabled={opening} onClick={() => void openDownload()}>{label}</button></p>
+    {failed && <p role="alert">Could not open the default browser. Try again.</p>}
+  </>
+}
+
 function TopicContent({ topic }: { topic: HelpTopic }) {
   return <>
     <h3>{topic.title}</h3>
     {topic.blocks.map((block, index) => {
       switch (block.kind) {
         case 'paragraph': return <p key={index}>{block.text}</p>
+        case 'sample-download': return <SampleDownload key={index} label={block.label} />
         case 'example': return <figure key={index}><figcaption>{block.label}</figcaption><pre><code>{block.code}</code></pre></figure>
         case 'shortcuts': return <div className="help-table-wrap" key={index}><table>
           <thead><tr><th scope="col">Action</th><th scope="col">macOS</th><th scope="col">Windows / Linux</th></tr></thead>
@@ -65,6 +89,6 @@ export function HelpDialog({ onClose, returnFocusRef }: HelpDialogProps) {
         {active ? <TopicContent topic={active} /> : <p>No help topics match your search. Try another word or clear the search.</p>}
       </article>
     </div>
-    <footer className="help-actions"><button type="button" onClick={onClose}>Close</button></footer>
+    <footer className="help-actions"><button className="help-button" type="button" onClick={onClose}>Close</button></footer>
   </dialog>
 }

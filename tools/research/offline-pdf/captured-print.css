@@ -1,0 +1,13 @@
+@media print {
+  html { color-scheme: light; }
+  body { margin: 0; padding: 0; max-width: none; font: 14px/1.4 "Avenir Next", sans-serif; }
+  h1, h2 { break-after: avoid; }
+  img, .dot-diagram, [data-type="mermaid"] { break-inside: avoid; }
+  .dot-diagram svg, [data-type="mermaid"] svg { display: block; max-width: 100%; }
+  table { table-layout: fixed; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  td, th { padding: 4px; overflow-wrap: anywhere; }
+  pre { overflow: visible; padding: 8px; }
+  pre code { font: 12px/1.35 Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+}

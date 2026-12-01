@@ -3,3 +3,7 @@ LICENSE -text
 notices/upstream/*.txt -text
 frontend/public/THIRD_PARTY_NOTICES.txt -text
 notices/PlantUML-1.2026.10-provenance.txt text eol=lf
+
+# The sample archive must contain the same bytes on every checkout host.
+tools/fixtures/technical-writing-2.5.md text eol=lf
+tools/samples/README.md text eol=lf

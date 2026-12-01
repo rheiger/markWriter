@@ -2,8 +2,8 @@ import Foundation
 import PDFKit
 
 let arguments = CommandLine.arguments
-let phrase = "café, naïve, Zürich, Ελληνικά, δοκιμή. Units: 16 µm."
-guard arguments.count == 2,
+let phrase = arguments.count == 3 ? arguments[2] : "café, naïve, Zürich, Ελληνικά, δοκιμή. Units: 16 µm."
+guard (2...3).contains(arguments.count),
       let document = PDFDocument(url: URL(fileURLWithPath: arguments[1])),
       let page = document.page(at: 0),
       let text = page.string else {
