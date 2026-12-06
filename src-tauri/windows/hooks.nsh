@@ -113,9 +113,13 @@
   ${If} ${Errors}
     StrCpy $R8 -1
   ${EndIf}
-  ${If} $R8 != 0
+  ${If} $R8 == 2
     DetailPrint "Legacy cleanup did not finish in the interactive Windows account (result $R8)."
     MessageBox MB_ICONEXCLAMATION|MB_OK "MarkWriter was installed. Legacy cleanup could not finish. Start MarkWriter in the original Windows account to retry." /SD IDOK
+  ${ElseIf} $R8 != 0
+    ; Without a result from the ordinary user, defer to the existing startup
+    ; check. A clean install has no legacy state to migrate.
+    DetailPrint "Legacy cleanup check deferred until MarkWriter starts (result $R8)."
   ${EndIf}
 !macroend
 

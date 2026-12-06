@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "markwriter"
-version = "2.31.6"
+version = "2.31.9"
 dependencies = [
  "chrono",
  "dirs",
