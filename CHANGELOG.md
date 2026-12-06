@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.31.9
+
+- Carry forward the PI 2.31 sample archive, PDF study, and Developer ID runbook described below.
+- Defer the Windows legacy installation check to first launch when setup cannot reach the ordinary user session. [#279](https://github.com/rheiger/markWriter/issues/279)
+- Update the affected frontend runtime and development dependencies and the bundled notices.
+
+[Release notes](docs/releases/2.31.9.md) · [Installation, restoration and rollback](docs/install-2.31.9.md)
+
 ## 2.31.6
 
 - Download a reproducible ZIP of synthetic Markdown examples from the offline User Guide. The pack covers source fidelity, technical writing, and offline HTML export. [#267](https://github.com/rheiger/markWriter/issues/267)
