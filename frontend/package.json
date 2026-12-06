@@ -110,6 +110,9 @@
     },
     "sucrase": {
       "glob": "^14.0.6"
+    },
+    "flat-cache": {
+      "rimraf": "^6.1.4"
     }
   }
 }
