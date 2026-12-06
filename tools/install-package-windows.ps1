@@ -29,6 +29,32 @@ $repair=Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
 if($repair.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$destination/uninstall.exe")){
  throw 'Repeated setup did not leave a usable installation and uninstaller.'
 }
+# The scheduled task runs the installed helper in Session 0, where there is
+# no interactive Explorer shell. Setup must defer the user check in this
+# case, rather than report that a migration failed.
+$taskName = "MarkWriterInstallerCleanup-$([guid]::NewGuid())"
+$action = New-ScheduledTaskAction -Execute $binary -Argument '--installer-cleanup'
+try {
+ Register-ScheduledTask -TaskName $taskName -Action $action -User 'SYSTEM' -RunLevel Highest | Out-Null
+ $initialRun = (Get-ScheduledTaskInfo -TaskName $taskName).LastRunTime
+ Start-ScheduledTask -TaskName $taskName
+ $deadline = [DateTime]::UtcNow.AddSeconds(45)
+ do {
+  Start-Sleep -Milliseconds 250
+  $result = Get-ScheduledTaskInfo -TaskName $taskName
+  if ($result.LastRunTime -ne $initialRun -and (Get-ScheduledTask -TaskName $taskName).State -eq 'Ready') {
+   break
+  }
+ } while ([DateTime]::UtcNow -lt $deadline)
+ if ($result.LastRunTime -eq $initialRun -or (Get-ScheduledTask -TaskName $taskName).State -ne 'Ready' -or $result.LastTaskResult -ne 3) {
+  throw "Setup cleanup did not defer in Session 0 (task result $($result.LastTaskResult))."
+ }
+ Write-Host 'Installed cleanup deferred without an interactive Explorer shell.'
+} finally {
+ if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+  Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+ }
+}
 $profile=Join-Path $env:RUNNER_TEMP 'markwriter-profile'
 New-Item -ItemType Directory -Force $profile | Out-Null
 icacls $profile /grant "${env:USERNAME}:(OI)(CI)M" | Out-Null

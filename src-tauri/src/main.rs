@@ -268,8 +268,9 @@ fn main() {
         let args = windows_args.get(1..).unwrap_or_default();
         if args.len() == 1 && args[0] == "--installer-cleanup" {
             if let Err(error) = windows_install::run_installer_cleanup() {
-                eprintln!("Installer could not run ordinary-user cleanup: {error}");
-                std::process::exit(error.raw_os_error().unwrap_or(1));
+                let (status, error) = error.into_exit_status();
+                eprintln!("Installer ordinary-user cleanup returned {status}: {error}");
+                std::process::exit(status);
             }
             return;
         }
@@ -277,10 +278,11 @@ fn main() {
         let quiet = args.len() == 2 && args[1] == "--quiet";
         if legacy_cleanup && (args.len() == 1 || quiet) {
             if let Err(error) = windows_install::retire_legacy_install() {
+                let (status, error) = error.into_exit_status();
                 let message = format!("MarkWriter was installed, but legacy cleanup could not finish. Close the old app and its previews before retrying.\n\n{error}");
                 eprintln!("{message}");
                 if !quiet { windows_open::show_error(&message); }
-                std::process::exit(1);
+                std::process::exit(status);
             }
             return;
         }

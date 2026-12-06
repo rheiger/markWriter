@@ -284,15 +284,29 @@ pub fn retry_legacy_cleanup() -> io::Result<()> {
     Ok(())
 }
 
-pub fn retire_legacy_install() -> io::Result<()> {
-    if unsafe { IsUserAnAdmin().as_bool() } {
-        return Err(io::Error::other(
-            "Legacy cleanup requires ordinary user privilege",
-        ));
+// The exit codes are consumed by both the elevated helper and the NSIS hook.
+pub enum InstallerCleanupError {
+    Failed(io::Error),
+    Deferred(io::Error),
+}
+
+impl InstallerCleanupError {
+    pub fn into_exit_status(self) -> (i32, io::Error) {
+        match self {
+            Self::Failed(error) => (2, error),
+            Self::Deferred(error) => (3, error),
+        }
     }
-    let installed = installed_dir()?
-        .ok_or_else(|| io::Error::other("Legacy cleanup requires the installed executable"))?;
-    clean_user_install(&installed)
+}
+
+pub fn retire_legacy_install() -> Result<(), InstallerCleanupError> {
+    if unsafe { IsUserAnAdmin().as_bool() } {
+        return Err(InstallerCleanupError::Deferred(io::Error::other(
+            "Legacy cleanup requires ordinary user privilege",
+        )));
+    }
+    let installed = cleanup_install_dir()?;
+    clean_user_install(&installed).map_err(InstallerCleanupError::Failed)
 }
 
 fn token_elevated(token: HANDLE) -> windows::core::Result<bool> {
@@ -313,14 +327,29 @@ fn token_elevated(token: HANDLE) -> windows::core::Result<bool> {
 // Setup is elevated and may have been started with another account's admin
 // credentials. Only the interactive shell's ordinary token may touch HKCU
 // or legacy files. Start our installed binary with that token and observe
-// its exit before reporting the setup result.
-pub fn run_installer_cleanup() -> io::Result<()> {
-    let install = installed_dir()?
-        .ok_or_else(|| io::Error::other("Legacy cleanup requires the installed executable"))?;
+// its exit before reporting the setup result. An error reaching the user
+// process is distinct from the user process reporting a cleanup failure.
+pub fn run_installer_cleanup() -> Result<(), InstallerCleanupError> {
+    let install = cleanup_install_dir()?;
     if !unsafe { IsUserAnAdmin().as_bool() } {
-        return clean_user_install(&install);
+        return clean_user_install(&install).map_err(InstallerCleanupError::Failed);
     }
-    launch_user_cleanup(&install.join("markwriter.exe")).map_err(io::Error::other)
+    if !launch_user_cleanup(&install.join("markwriter.exe"))
+        .map_err(|error| InstallerCleanupError::Deferred(io::Error::other(error)))?
+    {
+        return Err(InstallerCleanupError::Failed(io::Error::other(
+            "The ordinary-user process reported a legacy cleanup failure",
+        )));
+    }
+    Ok(())
+}
+
+fn cleanup_install_dir() -> Result<PathBuf, InstallerCleanupError> {
+    installed_dir()
+        .and_then(|dir| {
+            dir.ok_or_else(|| io::Error::other("Legacy cleanup requires the installed executable"))
+        })
+        .map_err(InstallerCleanupError::Deferred)
 }
 
 fn open_shell_token(pid: u32) -> windows::core::Result<OwnedHandle> {
@@ -429,7 +458,7 @@ fn open_cross_account_shell_token(pid: u32) -> windows::core::Result<OwnedHandle
     }
 }
 
-fn launch_user_cleanup(binary: &Path) -> windows::core::Result<()> {
+fn launch_user_cleanup(binary: &Path) -> windows::core::Result<bool> {
     let pid = shell_pid()?;
     let user = open_shell_token(pid).or_else(|error| {
         if error.code() == E_ACCESSDENIED {
@@ -557,7 +586,7 @@ fn start_user_cleanup(
     binary: &Path,
     primary: HANDLE,
     restricted: bool,
-) -> windows::core::Result<()> {
+) -> windows::core::Result<bool> {
     unsafe {
         let mut command: Vec<_> = format!("{} --retire-legacy-install --quiet", quoted(binary))
             .encode_utf16()
@@ -595,14 +624,15 @@ fn start_user_cleanup(
         }
         let mut exit = 0;
         GetExitCodeProcess(process.0, &mut exit)?;
-        if exit != 0 {
-            return Err(windows::core::Error::new(
-                windows::Win32::Foundation::E_FAIL,
-                "User cleanup returned an error",
-            ));
+        match exit {
+            0 => Ok(true),
+            2 => Ok(false),
+            _ => Err(windows::core::Error::new(
+                E_FAIL,
+                format!("The ordinary-user process did not report a cleanup result ({exit})"),
+            )),
         }
     }
-    Ok(())
 }
 
 fn start_restricted_process(
@@ -633,9 +663,6 @@ fn start_restricted_process(
 }
 
 fn clean_user_install(installed: &Path) -> io::Result<()> {
-    let dir = dirs::data_local_dir()
-        .ok_or_else(|| io::Error::other("Local AppData unavailable"))?
-        .join("MarkWriter");
     let user = RegKey::predef(HKEY_CURRENT_USER);
     if read(&user, UNINSTALL, "DisplayVersion").is_none()
         && read(
@@ -648,6 +675,9 @@ fn clean_user_install(installed: &Path) -> io::Result<()> {
     {
         return Ok(());
     }
+    let dir = dirs::data_local_dir()
+        .ok_or_else(|| io::Error::other("Local AppData unavailable"))?
+        .join("MarkWriter");
     let app = retire_legacy_app(&user, &dir);
     let preview = retire_legacy_preview(&user);
     let association = installed.parent().map_or(Ok(()), |parent| {
