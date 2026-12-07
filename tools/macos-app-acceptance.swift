@@ -1051,7 +1051,7 @@ private final class MacOSAppDriver {
         }
     }
 
-    func setMixedFenceSetting(_ name: String, from previous: Bool, action: String) throws {
+    func setSettingsCheckbox(_ name: String, from previous: Bool, action: String) throws {
         try menu("MarkWriter", "Settings")
         let checkbox = try wait("Settings checkbox \(name)") {
             self.elements.first { MacOSAppAX.role($0) == "AXCheckBox" && MacOSAppAX.text($0).contains(name) }
@@ -1520,6 +1520,20 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try running.menu("View", "Line Numbers")
             try running.expectLineNumbersMenu(checked: true)
             try running.snapshot("line-numbers-wysiwyg.json")
+            #if HOSTED_PREVIEW_GUTTERS
+            try running.selectView("Preview")
+            try running.expectLineNumbersMenu(checked: true)
+            try running.snapshot("line-numbers-preview.json")
+            try running.menu("View", "Line Numbers")
+            try running.expectLineNumbersMenu(checked: false)
+            try running.selectView("Split")
+            try running.expectLineNumbersMenu(checked: false)
+            try running.menu("View", "Line Numbers")
+            try running.expectLineNumbersMenu(checked: true)
+            let previewToggleVerified = true
+            #else
+            let previewToggleVerified = false
+            #endif
             try running.closeTab(lfPath.lastPathComponent)
             try running.open(crlfPath)
             try running.selectView("Source")
@@ -1528,7 +1542,8 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try macOSAppRequire(Data(contentsOf: lfPath) == input && Data(contentsOf: crlfPath) == crlf,
                                 "View menu actions changed the exact LF or CRLF sample bytes")
             let installed = MacOSEditorLineNumbersReceipt(passed: true, source: source, packageSha256: packageSha256,
-                executableSha256: executableSha256, fixtureSha256: macOSAppHash(input), crlfSha256: macOSAppHash(crlf))
+                executableSha256: executableSha256, fixtureSha256: macOSAppHash(input), crlfSha256: macOSAppHash(crlf),
+                previewToggleVerified: previewToggleVerified)
             try writeMacOSAppJSON(installed, to: results.appendingPathComponent("editor-line-numbers.json"))
         }
         #endif
@@ -1564,6 +1579,7 @@ private struct MacOSEditorLineNumbersReceipt: Encodable {
     let executableSha256: String
     let fixtureSha256: String
     let crlfSha256: String
+    let previewToggleVerified: Bool
 }
 #endif
 
@@ -1833,6 +1849,7 @@ private struct MacOSMixedFenceReceipt: Encodable {
     let rollbackPreservedDetectionOff: Bool
     let rollbackVerifiedDetectionOffInSettings: Bool
     let rollbackSavedKnownPreference: Bool
+    let rollbackPreservedLineNumbersDefault: Bool
 }
 
 private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, executable: URL, fixtures: URL,
@@ -1948,10 +1965,10 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try running.open(file)
     try verifyWorkspace(running, profile: profile, phase: "opened", draft: original)
     try macOSAppRequire(config(profile)[preference] == nil, "The initial test profile is expected to predate the new preference")
-    try running.setMixedFenceSetting(label, from: true, action: "Cancel")
+    try running.setSettingsCheckbox(label, from: true, action: "Cancel")
     for mode in ["WYSIWYG", "Preview", "Split"] { try running.verifyMixedFenceView(mode, containing: title) }
     let enabled = try export(running, phase: "enabled", automatic: true)
-    try running.setMixedFenceSetting(label, from: true, action: "Apply")
+    try running.setSettingsCheckbox(label, from: true, action: "Apply")
     _ = try running.wait("native preference stores disabled detection") {
         try config(profile)[preference] as? Bool == false ? true : nil
     }
@@ -1972,6 +1989,19 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
             return restored["syntaxHighlighting"] as? Bool == true && restored[preference] as? Bool == false ? true : nil
         }
     }
+    #if HOSTED_PREVIEW_GUTTERS
+    let lineNumbersLabel = "Show line numbers by default"
+    let lineNumbersKey = "defaultLineNumbers"
+    try running.selectView("Split")
+    try running.expectLineNumbersMenu(checked: true)
+    try running.setSettingsCheckbox(lineNumbersLabel, from: true, action: "Cancel")
+    try running.expectLineNumbersMenu(checked: true)
+    try running.setSettingsCheckbox(lineNumbersLabel, from: true, action: "Apply")
+    try running.expectLineNumbersMenu(checked: false)
+    _ = try running.wait("candidate saves the profile line-number default") {
+        try config(profile)[lineNumbersKey] as? Bool == false ? true : nil
+    }
+    #endif
     try running.saveAndVerify(file, equals: Data(original.utf8))
     try running.replaceBackupIntroduction(title, with: editedTitle)
     try verifyWorkspace(running, profile: profile, phase: "candidate-draft", draft: edited)
@@ -1985,8 +2015,12 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try older.launch(baselineExecutable, usingExistingProfile: trial, logFilename: "mixed-fence-baseline.log")
     try older.verifyMixedFenceView("Split", containing: editedTitle)
     try verifyWorkspace(older, profile: trial, phase: "baseline-opened", draft: edited)
+    #if HOSTED_PREVIEW_GUTTERS
+    try older.expectLineNumbersMenu(checked: true)
+    try macOSAppRequire(config(trial)[lineNumbersKey] as? Bool == false, "The rollback profile must keep the saved default")
+    #endif
     if baselineSupportsDetection {
-        try older.setMixedFenceSetting(label, from: false, action: "Cancel")
+        try older.setSettingsCheckbox(label, from: false, action: "Cancel")
     }
     let checkedTitle = "Verified " + editedTitle
     try older.replaceBackupIntroduction(editedTitle, with: checkedTitle)
@@ -1994,11 +2028,14 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
                         draft: edited.replacingOccurrences(of: editedTitle, with: checkedTitle))
     try older.menu("Edit", "Undo")
     try verifyWorkspace(older, profile: trial, phase: "baseline-undo", draft: edited)
-    try older.setMixedFenceSetting("Wrap source lines", from: true, action: "Apply")
+    try older.setSettingsCheckbox("Wrap source lines", from: true, action: "Apply")
     _ = try older.wait("v\(baselineVersion) writes the adjusted supported preference") {
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
     }
     try macOSAppRequire(config(trial)[preference] as? Bool == false, "v\(baselineVersion) did not preserve the detection opt-out")
+    #if HOSTED_PREVIEW_GUTTERS
+    try macOSAppRequire(config(trial)[lineNumbersKey] as? Bool == false, "The public baseline rewrote the saved line-number default")
+    #endif
     if saveDuringRollback {
         try older.saveAndVerify(file, equals: Data(edited.utf8))
         try verifyWorkspace(older, profile: trial, phase: "baseline-saved", draft: edited, saved: edited)
@@ -2011,8 +2048,15 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
     try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited,
                         saved: saveDuringRollback ? edited : nil)
-    try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
-    try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
+    try returned.setSettingsCheckbox(label, from: false, action: "Cancel")
+    try returned.setSettingsCheckbox("Wrap source lines", from: false, action: "Cancel")
+    #if HOSTED_PREVIEW_GUTTERS
+    try returned.expectLineNumbersMenu(checked: false)
+    try returned.setSettingsCheckbox(lineNumbersLabel, from: false, action: "Cancel")
+    let rollbackPreservedLineNumbersDefault = true
+    #else
+    let rollbackPreservedLineNumbersDefault = false
+    #endif
     try returned.saveAndVerify(file, equals: Data(edited.utf8))
     try verifyWorkspace(returned, profile: trial, phase: "candidate-saved", draft: edited, saved: edited)
     let saved = try Data(contentsOf: file)
@@ -2024,7 +2068,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         recoveredSha256: macOSAppHash(Data(edited.utf8)), savedSha256: macOSAppHash(saved), enabledExport: enabled.digest,
         disabledExport: disabled.digest, globalOffExport: globalOffExport, rollbackDocumentId: documentId,
         rollbackPreservedDetectionOff: true, rollbackVerifiedDetectionOffInSettings: baselineSupportsDetection,
-        rollbackSavedKnownPreference: true)
+        rollbackSavedKnownPreference: true, rollbackPreservedLineNumbersDefault: rollbackPreservedLineNumbersDefault)
     try writeMacOSAppJSON(receipt, to: results.appendingPathComponent("mixed-fence-evidence.json"))
 }
 #endif

@@ -189,11 +189,13 @@ async function collectEditorLineNumbersReceipt(source, executableSha256, package
  if (macOS) {
   assert.equal(receipt.packageSha256, packageSha256)
   assert.equal(receipt.crlfSha256, crlfSha256)
+  assert.equal(receipt.previewToggleVerified, true, 'Native standalone Preview toggle required')
  } else {
   assert.equal(receipt.platform, process.platform)
   assert.equal(receipt.arch, process.arch)
   const observations = receipt.observations
-  for (const phase of ['splitRawOnly', 'toggleOff', 'toggleAcrossModes']) assert.equal(observations[phase], true, phase)
+  for (const phase of ['splitRawOnly', 'toggleOff', 'toggleAcrossModes', 'previewToggleOff',
+   'splitRetainsOffWithoutRenderedGutter', 'splitRetainsRawOnly']) assert.equal(observations[phase], true, phase)
   for (const phase of ['sourceStartsOn', 'crlfWithoutFinalNewline']) {
    assert.deepEqual(observations[phase].numbers.slice(0, 5), ['1', '2', '3', '4', '5'], phase)
    assert.equal(observations[phase].align, 'right', phase)
@@ -202,6 +204,13 @@ async function collectEditorLineNumbersReceipt(source, executableSha256, package
   assert.deepEqual(observations.snippetLocalInLight.snippet, ['1', '2'])
   assert.ok(observations.diagramGapInDark.source.includes('19'))
   assert.ok([14, 15, 16, 17].every(line => !observations.diagramGapInDark.source.includes(String(line))))
+  assert.deepEqual(observations.previewSnippet.snippet, ['1', '2'])
+  assert.ok(observations.previewResumesAfterDiagram.source.includes('19'))
+  assert.ok([14, 15, 16, 17, 21, 22, 23].every(line =>
+   !observations.previewResumesAfterDiagram.source.includes(String(line)) &&
+   !observations.previewResumesAfterDiagram.fallback.includes(String(line))))
+  assert.ok(['30', '31'].every(line => observations.previewReadableFallback.fallback.includes(line)))
+  assert.ok(observations.crlfPreviewWithoutFinalNewline.source.includes('19'))
   assert.deepEqual(observations.unchangedFiles, {
    lfSha256: fixtureSha256, crlfSha256, lfSavedSha256: fixtureSha256, crlfSavedSha256: crlfSha256,
   })
@@ -264,6 +273,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
   }
   assert.equal(receipt.rollbackPreservedDetectionOff, true)
   assert.equal(receipt.rollbackSavedKnownPreference, true)
+  assert.equal(receipt.rollbackPreservedLineNumbersDefault, true, 'Native line-number default must survive rollback and return')
   const edited = crlf.replace(/^# /, '# Recovered ')
   assert.equal(receipt.recoveredSha256, sha(edited))
   assert.equal(receipt.savedSha256, receipt.recoveredSha256)
@@ -413,6 +423,7 @@ if(args.includes('--attach-profile-rollback')){
   baselinePackageSha256: baseline.packageSha256, baselineExecutableSha256: baseline.executableSha256,
   fixtureSha256: sha(fixture), recoveredSha256: sha('Z' + fixture), savedSha256: sha('Z' + fixture),
   rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true, candidateReturnVerified: true, originalProfilePreserved: true,
+  candidateSavedLineNumbersOff: true, baselinePreservedLineNumbersDefault: true, returnedLineNumbersDefault: true,
  })) assert.equal(receipt[field], value, `Installed profile rollback receipt: ${field}`)
  manifest.acceptance.profileRollback = {path, sha256: sha(bytes), baselineVersion: receipt.baselineVersion}
  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')

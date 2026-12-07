@@ -1,6 +1,6 @@
-# Install, upgrade and roll back MarkWriter 2.33.1
+# Install, upgrade and roll back MarkWriter 2.33.3
 
-These installation instructions apply to the MarkWriter 2.33.1 GitHub Release packages. Download the package for your system from that release. Before installing, compare your package's SHA-256 digest with the corresponding entry in `SHA256SUMS`. Keep the previous installer and back up your MarkWriter profile before upgrading.
+These installation instructions apply to the MarkWriter 2.33.3 GitHub Release packages. Download the package for your system from that release. Before installing, compare your package's SHA-256 digest with the corresponding entry in `SHA256SUMS`. Keep the previous installer and back up your MarkWriter profile before upgrading.
 
 Before rolling back, save any drafts you want to keep and quit MarkWriter. Keep
 a separate copy of your Markdown files and the entire current profile, including
@@ -14,16 +14,18 @@ guesses for unlabeled fences. **View → Syntax highlighting** controls
 highlighting as a whole. After restoring v2.32.3, confirm the version in
 **About MarkWriter**, open a known saved document, review any recovered draft
 and check the detection setting before making further edits. Quit v2.32.3
-before reinstalling v2.33.1. Review any external-change warnings on documents
+before reinstalling v2.33.3. Review any external-change warnings on documents
 changed during the downgrade.
 
 ## Download the sample documents
 
-Choose **Help → Download Sample Files…**. MarkWriter proposes the `MarkWriter Samples` subfolder of the system Downloads folder. Choose a different destination if needed. The app downloads `MarkWriter-2.33.1-samples.zip` from the matching GitHub release and verifies the ZIP before saving. A cancelled or failed transfer leaves any previously saved sample pack in place. The User Guide remains available offline.
+Choose **Help → Download Sample Files…**. MarkWriter proposes the `MarkWriter Samples` subfolder of the system Downloads folder. Choose a different destination if needed. The app downloads `MarkWriter-2.33.3-samples.zip` from the matching GitHub release and verifies the ZIP before saving. A cancelled or failed transfer leaves any previously saved sample pack in place. The User Guide remains available offline.
 
 Compare the saved ZIP with `SHA256SUMS`, extract it to a writable folder, and start with the archive’s `README.md` for filenames, expected output, and platform coverage. Open copies of any samples you want to edit.
 
-**View → Line Numbers** starts on for Source, the raw pane of Split, and WYSIWYG. Source counts physical lines. WYSIWYG uses Markdown source positions and starts highlighted code snippets at 1. The rendered pane in Split stays gutter-free.
+**Settings → Show line numbers by default** controls the default for each profile. New and older profiles without the setting start with line numbers on. **View → Line Numbers** overrides it for the current window across tabs and views until you close that window. The default applies to Source, the raw pane of Split, WYSIWYG and standalone Preview. Highlighted snippets in WYSIWYG and standalone Preview start at 1.
+
+On rollback, v2.32.3 starts with line numbers on. Normal Settings writes in v2.32.3 preserve the saved default in the profile so v2.33.3 can restore it. Keep the full profile backup described above. v2.32.3 rejects portable Settings exports that contain the newer field.
 
 ## Restore an earlier saved version
 
@@ -113,7 +115,7 @@ used a location other than the default shown above.
 
 ## macOS on Apple silicon
 
-Mount `MarkWriter-2.33.1-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
+Mount `MarkWriter-2.33.3-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
 
 Gatekeeper may block the first launch of the downloaded app because the ad-hoc seal
 carries no Apple developer identity or notarization. After verifying the download,
@@ -136,6 +138,6 @@ The Windows installer, editor and Explorer preview DLL are unsigned. Check the i
 
 ## Ubuntu 26.04 x64
 
-Close any running MarkWriter before replacing the editor package. Install with `sudo apt install ./MarkWriter-2.33.1-ubuntu-26.04-x64.deb`. In GNOME Files, right-click a Markdown file (`.md`, `.markdown` or `.mkd`), select **Open With…**, and choose **MarkWriter**. Enable **Always use for this file type** only if you want to change the default Markdown editor. Manage the optional Sushi and Dolphin preview providers separately and remove or disable them before replacing their files during rollback. See the [Ubuntu preview setup](https://github.com/rheiger/markWriter/blob/v2.7.5/docs/install-2.7.5.md#ubuntu-2604-x64) for enablement and removal commands. To remove the editor, close it and run `sudo apt remove mark-writer`. For rollback, keep the profile backup and reinstall the [previous verified DEB](https://github.com/rheiger/markWriter/releases/tag/v2.32.3) with `sudo apt install --allow-downgrades ./MarkWriter-2.32.3-ubuntu-26.04-x64.deb`. Open a saved document from the editor and verify your recovery drafts.
+Close any running MarkWriter before replacing the editor package. Install with `sudo apt install ./MarkWriter-2.33.3-ubuntu-26.04-x64.deb`. In GNOME Files, right-click a Markdown file (`.md`, `.markdown` or `.mkd`), select **Open With…**, and choose **MarkWriter**. Enable **Always use for this file type** only if you want to change the default Markdown editor. Manage the optional Sushi and Dolphin preview providers separately and remove or disable them before replacing their files during rollback. See the [Ubuntu preview setup](https://github.com/rheiger/markWriter/blob/v2.7.5/docs/install-2.7.5.md#ubuntu-2604-x64) for enablement and removal commands. To remove the editor, close it and run `sudo apt remove mark-writer`. For rollback, keep the profile backup and reinstall the [previous verified DEB](https://github.com/rheiger/markWriter/releases/tag/v2.32.3) with `sudo apt install --allow-downgrades ./MarkWriter-2.32.3-ubuntu-26.04-x64.deb`. Open a saved document from the editor and verify your recovery drafts.
 
 MarkWriter can check for stable updates at startup and every 24 hours while it is running. Automatic checks can be turned off in Settings. Choose **Skip This Release** to suppress automatic notices for that version, or **Remind Me Later** to defer the next notice for 24 hours. To check manually, use **MarkWriter → Check for Updates…** on macOS or **Help → Check for Updates…** on Windows and Ubuntu. When a matching installer is available, the download opens in your default browser for manual installation.

@@ -102,6 +102,10 @@ if [[ "$version" == 2.3[23].* ]]; then
   flags+=(-D HOSTED_EDITOR_GUTTERS -D HOSTED_NATIVE_SAMPLE_ACCEPTANCE)
 fi
 
+if [[ "$version" == 2.33.3 ]]; then
+  flags+=(-D HOSTED_PREVIEW_GUTTERS)
+fi
+
 xcrun swiftc "${flags[@]}" "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
   "$tools/macos-app-acceptance-main.swift" -o "$work/driver"
 if [[ "$version" == 2.3[23].* ]]; then

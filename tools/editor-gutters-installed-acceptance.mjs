@@ -21,7 +21,8 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
     const gutter = document.querySelector('[data-active=true] .rendered-line-numbers');
     if (!gutter?.parentElement.getBoundingClientRect().height) return null;
     return { source: [...gutter.querySelectorAll('.rendered-line-number-source')].map(e => e.textContent),
-      snippet: [...gutter.querySelectorAll('.rendered-line-number-snippet')].map(e => e.textContent) };`
+      snippet: [...gutter.querySelectorAll('.rendered-line-number-snippet')].map(e => e.textContent),
+      fallback: [...gutter.querySelectorAll('.rendered-line-number-block')].map(e => e.textContent) };`
   const observe = async (name, verification) => {
     receipt.observations[name] = await wait(verification, name)
     await writeFile(output, JSON.stringify(receipt, null, 2) + '\n')
@@ -37,6 +38,17 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
       return tab?.textContent.includes(arguments[0]) && !tab.querySelector('[aria-label=Unsaved]');`, name), 'Save As completed ' + name)
     return sha256(await readFile(destination))
   }
+  const showPreview = async () => {
+    await menu('View', 'Preview')
+    await wait(() => run(`const active = document.querySelector('[data-active=true]');
+      return active.querySelector('.standalone-preview .markwriter-preview')?.getBoundingClientRect().height > 0 &&
+        !active.querySelector('.cm-content, .tiptap, [contenteditable=true]');`), 'standalone Preview stays read-only')
+  }
+  const centerPreview = selector => wait(() => run(`
+    const target = document.querySelector('[data-active=true] .standalone-preview ' + arguments[0]);
+    if (!target?.getBoundingClientRect().height) return false;
+    target.scrollIntoView({block:'center', inline:'nearest'});
+    return true;`, selector), 'standalone Preview laid out ' + selector)
   const lfPath = join(dir, 'editor-gutters-lf.md')
   const crlfPath = join(dir, 'editor-gutters-crlf.md')
   await writeFile(lfPath, input, { flag: 'wx' })
@@ -83,6 +95,32 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
     return gutter?.source.includes('19') && [14, 15, 16, 17].every(line => !gutter.source.includes(String(line))) && gutter
   })
   await saveScreenshot('diagram-dark')
+  await showPreview()
+  await centerPreview('pre code')
+  await observe('previewSnippet', async () => {
+    const gutter = await run(renderedGutter)
+    return gutter?.snippet.join(',') === '1,2' && gutter
+  })
+  await saveScreenshot('preview-snippet')
+  await centerPreview('h2')
+  await observe('previewResumesAfterDiagram', async () => {
+    const ready = await run(`return Boolean(document.querySelector('[data-active=true] .standalone-preview [data-type=mermaid] svg'));`)
+    const gutter = await run(renderedGutter)
+    return ready && gutter?.source.includes('19') && [14, 15, 16, 17, 21, 22, 23].every(line =>
+      !gutter.source.includes(String(line)) && !gutter.fallback.includes(String(line))) && gutter
+  })
+  await centerPreview('[data-preview-fence-fallback]')
+  await observe('previewReadableFallback', async () => {
+    const gutter = await run(renderedGutter)
+    return gutter?.fallback.includes('30') && gutter.fallback.includes('31') && gutter
+  })
+  await saveScreenshot('preview-fallback')
+  await menu('View', 'Line Numbers')
+  await observe('previewToggleOff', async () => !(await run(renderedGutter)))
+  await menu('View', 'Split')
+  await observe('splitRetainsOffWithoutRenderedGutter', async () => !(await run(renderedGutter)) && !(await run(sourceGutter)))
+  await menu('View', 'Line Numbers')
+  await observe('splitRetainsRawOnly', async () => !(await run(renderedGutter)) && Boolean(await run(sourceGutter)))
   assert.equal(await run('return !!document.querySelector("[role=tab][aria-selected=true] [aria-label=Unsaved]")'), false)
   const lfSavedSha256 = await verifySavedCopy('editor-gutters-lf-saved.md', input)
   await close()
@@ -93,6 +131,12 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
     const gutter = await run(sourceGutter)
     return gutter?.numbers.slice(0, 5).join(',') === '1,2,3,4,5' && gutter
   })
+  await showPreview()
+  await centerPreview('h2')
+  await observe('crlfPreviewWithoutFinalNewline', async () => {
+    const gutter = await run(renderedGutter)
+    return gutter?.source.includes('19') && gutter
+  })
   const crlfSavedSha256 = await verifySavedCopy('editor-gutters-crlf-saved.md', crlf)
   await close()
   await menu('View', 'Auto')
@@ -101,5 +145,5 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
   receipt.observations.unchangedFiles = { lfSha256: sha256(input), crlfSha256: sha256(crlf), lfSavedSha256, crlfSavedSha256 }
   receipt.passed = true
   await writeFile(output, JSON.stringify(receipt, null, 2) + '\n')
-  return 'Source and raw Split line numbers, WYSIWYG local snippet and diagram gaps, and unchanged LF/CRLF on the ordinary installed package'
+  return 'Source and raw Split line numbers, WYSIWYG and standalone Preview snippets and diagram gaps, Preview fallback and toggle, and unchanged LF/CRLF on the ordinary installed package'
 }
