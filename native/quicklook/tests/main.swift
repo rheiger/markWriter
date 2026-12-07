@@ -228,3 +228,35 @@ let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample"
 let binaryPlistPage = PreviewRenderer.render(data: binaryPlist, extension: "plist")
 check(binaryPlistPage.contains("Binary property lists") && !binaryPlistPage.contains("secret"), "binary plist reports an explicit unsupported variant")
 print("Additional source format dispatch tests passed")
+
+// Feed the fallback renderer the exact inputs used by the package type probe
+// and sample pack. The assertions below verify dispatch and output fragments.
+struct SampleRendererCase: Decodable {
+    let name: String
+    let fragments: [String]?
+    let decline: Bool?
+}
+
+let sampleFixtures = testDir.appendingPathComponent("sample-fixtures", isDirectory: true)
+let stageSampleFixtures = Process()
+stageSampleFixtures.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+stageSampleFixtures.arguments = ["node", "tools/samples/fixtures.mjs", sampleFixtures.path]
+try stageSampleFixtures.run()
+stageSampleFixtures.waitUntilExit()
+check(stageSampleFixtures.terminationStatus == 0, "stage shared sample fixtures")
+
+let sampleCases = try JSONDecoder().decode([SampleRendererCase].self,
+    from: Data(contentsOf: URL(fileURLWithPath: "tools/samples/fixtures.json")))
+for fixture in sampleCases {
+    let file = sampleFixtures.appendingPathComponent(fixture.name)
+    let suffix = file.pathExtension
+    check(PreviewRenderer.declinesExtension(suffix) == (fixture.decline == true),
+          "shared sample provider decision: \(fixture.name)")
+    if fixture.decline == true { continue }
+    let data = try Data(contentsOf: file)
+    let page = PreviewRenderer.render(data: data, extension: suffix, filename: fixture.name)
+    for fragment in fixture.fragments ?? [] {
+        check(page.contains(fragment), "shared sample \(fixture.name) preview contains \(fragment)")
+    }
+}
+print("Shared sample renderer tests passed")

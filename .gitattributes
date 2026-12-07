@@ -7,3 +7,6 @@ notices/PlantUML-1.2026.10-provenance.txt text eol=lf
 # The sample archive must contain the same bytes on every checkout host.
 tools/fixtures/technical-writing-2.5.md text eol=lf
 tools/samples/README.md text eol=lf
+native/quicklook/tests/fixtures/structured/* text eol=lf
+tools/fixtures/editor-gutters/source.md text eol=lf
+tools/samples/fixtures.json text eol=lf
