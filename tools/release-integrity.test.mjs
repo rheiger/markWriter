@@ -81,7 +81,13 @@ test('requires installed backup evidence on every target and a macOS profile rol
   await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })
 
-for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.6', '2.30.2'], ['2.31.9', '2.30.2'], ['2.32.3', '2.31.9']]) {
+for (const [candidate, baseline, requiresNativeSamples] of [
+  ['2.30.2', '2.29.3', false],
+  ['2.31.6', '2.30.2', false],
+  ['2.31.9', '2.30.2', false],
+  ['2.32.3', '2.31.9', true],
+  ['2.33.1', '2.32.3', true],
+]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
     const sha256 = 'a'.repeat(64)
@@ -98,17 +104,21 @@ for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.6', '2.30.2'],
         },
       }
       if (!macOS) manifest.acceptance.profileRollback = {path: 'profile-rollback.json', sha256, baselineVersion: baseline}
-      if (candidate.startsWith('2.32.')) {
+      if (requiresNativeSamples) {
         manifest.acceptance.editorLineNumbers = {path: prefix + 'editor-line-numbers.json', sha256, fixtureSha256: sha256}
         manifest.acceptance.sampleDownload = {path: prefix + 'sample-download.json', sha256, archiveSha256: sha256}
       }
     }
     await verifyReleaseAssets(dir, manifests, expected)
-    if (candidate.startsWith('2.32.')) {
+    if (requiresNativeSamples) {
       const lineNumbers = manifests[1].acceptance.editorLineNumbers
       delete manifests[1].acceptance.editorLineNumbers
       await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed editor line numbers qualification/)
       manifests[1].acceptance.editorLineNumbers = lineNumbers
+      const sample = manifests[2].acceptance.sampleDownload
+      delete manifests[2].acceptance.sampleDownload
+      await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed native sample download qualification/)
+      manifests[2].acceptance.sampleDownload = sample
     }
     manifests[2].acceptance.profileRollback.baselineVersion = '2.28.3'
     await assert.rejects(verifyReleaseAssets(dir, manifests, expected), { expected: baseline })

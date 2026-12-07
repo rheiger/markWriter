@@ -42,6 +42,7 @@ import type { PreviewMap } from '../lib/sourceMap'
 import { sourceCoordinates, applyEditorChanges, editorText } from '../lib/sourceCoordinates'
 import { wrapContinuation } from '../lib/wrapContinuation'
 import { observeRenderedLineNumbers } from '../lib/renderedLineNumbers'
+import { observePreviewLineNumbers } from '../lib/previewLineNumbers'
 import { toggleSourceCode, toggleSourceList, clearSourceCode, toggleSourceMark, toggleRenderedCode, finishRenderedFormat, sourceFormatting } from '../lib/editingCommands'
 
 type SourcePatch = { semantic: string; prefix: number; suffix: number; original: string }
@@ -154,6 +155,16 @@ function restoreScroll(scroller: HTMLElement, content: HTMLElement, top: number)
   return stop
 }
 
+function showPreviewFenceFallback(element: HTMLElement, message: string, chart: string) {
+  const status = element.ownerDocument.createElement('div')
+  status.setAttribute('role', 'status')
+  status.textContent = message
+  const source = element.ownerDocument.createElement('pre')
+  source.setAttribute('data-preview-fence-fallback', '')
+  source.textContent = chart
+  element.replaceChildren(status, source)
+}
+
 const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeChange, documentId, active, reloadCount = 0, lineNumbers = true }, ref) => {
   const preferences = useRef(new Compartment())
   const highlighting = useRef(new Compartment())
@@ -187,6 +198,8 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const containerRef = useRef<HTMLDivElement>(null)
   const syncRef = useRef<ReturnType<typeof synchronizePreview> | null>(null)
   const previewMap = useRef<PreviewMap | null>(null)
+  const previewGutterRef = useRef<HTMLDivElement>(null)
+  const previewGutter = useRef<ReturnType<typeof observePreviewLineNumbers>>()
   const wysiwygContainerRef = useRef<HTMLDivElement>(null)
   const renderedGutterRef = useRef<HTMLDivElement>(null)
   const renderedGutter = useRef<ReturnType<typeof observeRenderedLineNumbers>>()
@@ -206,8 +219,10 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const formattingListenerRef = useRef<null | ((state: any) => void)>(null)
 
   const currentDocument = useAppStore(state => state.documents.find(doc => doc.id === documentId) ?? null)
+  const standalonePreview = viewMode === 'preview'
+  const previewLineNumbers = active && standalonePreview && lineNumbers
   const renderedGutterDigits = useMemo(() => {
-    if (!lineNumbers || !active || viewMode !== 'wysiwyg') return 1
+    if (!lineNumbers || !active || (viewMode !== 'wysiwyg' && viewMode !== 'preview')) return 1
     return String(editorText(currentDocument?.content ?? '').split('\n').length).length
   }, [active, viewMode, lineNumbers, currentDocument?.content])
   const config = useAppStore(state => state.config)
@@ -1016,18 +1031,26 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     previewTimer.current = null
   } }, [active, showPreview, invalidatePreview])
   const updatePreview = useCallback((content: string) => {
+    const container = previewRef.current
+    const doc = useAppStore.getState().currentDocument
+    if (!container || !active || !showPreview || liveViewMode.current !== viewMode ||
+        !doc || doc.id !== documentId || doc.content !== content || (doc.reloadCount ?? 0) !== reloadCount) return
     if (previewTimer.current) clearTimeout(previewTimer.current)
     previewTimer.current = null
-    const container = previewRef.current
-    if (!container || !active || !showPreview || useAppStore.getState().currentDocument?.id !== documentId) return
     previewAbort.current?.abort()
     const abort = previewAbort.current = new AbortController()
     const generation = ++previewGeneration.current
-    const doc = useAppStore.getState().documents.find(item => item.id === documentId)
-    const map = renderMappedMarkdown(content, { documentId: documentId ?? '', revision: doc?.revision ?? 0, generation },
+    const map = renderMappedMarkdown(content, { documentId, revision: doc.revision ?? 0, generation },
       config.syntaxHighlighting, config.detectUnlabeledCodeFences)
+    const ownsPreview = (element: HTMLElement) => {
+      const current = useAppStore.getState().currentDocument
+      return !abort.signal.aborted && generation === previewGeneration.current &&
+        liveViewMode.current === viewMode && element.isConnected && current?.id === documentId &&
+        (current.revision ?? 0) === map.owner.revision && (current.reloadCount ?? 0) === reloadCount
+    }
     previewMap.current = map
     container.innerHTML = map.html
+    previewGutter.current?.schedule()
     if (previewScrollRef.current && (!restoredPreviewScroll.current || retainedScroll.current.preview !== undefined)) {
       // A linked split follows source scrolling. An independent Preview
       // restores its own scroll position when opened again.
@@ -1038,9 +1061,6 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     }
     syncRef.current?.invalidate()
     const elements = Array.from(container.querySelectorAll<HTMLElement>('[data-type="mermaid"]'))
-    const blocks = elements.map((element, index) => ({
-      id: `preview-${generation}-${index}`, chart: element.getAttribute('data-chart') ?? '', index,
-    }))
     const diagrams = Array.from(container.querySelectorAll<HTMLElement>('[data-type="dot"], [data-type="dbml"], [data-type="plantuml"]'))
     setDiagramCount(elements.length + diagrams.length)
     let plantUmlBlocks = 0, plantUmlBytes = 0
@@ -1053,24 +1073,23 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       if (isPlantUml) { plantUmlBlocks++; plantUmlBytes = addPlantUmlBytes(plantUmlBytes, chart) }
       element.textContent = `Rendering ${label}…`
       if (isPlantUml) { const source = document.createElement('pre'); source.textContent = chart; element.append(source) }
-      const owner = `${documentId}:${doc?.revision ?? 0}:${generation}`
-      const ownsPreview = () => {
-        const current = useAppStore.getState().currentDocument
-        return !abort.signal.aborted && generation === previewGeneration.current && element.isConnected &&
-          current?.id === documentId && (current?.revision ?? 0) === map.owner.revision
-      }
+      const owner = `${documentId}:${map.owner.revision}:${generation}`
       const rendered = isPlantUml && (plantUmlBlocks > PLANTUML_DOCUMENT_LIMITS.blocks || plantUmlBytes > PLANTUML_DOCUMENT_LIMITS.inputBytes)
         ? Promise.reject(new Error('PlantUML document budget exceeded'))
         : renderer.render(chart, owner, abort.signal)
       rendered.then(svg => {
-        if (!ownsPreview()) return
+        if (!ownsPreview(element)) return
         element.innerHTML = svg
         syncRef.current?.invalidate()
       }).catch(error => {
-        if (!ownsPreview()) return
-        element.textContent = `${label} error: ${error instanceof Error ? error.message : String(error)}`
-        if (isPlantUml) { const source = document.createElement('pre'); source.textContent = chart; element.append(source) }
-        element.setAttribute('role', 'status')
+        if (!ownsPreview(element)) return
+        const message = `${label} error: ${error instanceof Error ? error.message : String(error)}`
+        if (standalonePreview) showPreviewFenceFallback(element, message, chart)
+        else {
+          element.textContent = message
+          if (isPlantUml) { const source = document.createElement('pre'); source.textContent = chart; element.append(source) }
+          element.setAttribute('role', 'status')
+        }
         syncRef.current?.invalidate()
       })
     }
@@ -1079,34 +1098,65 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       const chart = element.getAttribute('data-chart') ?? ''
       element.classList.add('math-block')
       element.textContent = 'Rendering math…'
-      const owner = `${documentId}:${doc?.revision ?? 0}:${generation}`
+      const owner = `${documentId}:${map.owner.revision}:${generation}`
       mathRenderer.render(chart, owner, mathBudget, abort.signal).then(result => {
-        const current = useAppStore.getState()
-        if (!abort.signal.aborted && generation === previewGeneration.current && element.isConnected && current.currentDocument?.id === documentId && (current.documents.find(item => item.id === documentId)?.revision ?? 0) === map.owner.revision) {
+        if (ownsPreview(element)) {
           element.innerHTML = result.html
           abort.signal.addEventListener('abort', result.release, { once: true })
           syncRef.current?.invalidate()
         } else result.release()
       }).catch(error => {
-        if (!abort.signal.aborted && generation === previewGeneration.current && element.isConnected) {
-          element.textContent = `Math error: ${error.message}\n${chart}`
-          element.setAttribute('role', 'status'); syncRef.current?.invalidate()
+        if (!ownsPreview(element)) return
+        const message = `Math error: ${error.message}`
+        if (standalonePreview) showPreviewFenceFallback(element, message, chart)
+        else {
+          element.textContent = `${message}\n${chart}`
+          element.setAttribute('role', 'status')
         }
+        syncRef.current?.invalidate()
       })
     }
     mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: isDark ? 'dark' : 'default' })
     requestAnimationFrame(async () => {
       for (const [index, element] of elements.entries()) {
-        if (generation !== previewGeneration.current || !element.isConnected) return
+        if (!ownsPreview(element)) return
+        const chart = element.getAttribute('data-chart') ?? ''
         try {
-          const { svg } = await mermaid.render(`preview-${generation}-${index}-${Date.now()}`, blocks[index].chart)
-          if (generation === previewGeneration.current && element.isConnected) element.innerHTML = svg
+          const { svg } = await mermaid.render(`preview-${generation}-${index}-${Date.now()}`, chart)
+          if (!ownsPreview(element)) return
+          element.innerHTML = svg
         } catch (error) {
-          if (generation === previewGeneration.current && element.isConnected) element.textContent = `Mermaid error: ${String(error)}`
+          if (!ownsPreview(element)) return
+          const message = `Mermaid error: ${String(error)}`
+          if (standalonePreview) showPreviewFenceFallback(element, message, chart)
+          else element.textContent = message
         }
+        syncRef.current?.invalidate()
       }
     })
-  }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, showPreview, viewMode])
+  }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, reloadCount, showPreview, standalonePreview, viewMode])
+
+  useLayoutEffect(() => {
+    const root = previewRef.current, scroller = previewScrollRef.current, overlay = previewGutterRef.current
+    if (!previewLineNumbers || !root || !scroller || !overlay) return
+    const gutter = observePreviewLineNumbers(root, scroller, overlay, () => {
+      const current = useAppStore.getState().currentDocument
+      const map = previewMap.current
+      if (liveViewMode.current !== 'preview' || !current || current.id !== documentId ||
+          (current.reloadCount ?? 0) !== reloadCount || !map || map.owner.documentId !== documentId ||
+          map.owner.revision !== (current.revision ?? 0) || map.owner.generation !== previewGeneration.current) return
+      return map
+    })
+    previewGutter.current = gutter
+    return () => {
+      gutter.dispose()
+      previewGutter.current = undefined
+    }
+  }, [documentId, previewLineNumbers, reloadCount])
+
+  useLayoutEffect(() => { previewGutter.current?.schedule() }, [
+    currentDocument?.revision, config.renderedFontSize, config.renderedFontFamily, config.renderedLineHeight,
+  ])
 
   const latestPreview = useRef(updatePreview)
   latestPreview.current = updatePreview
@@ -1305,11 +1355,12 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     else unfoldAll(view)
   }, [config.collapseSource])
 
+  const standalonePreviewRevision = standalonePreview ? currentDocument?.revision : undefined
   useEffect(() => {
     if (!active || !showPreview) return
     const frame = requestAnimationFrame(() => updatePreview(source()))
     return () => cancelAnimationFrame(frame)
-  }, [active, showPreview, source, updatePreview])
+  }, [active, showPreview, source, standalonePreviewRevision, updatePreview])
 
   // Update CodeMirror content only when switching docs (not on every keystroke from WYSIWYG)
   useEffect(() => {
@@ -1554,24 +1605,28 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
                 </span>
               )}
             </div>
-            <div ref={previewScrollRef} style={{
-              flex: 1,
-              overflow: 'auto',
-              backgroundColor: 'var(--bg-primary)',
-              position: 'relative'
-            }}>
+            <div ref={previewScrollRef} className={standalonePreview
+              ? previewLineNumbers ? 'standalone-preview rendered-gutter-enabled' : 'standalone-preview'
+              : undefined}
+              style={{
+                '--rendered-number-digits': renderedGutterDigits,
+                flex: 1,
+                overflow: 'auto',
+                backgroundColor: 'var(--bg-primary)',
+                position: 'relative'
+              } as React.CSSProperties}>
               {/* HTML Preview */}
               <div
                 ref={previewRef}
                 className="markwriter-preview" role="region" aria-label="Read-only Markdown preview" tabIndex={0}
                 style={{
-                  padding: '16px',
                   color: 'var(--text-primary)',
                   fontFamily: 'var(--rendered-font-family, system-ui)',
                   lineHeight: 'var(--rendered-line-height, 1.6)',
                   fontSize: 'var(--preview-font-size, 16px)' // Support zoom for preview
                 }}
               />
+              {previewLineNumbers && <div ref={previewGutterRef} className="rendered-line-numbers" aria-hidden="true" />}
               {isEmpty && (
                 <div style={{
                   position: 'absolute',

@@ -14,6 +14,7 @@ export interface AppConfig {
   tabWidth: number
   wordWrap: boolean
   wrapContinuation: boolean
+  defaultLineNumbers: boolean
   syncPreview: boolean
   collapseSource: boolean
   restoreSession: boolean
@@ -29,7 +30,7 @@ export const defaultConfig: AppConfig = {
   theme: 'system', syntaxHighlighting: true, detectUnlabeledCodeFences: true,
   fontSize: 14, fontFamily: 'Monaco, Menlo, Consolas, monospace',
   renderedFontSize: 16, renderedFontFamily: 'system-ui, sans-serif', renderedLineHeight: 1.6,
-  tabWidth: 4, wordWrap: true, wrapContinuation: true, syncPreview: true, collapseSource: true, restoreSession: true,
+  tabWidth: 4, wordWrap: true, wrapContinuation: true, defaultLineNumbers: true, syncPreview: true, collapseSource: true, restoreSession: true,
   backupGenerations: 0, comparisonLayout: 'split', comparisonScope: 'context',
   automaticUpdateChecks: true, defaultEditorMode: 'wysiwyg',
   defaultDocumentFolder: '', defaultHtmlExportFolder: '',

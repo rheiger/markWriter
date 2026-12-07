@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
-import { releasePolicy, rollbackBaseline, draftReleaseArgs } from './release-policy.mjs'
+import { releasePolicy, rollbackBaseline, draftReleaseArgs, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { includesBackupQualification } from './backup-acceptance.mjs'
@@ -189,11 +189,13 @@ async function collectEditorLineNumbersReceipt(source, executableSha256, package
  if (macOS) {
   assert.equal(receipt.packageSha256, packageSha256)
   assert.equal(receipt.crlfSha256, crlfSha256)
+  assert.equal(receipt.previewToggleVerified, true, 'Native standalone Preview toggle required')
  } else {
   assert.equal(receipt.platform, process.platform)
   assert.equal(receipt.arch, process.arch)
   const observations = receipt.observations
-  for (const phase of ['splitRawOnly', 'toggleOff', 'toggleAcrossModes']) assert.equal(observations[phase], true, phase)
+  for (const phase of ['splitRawOnly', 'toggleOff', 'toggleAcrossModes', 'previewToggleOff',
+   'splitRetainsOffWithoutRenderedGutter', 'splitRetainsRawOnly']) assert.equal(observations[phase], true, phase)
   for (const phase of ['sourceStartsOn', 'crlfWithoutFinalNewline']) {
    assert.deepEqual(observations[phase].numbers.slice(0, 5), ['1', '2', '3', '4', '5'], phase)
    assert.equal(observations[phase].align, 'right', phase)
@@ -202,6 +204,13 @@ async function collectEditorLineNumbersReceipt(source, executableSha256, package
   assert.deepEqual(observations.snippetLocalInLight.snippet, ['1', '2'])
   assert.ok(observations.diagramGapInDark.source.includes('19'))
   assert.ok([14, 15, 16, 17].every(line => !observations.diagramGapInDark.source.includes(String(line))))
+  assert.deepEqual(observations.previewSnippet.snippet, ['1', '2'])
+  assert.ok(observations.previewResumesAfterDiagram.source.includes('19'))
+  assert.ok([14, 15, 16, 17, 21, 22, 23].every(line =>
+   !observations.previewResumesAfterDiagram.source.includes(String(line)) &&
+   !observations.previewResumesAfterDiagram.fallback.includes(String(line))))
+  assert.ok(['30', '31'].every(line => observations.previewReadableFallback.fallback.includes(line)))
+  assert.ok(observations.crlfPreviewWithoutFinalNewline.source.includes('19'))
   assert.deepEqual(observations.unchangedFiles, {
    lfSha256: fixtureSha256, crlfSha256, lfSavedSha256: fixtureSha256, crlfSavedSha256: crlfSha256,
   })
@@ -225,7 +234,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && /^2\.(30|31|32)\./.test(version)) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && /^2\.(30|31|32|33)\./.test(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -235,10 +244,14 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (/^2\.(30|31|32)\./.test(version)) {
-   const baseline = version.startsWith('2.32.') ? {
+  if (/^2\.(30|31|32|33)\./.test(version)) {
+   const baseline = version.startsWith('2.33.') ? {
     version: rollbackBaseline.version,
     ...rollbackBaseline.packages['macos-arm64'],
+   } : version.startsWith('2.32.') ? {
+    version: '2.31.9',
+    packageSha256: 'fc7cf680e82ca3b8536d2c89726798206db39a8321f5d8d554b2b80895582c35',
+    executableSha256: '7d732eb0322ad092940e0f5eb6a70314f97be14ff33d98878e5fae8046ada0f1',
    } : version.startsWith('2.31.') ? {
     version: '2.30.2',
     packageSha256: 'eebe8594f0b7a2412feeef8ffd3e09e378e5bda3a1dbcc6580fb209495762e0b',
@@ -260,6 +273,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
   }
   assert.equal(receipt.rollbackPreservedDetectionOff, true)
   assert.equal(receipt.rollbackSavedKnownPreference, true)
+  assert.equal(receipt.rollbackPreservedLineNumbersDefault, true, 'Native line-number default must survive rollback and return')
   const edited = crlf.replace(/^# /, '# Recovered ')
   assert.equal(receipt.recoveredSha256, sha(edited))
   assert.equal(receipt.savedSha256, receipt.recoveredSha256)
@@ -366,11 +380,11 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30|31|32)\./.test(version)) {
+ if (/^2\.(29|30|31|32|33)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.(31|32)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
- if (version.startsWith('2.32.')) {
+ if (/^2\.(31|32|33)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
  }
@@ -409,6 +423,7 @@ if(args.includes('--attach-profile-rollback')){
   baselinePackageSha256: baseline.packageSha256, baselineExecutableSha256: baseline.executableSha256,
   fixtureSha256: sha(fixture), recoveredSha256: sha('Z' + fixture), savedSha256: sha('Z' + fixture),
   rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true, candidateReturnVerified: true, originalProfilePreserved: true,
+  candidateSavedLineNumbersOff: true, baselinePreservedLineNumbersDefault: true, returnedLineNumbersDefault: true,
  })) assert.equal(receipt[field], value, `Installed profile rollback receipt: ${field}`)
  manifest.acceptance.profileRollback = {path, sha256: sha(bytes), baselineVersion: receipt.baselineVersion}
  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
@@ -449,7 +464,7 @@ if(args.includes('--aggregate')){
   assert.equal(receipt?.path, path, 'Installed sample walkthrough required')
   assert.match(receipt.sha256, /^[a-f0-9]{64}$/)
   assert.equal(receipt.archiveSha256, samples.sha256, 'Installed walkthrough must use the staged archive bytes')
-  if (version.startsWith('2.32.')) {
+  if (includesNativeSampleDownload(version)) {
    assert.equal(manifest.acceptance.sampleDownload.archiveSha256, samples.sha256, 'Native download must use the staged archive bytes')
   }
  }

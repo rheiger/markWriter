@@ -87,6 +87,13 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <label><input type="checkbox" checked={draft.wordWrap} onChange={e => field('wordWrap', e.target.checked)} />Wrap source lines</label>
       <label><input type="checkbox" checked={draft.syncPreview} onChange={e => field('syncPreview', e.target.checked)} />Synchronize Markdown and Preview scrolling, caret and selection</label>
       <label><input type="checkbox" checked={draft.wrapContinuation} onChange={e => field('wrapContinuation', e.target.checked)} />Show soft-wrap continuation markers</label>
+      <div>
+        <label><input type="checkbox" checked={draft.defaultLineNumbers} aria-describedby="default-line-numbers-note"
+          onChange={e => field('defaultLineNumbers', e.target.checked)} />Show line numbers by default</label>
+        <span id="default-line-numbers-note" className="settings-note">
+          View → Line Numbers changes the current window until it closes.
+        </span>
+      </div>
       <label><input type="checkbox" checked={draft.collapseSource} onChange={e => field('collapseSource', e.target.checked)} />Collapse diagram and embedded-image source by default</label>
       <label><input type="checkbox" checked={draft.detectUnlabeledCodeFences}
         onChange={e => field('detectUnlabeledCodeFences', e.target.checked)} />Detect language in unlabeled code fences</label>

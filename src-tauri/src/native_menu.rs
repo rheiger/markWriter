@@ -161,11 +161,10 @@ fn apply_menu_state(app: &tauri::AppHandle, state: MenuState) -> Result<(), Stri
         let id = item.id().as_ref();
         let enabled = match id {
             "undo" | "redo" => Some(state.ready && (state.modal || editing)),
-            "find" | "replace" | "erd" | "dot" | "import-sql" | "math" | "line-numbers" => Some(editing),
+            "find" | "replace" | "erd" | "dot" | "import-sql" | "math" => Some(editing),
             "save" | "save-as" | "save-all" | "close-tab" | "export" | "source" | "markdown"
-            | "preview" | "wysiwyg" | "compare-markdown" | "zoom-in" | "zoom-out" | "actual-size" => {
-                Some(has_document && !state.modal)
-            }
+            | "preview" | "wysiwyg" | "line-numbers" | "compare-markdown" | "zoom-in"
+            | "zoom-out" | "actual-size" => Some(has_document && !state.modal),
             "new" | "new-window" | "close-window" | "window-list" | "open" | "settings"
             | "about" | "help" | "download-samples" | "updates" | "highlighting" | "theme-system" | "theme-light"
             | "theme-dark" => Some(!state.modal),

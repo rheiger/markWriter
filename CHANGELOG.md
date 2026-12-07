@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.33.3
+
+- Keep WYSIWYG editing active when the first character is typed into a newly formatted heading, list, or code block. [#295](https://github.com/rheiger/markWriter/issues/295)
+
+- Save a line-number default for the profile with a temporary per-window View override. [#289](https://github.com/rheiger/markWriter/issues/289)
+- Show source and snippet line numbers in standalone Preview. [#288](https://github.com/rheiger/markWriter/issues/288)
+
+[Release notes](docs/releases/2.33.3.md) · [Installation, restoration and rollback](docs/install-2.33.3.md)
+
 ## 2.32.3
 
 - Download the current release’s verified sample ZIP directly from native Help. [#267](https://github.com/rheiger/markWriter/issues/267)

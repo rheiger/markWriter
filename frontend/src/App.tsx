@@ -23,7 +23,8 @@ const App: React.FC = () => {
   const workspaceRoot = useRef<HTMLDivElement>(null)
 
   const [editorMode, setEditorMode] = useState<EditorMode>('wysiwyg')
-  const [lineNumbers, setLineNumbers] = useState(true)
+  const [lineNumbersOverride, setLineNumbersOverride] = useState<boolean>()
+  const lineNumbers = lineNumbersOverride ?? config.defaultLineNumbers
   useEffect(() => {
     document.documentElement.style.setProperty('--editor-font-size', `${config.fontSize}px`)
     document.documentElement.style.setProperty('--preview-font-size', `${config.renderedFontSize}px`)
@@ -152,7 +153,8 @@ const App: React.FC = () => {
     <div className="app">
       <div className="app-workspace" ref={workspaceRoot}>
         <MenuBar editorViewRef={editorViewRef} editorMode={editorMode} openButtonRef={openButtonRef}
-          lineNumbers={lineNumbers} onToggleLineNumbers={() => setLineNumbers(enabled => !enabled)} />
+          lineNumbers={lineNumbers}
+          onToggleLineNumbers={() => setLineNumbersOverride(override => !(override ?? config.defaultLineNumbers))} />
         <Toolbar editorViewRef={editorViewRef} editorMode={editorMode} openButtonRef={openButtonRef} />
 
         <DocumentTabs />

@@ -149,8 +149,8 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
 
 // A serializer can normalize unrelated layout, for example a loose list
 // that is loose only because of an embedded reference definition. Allow an
-// exact editor-model match as well. Source provenance can differ while
-// rendered content, marks and block structure are equal.
+// editor-model match as well, allowing differences from source provenance
+// and the serializer's closing-fence separator.
 function sameEditorModel(candidate: Node, actual: Node): boolean {
   if (candidate === actual || candidate.eq(actual)) return true
   if (candidate.type !== actual.type || candidate.text !== actual.text || candidate.childCount !== actual.childCount) return false
@@ -161,10 +161,50 @@ function sameEditorModel(candidate: Node, actual: Node): boolean {
       return false
     }
   }
+  if (candidate.type.name === 'codeBlock') {
+    const code = actual.textContent
+    // A freshly typed code block can lack the LF that serialization adds
+    // before its closing fence. Preserve exact text if it already ends in LF.
+    if (code.trim() && !code.endsWith('\n') && candidate.textContent === code + '\n') return true
+  }
   for (let i = 0; i < candidate.childCount; i++) {
     if (!sameEditorModel(candidate.child(i), actual.child(i))) return false
   }
   return true
+}
+
+function alignSourceBlocks(source: string, count: number, before: Node[], schema: Node['type']['schema']) {
+  const canonical = count ? documentNodes(parseInlineCodeDocument(toWysiwygHtml(source), schema)) : []
+  if (canonical.length !== count) return undefined
+  const omitsSource = (node: Node) => !node.textContent.trim() && !serialize([node], schema)
+  const omitted = before.map(omitsSource)
+  const canonicalBlank = canonical.map(omitsSource)
+  const matchesBlock = (sourceIndex: number, editorIndex: number) => {
+    const expected = canonical[sourceIndex], actual = before[editorIndex]
+    if (expected.type !== actual.type) return false
+    // Live text may retain spacing collapsed when reopening. Only potential
+    // omissions need an exact model match to prove they own a source block.
+    return (!omitted[editorIndex] && !canonicalBlank[sourceIndex]) || sameEditorModel(expected, actual)
+  }
+
+  // Toolbar-created blank blocks can serialize to nothing while identical
+  // Markdown-authored headings, list items and fences own source bytes.
+  // Keep an alignment only when the first and last possible matches agree.
+  const indices: number[] = []
+  for (let index = 0; index < before.length; index++) {
+    if (indices.length < count && matchesBlock(indices.length, index)) indices.push(index)
+    else if (!omitted[index]) return undefined
+  }
+  if (indices.length !== count) return undefined
+
+  let last = count - 1
+  for (let index = before.length - 1; index >= 0 && last >= 0; index--) {
+    if (matchesBlock(last, index)) {
+      if (indices[last] !== index) return undefined
+      last--
+    } else if (!omitted[index]) return undefined
+  }
+  return indices.map(index => before[index])
 }
 
 /**
@@ -181,11 +221,16 @@ export function preserveRenderedSource(source: string, transaction: Transaction,
   const after = documentNodes(afterDoc)
   // Empty paragraphs (including the blank editor's placeholder paragraph) may
   // have no source representation. They do not own a source range.
-  const represented = before.filter(node => {
+  let represented = before.filter(node => {
     if (node.type.name === 'paragraph' && node.content.size === 0) return false
     return true
   })
-  if (blocks.length !== represented.length) return serializedUnchanged ? source : undefined
+  if (blocks.length !== represented.length) {
+    if (serializedUnchanged) return source
+    const aligned = alignSourceBlocks(source, blocks.length, represented, schema)
+    if (!aligned) return undefined
+    represented = aligned
+  }
 
   const direct = patchText(source, transaction, afterDoc, blocks, represented)
   if (!direct && serializedUnchanged) return source

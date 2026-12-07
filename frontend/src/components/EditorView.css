@@ -1,6 +1,14 @@
 /* CodeMirror Editor Styling for MarkWriter */
 
 /* Preview pane styling for better markdown rendering */
+.markwriter-preview { padding: 16px; }
+.standalone-preview.rendered-gutter-enabled > .markwriter-preview {
+  padding-inline-start: calc(16px + var(--rendered-number-width));
+}
+.standalone-preview .markwriter-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .markwriter-preview h1 {
   font-size: 2em;
   font-weight: 600;

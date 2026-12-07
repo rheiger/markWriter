@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   push:
-    branches: [main, 'codex/pi-232-integration']
+    branches: [main, 'codex/pi-232-integration', 'codex/pi-233-fix-only', 'codex/pi-233-integration']
     tags: ['v2.*']
     paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   workflow_dispatch:
@@ -180,7 +180,7 @@ jobs:
         run: |
           ./tools/test-windows-uninstall.ps1
           node tools/shell-preview-assets.mjs explorer release-assets package-acceptance-results/explorer-preview.json
-      - name: Rehearse installed v2.31.9 profile rollback
+      - name: Rehearse installed rollback to the verified public baseline
         if: runner.os != 'macOS'
         run: node tools/run-profile-rollback.mjs && node tools/release-metadata.mjs --attach-profile-rollback
       - name: Retain production packages and provenance

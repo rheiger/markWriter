@@ -20,7 +20,7 @@ async function mount(content = fixture) {
   const ref = createRef<EditorViewRef>()
   const result = render(<EditorView ref={ref} />)
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-  const editor = (result.container.querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor
+  const editor = (result.container.querySelector('[data-active="true"] .tiptap') as HTMLElement & { editor: Editor }).editor
   return { ...result, ref, editor }
 }
 
@@ -46,6 +46,117 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe(source)
     act(() => ref.current!.redo())
     expect(ref.current!.getMarkdown()).toBe('Edited ' + source)
+  })
+
+  it.each([
+    ['Heading 2', (view: EditorViewRef) => view.setHeadingLevel(2), (text: string) => '## ' + text],
+    ['Ordered list', (view: EditorViewRef) => view.toggleOrderedList(), (text: string) => '1.  ' + text],
+    ['Unordered list', (view: EditorViewRef) => view.toggleBulletList(), (text: string) => '-   ' + text],
+    ['Code block', (view: EditorViewRef) => view.toggleCodeBlock(), (text: string) => '```\n' + text + '\n```'],
+    ['Paragraph', (view: EditorViewRef) => view.setHeadingLevel(0), (text: string) => text],
+  ] as const)('commits the first and subsequent input in a new %s without formatting review', async (_name, format, serialize) => {
+    const title = '# Sample title'
+    const source = title + '\n\n'
+    const { ref, editor } = await mount(source)
+    const { closeHistory } = await import('@tiptap/pm/history')
+    const revision = () => useAppStore.getState().currentDocument?.revision ?? 0
+    const initialRevision = revision()
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1)
+      editor.commands.splitBlock()
+      format(ref.current!)
+    })
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(revision()).toBe(initialRevision)
+    expect(editor.state.selection.$from.parent.content.size).toBe(0)
+    const caret = editor.state.selection.from
+
+    act(() => editor.view.dispatch(closeHistory(editor.state.tr.insertText('O'))))
+    const expected = (text: string) => title + '\n\n' + serialize(text) + '\n\n'
+    expect(ref.current!.getMarkdown()).toBe(expected('O'))
+    expect(revision()).toBe(initialRevision + 1)
+    expect(editor.state.selection.from).toBe(caret + 1)
+    expect(editor.isEditable).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Review Markdown formatting' })).toBeNull()
+
+    act(() => editor.view.dispatch(editor.state.tr.insertText('ne')))
+    expect(ref.current!.getMarkdown()).toBe(expected('One'))
+    expect(revision()).toBe(initialRevision + 2)
+    expect(editor.state.selection.from).toBe(caret + 3)
+
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(expected('One'))
+    await markdown(ref)
+    await wysiwyg(ref)
+    expect(ref.current!.getMarkdown()).toBe(expected('One'))
+  })
+
+  it('keeps source-backed empty blocks and an inactive document when inserting a toolbar heading in CRLF source', async () => {
+    const other = { id: 'other', title: 'Other tab', content: '# Other\r\n', isDirty: false, lastModified: new Date(), revision: 9 }
+    useAppStore.getState().setCurrentDocument(other)
+    const title = '# Tïtle 😀  '
+    const gap = '\r\n\r\n[site]: https://example.com\r\n\r\n\r\n'
+    const rest = '###\r\n\r\n```js\r\n```\r\n\r\nKeep  [site].'
+    const source = title + gap + rest
+    const { ref, editor } = await mount(source)
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1)
+      expect(editor.commands.splitBlock()).toBe(true)
+      expect(editor.state.selection.$from.parent.type.name).toBe('paragraph')
+      expect(editor.state.selection.$from.parent.content.size).toBe(0)
+      ref.current!.setHeadingLevel(2)
+    })
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(editor.state.selection.$from.parent.content.size).toBe(0)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('Ö')))
+
+    const expected = title + gap + '## Ö\r\n\r\n' + rest
+    expect(ref.current!.getMarkdown()).toBe(expected)
+    expect(useAppStore.getState().currentDocument).toMatchObject({ id: 'doc-1', content: expected, isDirty: true, revision: 1 })
+    expect(useAppStore.getState().documents.find(doc => doc.id === other.id)).toMatchObject({ content: other.content, isDirty: false, revision: 9 })
+    expect(editor.isEditable).toBe(true)
+  })
+
+  it('inserts a toolbar heading after a live edit to repeated spaces', async () => {
+    const source = 'Two words.\r\n\r\n# Sample title\r\n'
+    const { ref, editor } = await mount(source)
+    act(() => editor.view.dispatch(editor.state.tr.insertText(' ', 5)))
+    expect(editor.state.doc.firstChild!.textContent).toBe('Two  words.')
+    expect(ref.current!.getMarkdown()).toBe('Two  words.\r\n\r\n# Sample title\r\n')
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+      editor.commands.splitBlock()
+      ref.current!.setHeadingLevel(2)
+    })
+    act(() => editor.view.dispatch(editor.state.tr.insertText('O')))
+    expect(ref.current!.getMarkdown()).toBe('Two  words.\r\n\r\n# Sample title\r\n\r\n## O\r\n')
+  })
+
+  it('inserts a toolbar code block before an authored empty fence with a language', async () => {
+    const title = '# Sample title\n\n'
+    const suffix = '```js\n```\n\nAfter\n'
+    const source = title + suffix
+    const { ref, editor } = await mount(source)
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1)
+      editor.commands.splitBlock()
+      ref.current!.toggleCodeBlock()
+    })
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(editor.state.selection.$from.parent.type.name).toBe('codeBlock')
+    expect(editor.state.selection.$from.parent.content.size).toBe(0)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('O')))
+    expect(ref.current!.getMarkdown()).toBe(title + '```\nO\n```\n\n' + suffix)
+    expect(editor.isEditable).toBe(true)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('ne')))
+    const expected = title + '```\nOne\n```\n\n' + suffix
+    expect(ref.current!.getMarkdown()).toBe(expected)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(expected)
   })
 
   it.each([1, 3])('preserves byte-only whitespace edits and further typing (%i original spaces)', async existing => {

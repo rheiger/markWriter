@@ -131,6 +131,7 @@ try {
   assert.equal(seed.fixtureSha256, fixtureSha256)
   assert.equal(seed.recoveredSha256, recoveredSha256)
   assert.equal(seed.rollbackPreservedDetectionOff, true)
+  assert.equal(seed.candidateSavedLineNumbersOff, true)
   await cp(profile, trial, { recursive: true, force: false, errorOnExist: true })
   const profileFiles = ['workspace.json', 'preferences.json']
   const originalProfileBytes = await Promise.all(profileFiles.map(name => readFile(join(profile, name))))
@@ -144,12 +145,14 @@ try {
   assert.equal(recovered.savedSha256, recoveredSha256)
   assert.equal(recovered.rollbackPreservedDetectionOff, true)
   assert.equal(recovered.rollbackSavedKnownPreference, true)
+  assert.equal(recovered.baselinePreservedLineNumbersDefault, true)
   await install(candidate, manifest.asset.sha256, manifest.binaryInspection.sha256, 'ReturnCandidate', 'reinstalled exact candidate')
   const returned = await exercise('return', version, manifest.binaryInspection.sha256)
   assert.equal(returned.documentId, seed.documentId)
   assert.equal(returned.savedSha256, recoveredSha256)
   assert.equal(returned.rollbackPreservedDetectionOff, true)
   assert.equal(returned.rollbackSavedKnownPreference, true)
+  assert.equal(returned.returnedLineNumbersDefault, true)
   for (const [index, name] of profileFiles.entries()) {
     assert.deepEqual(await readFile(join(profile, name)), originalProfileBytes[index], 'Original profile preserved during trial')
   }
@@ -162,6 +165,7 @@ try {
   Object.assign(receipt, {
     passed: true, fixtureSha256, recoveredSha256, savedSha256: recovered.savedSha256,
     rollbackPreservedDetectionOff: true, rollbackSavedKnownPreference: true,
+    candidateSavedLineNumbersOff: true, baselinePreservedLineNumbersDefault: true, returnedLineNumbersDefault: true,
     candidateReturnVerified: true, originalProfilePreserved: true,
   })
 } catch (error) {

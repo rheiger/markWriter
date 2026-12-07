@@ -14,6 +14,7 @@ const closeAbout = '//dialog//button[normalize-space(.)="Close"]'
 const applySettings = '//dialog//button[normalize-space(.)="Apply"]'
 const cancelSettings = '//dialog//button[normalize-space(.)="Cancel"]'
 const detectionControl = `//dialog//label[normalize-space(.)="${preferenceLabel}"]/input`
+const lineNumbersControl = '//dialog//label[normalize-space(.)="Show line numbers by default"]/input'
 
 function pathKey(path) {
   return process.platform === 'win32' ? path.toLowerCase() : path
@@ -51,6 +52,11 @@ export async function exerciseProfileRollback({
     await menu('File', 'Settings…')
     await wait(async () => await preference() === expected, 'visible unlabeled fence preference')
   }
+  const lineNumbersSetting = () => run(`
+    return document.querySelector('dialog[open] input[aria-describedby=default-line-numbers-note]')?.checked ?? null;`)
+  const expectLineNumbers = enabled => wait(() => run(`
+    return Boolean(document.querySelector('[data-active=true] .cm-lineNumbers')) === arguments[0];`, enabled),
+  'visible line numbers follow the installed profile')
 
   const report = { passed: false, source: process.env.GITHUB_SHA, platform: process.platform, arch: process.arch,
     phase, version, executableSha256: sha256(await readFile(binary)) }
@@ -75,10 +81,18 @@ export async function exerciseProfileRollback({
     await wait(async () => (await readFile(saved, 'utf8')) === savedMarkdown, 'native Save As preserves rollback fixture bytes')
     const clean = await checkpoint(false, savedMarkdown, savedMarkdown)
     await record({ documentId: clean.id, fixtureSha256: sha256(await readFile(saved)) })
+    await expectLineNumbers(true)
     await openSettings(true)
     await click(detectionControl)
+    assert.equal(await lineNumbersSetting(), true)
+    await click(lineNumbersControl)
     await click(applySettings)
-    await wait(async () => (await config()).detectUnlabeledCodeFences === false, 'candidate persists opt-out')
+    await wait(async () => {
+      const preferences = await config()
+      return preferences.detectUnlabeledCodeFences === false && preferences.defaultLineNumbers === false
+    }, 'candidate persists both opt-outs')
+    await expectLineNumbers(false)
+    await record({ candidateSavedLineNumbersOff: true })
     await run('document.querySelector("[data-active=true] .cm-scroller").scrollTop = 0')
     await wait(() => run(`const editor = document.querySelector('[data-active=true] .cm-content');
       const first = editor?.querySelector('.cm-line');
@@ -102,9 +116,12 @@ export async function exerciseProfileRollback({
     'ordinary UI shows recovered title and expected dirty marker')
     assert.equal(await readFile(saved, 'utf8'), expectedDisk)
     assert.equal((await config()).detectUnlabeledCodeFences, false)
+    assert.equal((await config()).defaultLineNumbers, false)
+    await expectLineNumbers(dirty)
     await record({ documentId: active.id, recoveredSha256: sha256(active.content), rollbackPreservedDetectionOff: true })
     await openSettings(false)
     if (dirty) {
+      assert.equal(await lineNumbersSetting(), null, 'v2.32.3 does not expose the newer setting')
       await run(`const label = [...document.querySelectorAll('dialog[open] label')]
         .find(item => item.textContent.startsWith('Source text size'));
         const select = label?.querySelector('select');
@@ -113,14 +130,19 @@ export async function exerciseProfileRollback({
       await click(applySettings)
       await wait(async () => {
         const preferences = await config()
-        return preferences.fontSize === knownFontSize && preferences.detectUnlabeledCodeFences === false
-      }, 'released app saves the known preference and retains opt-out')
+        return preferences.fontSize === knownFontSize && preferences.detectUnlabeledCodeFences === false &&
+          preferences.defaultLineNumbers === false
+      }, 'released app saves the known preference and preserves both opt-outs')
+      await expectLineNumbers(true)
+      await record({ baselinePreservedLineNumbersDefault: true })
       await menu('File', 'Save')
       await wait(async () => (await readFile(saved, 'utf8')) === recoveredMarkdown, 'native Save writes exact recovered bytes')
       const committed = await checkpoint(false, recoveredMarkdown, recoveredMarkdown)
       assert.equal(committed.id, seed.documentId)
     } else {
       assert.equal((await config()).fontSize, knownFontSize, 'Candidate reads the preference changed in the released app')
+      assert.equal(await lineNumbersSetting(), false)
+      await record({ returnedLineNumbersDefault: true })
       await click(cancelSettings)
     }
     await record({ savedSha256: sha256(await readFile(saved)), rollbackSavedKnownPreference: true })
