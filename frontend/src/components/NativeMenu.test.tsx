@@ -10,7 +10,11 @@ import { MenuBar } from './MenuBar'
 import { useAppStore, type Document } from '../store/useAppStore'
 
 const native = vi.hoisted(() => ({ listener: undefined as undefined | ((event: { payload: { action: string, generation: number } }) => void) }))
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn().mockResolvedValue(null) }))
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => true,
+  invoke: vi.fn().mockResolvedValue(null),
+  Channel: class { onmessage = (_value: unknown) => {} },
+}))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn(() => ({ label: 'main' })) }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (_name, listener) => { native.listener = listener; return () => { native.listener = undefined } }) }))
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn().mockResolvedValue('2.5.1') }))
@@ -50,6 +54,27 @@ afterEach(() => {
 })
 
 describe('native Mac menu dispatch', () => {
+  it('updates the line numbers check only for the current editable view', async () => {
+    const toggle = vi.fn()
+    const { rerender } = render(<MenuBar lineNumbers onToggleLineNumbers={toggle} />)
+    await act(async () => {})
+    expect(invoke).toHaveBeenCalledWith('sync_native_menu', expect.objectContaining({
+      state: expect.objectContaining({ lineNumbers: true }),
+    }))
+    const generation = latestGeneration()
+    act(() => send('line-numbers', generation))
+    expect(toggle).toHaveBeenCalledOnce()
+
+    rerender(<MenuBar lineNumbers={false} onToggleLineNumbers={toggle} />)
+    expect(invoke).toHaveBeenCalledWith('sync_native_menu', expect.objectContaining({
+      state: expect.objectContaining({ lineNumbers: false }),
+    }))
+    act(() => send('line-numbers', generation))
+    rerender(<MenuBar editorMode="preview" lineNumbers={false} onToggleLineNumbers={toggle} />)
+    act(() => send('line-numbers'))
+    expect(toggle).toHaveBeenCalledOnce()
+  })
+
   it.each(['tab', 'revision'])('rejects queued actions after a %s change before React renders', async change => {
     const insert = vi.fn(), undo = vi.fn()
     const editorViewRef = { current: { insertMarkdown: insert, undo } as unknown as EditorViewRef }
@@ -169,14 +194,65 @@ describe('native Mac menu dispatch', () => {
     act(() => send('help'))
     expect(screen.getByRole('dialog')).toBeVisible()
     expect(screen.getByRole('heading', { name: /help/i })).toBeVisible()
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'download sample documents' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'download sample files' } })
     expect(screen.getByText(/requires an internet connection/)).toBeVisible()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Download sample documents' }))
-    })
-    expect(invoke).toHaveBeenCalledWith('open_sample_documents')
+    expect(invoke).not.toHaveBeenCalledWith('download_sample_files', expect.anything())
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('reports native download progress and cancellation across a tab change without starting another request', async () => {
+    const original = useAppStore.getState().currentDocument
+    const other = doc('b')
+    let transfer!: { id: string; progress: { onmessage: (value: unknown) => void } }
+    let finish!: (outcome: unknown) => void
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'download_sample_files') {
+        transfer = args as typeof transfer
+        return new Promise(resolve => { finish = resolve })
+      }
+      return command === 'cancel_sample_download' ? true : null
+    })
+    render(<MenuBar />)
+    await act(async () => {})
+
+    act(() => send('download-samples'))
+    expect(screen.getByText('Choose where to save the sample ZIP.')).toBeVisible()
+    act(() => {
+      transfer.progress.onmessage({ kind: 'checking' })
+      transfer.progress.onmessage({ kind: 'downloading', received: 13, total: 51 })
+      useAppStore.setState({ currentDocument: other, documents: [original!, other] })
+    })
+    expect(screen.getByRole('progressbar', { name: 'Sample download progress' })).toHaveAttribute('value', '13')
+    act(() => send('download-samples'))
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'download_sample_files')).toHaveLength(1)
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel Download' })) })
+    expect(invoke).toHaveBeenCalledWith('cancel_sample_download', { id: transfer.id })
+    await act(async () => finish({ kind: 'cancelled' }))
+    expect(screen.getByText('Sample download cancelled.')).toBeVisible()
+    expect(useAppStore.getState().documents).toEqual([original, other])
+  })
+
+  it('retries from the Help menu after displaying a native transfer error', async () => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Linux' })
+    const results = [Promise.reject('The sample download timed out. Try again.').catch(error => error),
+      Promise.resolve({ kind: 'saved', destination: '/samples/MarkWriter-2.32.3-samples.zip' })]
+    vi.mocked(invoke).mockImplementation(async command => {
+      if (command !== 'download_sample_files') return null
+      const value = await results.shift()
+      if (typeof value === 'string') throw value
+      return value
+    })
+    render(<MenuBar />)
+    const start = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Help' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Download Sample Files…' }))
+    }
+    start()
+    expect(await screen.findByRole('alert')).toHaveTextContent('The sample download timed out.')
+    start()
+    expect(await screen.findByText('/samples/MarkWriter-2.32.3-samples.zip')).toBeVisible()
   })
 })
 

@@ -1,24 +1,11 @@
 #!/usr/bin/env node
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32 } from 'node:zlib'
 
-const sourceFiles = [
-  ['LICENSE', '../LICENSE'],
-  ['README.md', './samples/README.md'],
-  ['mixed-fences.md', './fixtures/mixed-fences/mixed.md'],
-  ['source-fidelity.md', './fixtures/source-fidelity/installed.input.md'],
-  ['technical-writing.md', './fixtures/technical-writing-2.5.md'],
-]
+import { readSampleEntries } from './samples/fixtures.mjs'
 
-async function readEntry([name, path]) {
-  const url = new URL(path, import.meta.url)
-  const info = await lstat(url)
-  if (!info.isFile() || info.size === 0) {
-    throw new Error(`Expected a nonempty regular file at ${path}`)
-  }
-  return { name: Buffer.from(name), data: await readFile(url) }
-}
+const archiveLimit = 16 * 1024 * 1024
 
 // Small, stored ZIP entries avoid platform-specific tools, compression output,
 // permissions, and timestamps. The DOS date is always 1980-01-01.
@@ -73,8 +60,11 @@ if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
   throw new Error('Expected a numeric MarkWriter release version in frontend/package.json')
 }
 
-const entries = await Promise.all(sourceFiles.map(readEntry))
+const entries = (await readSampleEntries()).map(({ name, data }) => ({ name: Buffer.from(name), data }))
+const archiveSize = entries.reduce((size, { name, data }) => size + 76 + 2 * name.length + data.length, 22)
+if (archiveSize > archiveLimit) throw new Error('Sample ZIP exceeds the 16 MiB native download limit')
+const archive = storedZip(entries)
 await mkdir(destination, { recursive: true })
 const output = join(destination, `MarkWriter-${version}-samples.zip`)
-await writeFile(output, storedZip(entries), { flag: 'wx' })
+await writeFile(output, archive, { flag: 'wx' })
 console.log(output)

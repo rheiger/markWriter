@@ -23,6 +23,7 @@ const App: React.FC = () => {
   const workspaceRoot = useRef<HTMLDivElement>(null)
 
   const [editorMode, setEditorMode] = useState<EditorMode>('wysiwyg')
+  const [lineNumbers, setLineNumbers] = useState(true)
   useEffect(() => {
     document.documentElement.style.setProperty('--editor-font-size', `${config.fontSize}px`)
     document.documentElement.style.setProperty('--preview-font-size', `${config.renderedFontSize}px`)
@@ -150,7 +151,8 @@ const App: React.FC = () => {
   return (
     <div className="app">
       <div className="app-workspace" ref={workspaceRoot}>
-        <MenuBar editorViewRef={editorViewRef} editorMode={editorMode} openButtonRef={openButtonRef} />
+        <MenuBar editorViewRef={editorViewRef} editorMode={editorMode} openButtonRef={openButtonRef}
+          lineNumbers={lineNumbers} onToggleLineNumbers={() => setLineNumbers(enabled => !enabled)} />
         <Toolbar editorViewRef={editorViewRef} editorMode={editorMode} openButtonRef={openButtonRef} />
 
         <DocumentTabs />
@@ -158,7 +160,7 @@ const App: React.FC = () => {
         <ExternalChangeNotice />
         <main className="app-main">
           {isLoading && <LoadingSpinner />}
-          <EditorView ref={editorViewRef} onModeChange={setEditorMode} />
+          <EditorView ref={editorViewRef} onModeChange={setEditorMode} lineNumbers={lineNumbers} />
         </main>
 
         <StatusBar />

@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, forwardRef, useState, useCallback } from 'react'
-import { EditorView as CodeMirrorView, keymap, drawSelection } from '@codemirror/view'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, forwardRef, useState, useCallback } from 'react'
+import { EditorView as CodeMirrorView, keymap, drawSelection, lineNumbers as sourceLineNumbers } from '@codemirror/view'
 import { Compartment, EditorState, type EditorStateConfig } from '@codemirror/state'
 import { foldEffect, unfoldAll } from '@codemirror/language'
 import { embeddedSourceFolds, findEmbeddedSource, synchronizeSource } from '../lib/sourceFolds'
@@ -41,6 +41,7 @@ import { synchronizePreview } from '../lib/previewSync'
 import type { PreviewMap } from '../lib/sourceMap'
 import { sourceCoordinates, applyEditorChanges, editorText } from '../lib/sourceCoordinates'
 import { wrapContinuation } from '../lib/wrapContinuation'
+import { observeRenderedLineNumbers } from '../lib/renderedLineNumbers'
 import { toggleSourceCode, toggleSourceList, clearSourceCode, toggleSourceMark, toggleRenderedCode, finishRenderedFormat, sourceFormatting } from '../lib/editingCommands'
 
 type SourcePatch = { semantic: string; prefix: number; suffix: number; original: string }
@@ -63,7 +64,7 @@ type PendingSourceEdit = { markdown: string; baseline: RenderedBaseline }
 
 type EditingMode = 'markdown' | 'wysiwyg'
 export type EditorMode = EditingMode | 'source' | 'preview'
-interface EditorViewProps { onModeChange?: (mode: EditorMode) => void }
+interface EditorViewProps { onModeChange?: (mode: EditorMode) => void; lineNumbers?: boolean }
 interface DocumentEditorProps extends EditorViewProps { documentId?: string, active: boolean, reloadCount?: number }
 
 export interface EditorViewRef {
@@ -153,9 +154,10 @@ function restoreScroll(scroller: HTMLElement, content: HTMLElement, top: number)
   return stop
 }
 
-const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeChange, documentId, active, reloadCount = 0 }, ref) => {
+const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeChange, documentId, active, reloadCount = 0, lineNumbers = true }, ref) => {
   const preferences = useRef(new Compartment())
   const highlighting = useRef(new Compartment())
+  const sourceGutter = useRef(new Compartment())
   const editorRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const previewScrollRef = useRef<HTMLDivElement>(null)
@@ -186,6 +188,8 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const syncRef = useRef<ReturnType<typeof synchronizePreview> | null>(null)
   const previewMap = useRef<PreviewMap | null>(null)
   const wysiwygContainerRef = useRef<HTMLDivElement>(null)
+  const renderedGutterRef = useRef<HTMLDivElement>(null)
+  const renderedGutter = useRef<ReturnType<typeof observeRenderedLineNumbers>>()
   const isUpdatingFromMarkdown = useRef(false)
   const isSwitchingModeRef = useRef(false)
   const initialDocument = useAppStore.getState().documents.find(doc => doc.id === documentId)
@@ -202,6 +206,10 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const formattingListenerRef = useRef<null | ((state: any) => void)>(null)
 
   const currentDocument = useAppStore(state => state.documents.find(doc => doc.id === documentId) ?? null)
+  const renderedGutterDigits = useMemo(() => {
+    if (!lineNumbers || !active || viewMode !== 'wysiwyg') return 1
+    return String(editorText(currentDocument?.content ?? '').split('\n').length).length
+  }, [active, viewMode, lineNumbers, currentDocument?.content])
   const config = useAppStore(state => state.config)
   const isDark = useResolvedDark(config.theme)
   const updateDocumentContent = useCallback((content: string) => useAppStore.getState().updateDocumentContent(content, documentId, reloadCount), [documentId, reloadCount])
@@ -522,6 +530,28 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     })
     return () => { cancelAnimationFrame(frame); stop() }
   }, [active, documentId, viewMode, tiptap, renderedReady])
+
+  useLayoutEffect(() => {
+    const scroller = wysiwygContainerRef.current
+    const overlay = renderedGutterRef.current
+    if (!scroller || !overlay || !lineNumbers || !active || viewMode !== 'wysiwyg' || reviewSourceEdit ||
+        !tiptap || !renderedReady || !documentId) return
+    const gutter = observeRenderedLineNumbers(tiptap, scroller, overlay, () => {
+      const current = useAppStore.getState().currentDocument
+      if (current?.id !== documentId || (current.reloadCount ?? 0) !== reloadCount ||
+          current.content !== lastTiptapSource.current || pendingSourceEdit.current) return
+      return { documentId, revision: current.revision ?? 0, source: current.content }
+    })
+    renderedGutter.current = gutter
+    return () => {
+      gutter.dispose()
+      renderedGutter.current = undefined
+    }
+  }, [active, documentId, lineNumbers, reloadCount, renderedReady, reviewSourceEdit, tiptap, viewMode])
+
+  useLayoutEffect(() => { renderedGutter.current?.schedule() }, [
+    currentDocument?.revision, config.renderedFontSize, config.renderedFontFamily, config.renderedLineHeight,
+  ])
 
   const latestFormatting = useRef(computeFormattingState)
   latestFormatting.current = computeFormattingState
@@ -1124,6 +1154,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         markdown({ base: markdownLanguage }),
         CodeMirrorView.domEventHandlers({ beforeinput: event => cancelAutomaticReplacement(event) }),
         embeddedSourceFolds(),
+        sourceGutter.current.of(lineNumbers ? sourceLineNumbers() : []),
         sourceSearchDecorations,
         highlighting.current.of(config.syntaxHighlighting ? [sourceCodeHighlighting, detectSourceCodeFences.of(config.detectUnlabeledCodeFences)] : []),
         CodeMirrorView.clipboardOutputFilter.of(() => {
@@ -1233,7 +1264,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       clearTimeout(timer)
       // Keep CodeMirror view alive across mode switches to preserve selection/state
     }
-  }, [source, active, showSource, documentId, currentDocument?.id, isDark, config.theme, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.wordWrap, config.wrapContinuation, config.tabWidth, config.collapseSource, updatePreview, updateDocumentContent, transfer])
+  }, [source, active, showSource, documentId, currentDocument?.id, isDark, lineNumbers, config.theme, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.wordWrap, config.wrapContinuation, config.tabWidth, config.collapseSource, updatePreview, updateDocumentContent, transfer])
 
   useEffect(() => {
     if (!receivedSource || !active || !showSource || !sourceView || initialSourceScrollHandled.current) return
@@ -1253,6 +1284,10 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       ...(config.wrapContinuation ? [wrapContinuation()] : []),
     ]) })
   }, [isDark, config.wordWrap, config.wrapContinuation, config.tabWidth])
+
+  useLayoutEffect(() => {
+    editorViewRef.current?.dispatch({ effects: sourceGutter.current.reconfigure(lineNumbers ? sourceLineNumbers() : []) })
+  }, [lineNumbers])
 
   useEffect(() => {
     const enabled = config.syntaxHighlighting
@@ -1573,10 +1608,12 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
           }}>
             WYSIWYG Editor
           </div>
-          <div ref={wysiwygContainerRef} onPointerDownCapture={respectRenderedInput} onWheelCapture={respectRenderedInput}
+          <div ref={wysiwygContainerRef} className={lineNumbers ? 'rendered-gutter-enabled' : undefined}
+            onPointerDownCapture={respectRenderedInput} onWheelCapture={respectRenderedInput}
             onKeyDownCapture={respectRenderedInput} onTouchStartCapture={respectRenderedInput}
-            style={{ position: 'relative', flex: 1, overflow: 'auto', backgroundColor: 'var(--bg-primary)'}}>
+            style={{ '--rendered-number-digits': renderedGutterDigits, position: 'relative', flex: 1, overflow: 'auto', backgroundColor: 'var(--bg-primary)' } as React.CSSProperties}>
             <EditorContent editor={tiptap} />
+            {lineNumbers && <div ref={renderedGutterRef} className="rendered-line-numbers" aria-hidden="true" />}
             {isEmpty && (
               <div style={{
                 position: 'absolute',

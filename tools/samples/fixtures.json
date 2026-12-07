@@ -1,0 +1,678 @@
+[
+  {
+    "name": ".dockerignore",
+    "usage": "control",
+    "text": "**/tmp\n",
+    "finder": "Exact-name renderer. Finder routing pending",
+    "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
+    "fragments": [
+      "data-language=\"ignore\"",
+      "**/tmp"
+    ]
+  },
+  {
+    "name": ".gitignore",
+    "usage": "control",
+    "text": "**/tmp\n",
+    "finder": "Exact-name renderer. Finder routing pending",
+    "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
+    "fragments": [
+      "data-language=\"ignore\"",
+      "**/tmp"
+    ]
+  },
+  {
+    "name": "Dockerfile",
+    "usage": "control",
+    "text": "FROM scratch\n",
+    "finder": "Exact-name renderer. Finder routing pending",
+    "expected": "Escaped Dockerfile source eligible for syntax colors when routed.",
+    "fragments": [
+      "data-language=\"dockerfile\"",
+      "FROM scratch"
+    ]
+  },
+  {
+    "name": "GNUmakefile",
+    "usage": "control",
+    "text": "all:\n\t@true\n",
+    "finder": "Exact-name renderer. Finder routing pending",
+    "expected": "Escaped Makefile source eligible for syntax colors when routed.",
+    "fragments": [
+      "data-language=\"makefile\"",
+      "@true"
+    ]
+  },
+  {
+    "name": "Makefile",
+    "usage": "control",
+    "text": "all:\n\t@true\n",
+    "finder": "Exact-name renderer. Finder routing pending",
+    "expected": "Escaped Makefile source eligible for syntax colors when routed.",
+    "fragments": [
+      "data-language=\"makefile\"",
+      "@true"
+    ]
+  },
+  {
+    "name": "binary.jsonb",
+    "usage": "control",
+    "hex": "0100",
+    "finder": "No declared JSONB type",
+    "expected": "Binary-signature control reports a binary JSONB limitation when routed.",
+    "fragments": [
+      "Binary JSONB is not supported"
+    ]
+  },
+  {
+    "name": "binary.plist",
+    "usage": "control",
+    "hex": "62706c6973743030d10102536b65795576616c7565080b0f0000000000000101000000000000000300000000000000000000000000000015",
+    "finder": "Binary and generic plist use existing providers",
+    "expected": "Binary plist notice if routed to MarkWriter. no binary decoding.",
+    "fragments": [
+      "Binary property lists are not supported"
+    ]
+  },
+  {
+    "name": "block.yaml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/multi-document.yaml",
+    "finder": "public.yaml",
+    "expected": "Formats the block mapping and list, preserves scalar spelling.",
+    "fragments": [
+      "Formatted YAML",
+      "0001",
+      "YAML-BLOCK-FINAL"
+    ]
+  },
+  {
+    "name": "block.yml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/multi-document.yaml",
+    "finder": "public.yaml",
+    "expected": "Formats the block mapping and list, preserves scalar spelling.",
+    "fragments": [
+      "Formatted YAML",
+      "0001",
+      "YAML-BLOCK-FINAL"
+    ]
+  },
+  {
+    "name": "compact.json",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/compact.json",
+    "finder": "public.json",
+    "expected": "Indents a nested object and preserves the exact integer and Unicode sentinel.",
+    "fragments": [
+      "data-language=\"json\"",
+      "9007199254740993",
+      "JSON-FINAL"
+    ]
+  },
+  {
+    "name": "editor-gutters.md",
+    "usage": "sample",
+    "source": "tools/fixtures/editor-gutters/source.md",
+    "finder": "Markdown",
+    "expected": "Wrapped prose, local TSX snippet numbers and a Mermaid numbering gap in WYSIWYG. Preview renders valid blocks and leaves unknown or malformed blocks readable.",
+    "fragments": [
+      "<h1>Editor gutter sample</h1>",
+      "data-language=\"tsx\"",
+      "data-language=\"mermaid\"",
+      "data-language=\"math\"",
+      "literal &lt;source&gt; &amp; café"
+    ]
+  },
+  {
+    "name": "element.xml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/element.xml",
+    "finder": "public.xml",
+    "expected": "Formats the element-only subset and retains the Unicode sentinel.",
+    "fragments": [
+      "Formatted XML",
+      "XML-ELEMENT-FINAL"
+    ]
+  },
+  {
+    "name": "example.bash",
+    "usage": "sample",
+    "text": "#!/bin/bash\nprintf hello\n",
+    "finder": "Bash conforms to public.shell-script on tested hosts",
+    "expected": "Escaped source eligible for Bash syntax colors.",
+    "fragments": [
+      "data-language=\"bash\"",
+      "printf hello"
+    ]
+  },
+  {
+    "name": "example.bat",
+    "usage": "sample",
+    "text": "@echo off\r\necho fixture\r\n",
+    "finder": "com.microsoft.batch-file",
+    "expected": "Escaped source eligible for Windows batch syntax colors. This input uses CRLF.",
+    "fragments": [
+      "data-language=\"dos\"",
+      "echo fixture"
+    ],
+    "registration": "com.microsoft.batch-file"
+  },
+  {
+    "name": "example.cfg",
+    "usage": "probe",
+    "text": "key = fixture\n",
+    "finder": "Declined. preserve preexisting provider",
+    "expected": "MarkWriter declines the suffix before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.cmd",
+    "usage": "probe",
+    "text": "@echo off\r\necho fixture\r\n",
+    "finder": "Declined. preserve preexisting provider",
+    "expected": "MarkWriter declines the suffix before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.config",
+    "usage": "probe",
+    "text": "key = fixture\n",
+    "finder": "Declined. preserve preexisting provider",
+    "expected": "MarkWriter declines the suffix before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.cpp",
+    "usage": "sample",
+    "text": "constexpr int value = 1;\n",
+    "finder": "public.c-plus-plus-source",
+    "expected": "Escaped source eligible for C++ syntax colors.",
+    "fragments": [
+      "data-language=\"cpp\"",
+      "constexpr int"
+    ]
+  },
+  {
+    "name": "example.css",
+    "usage": "sample",
+    "text": "span { color: black; }\n",
+    "finder": "public.css",
+    "expected": "Escaped source eligible for CSS syntax colors.",
+    "fragments": [
+      "data-language=\"css\"",
+      "color: black"
+    ]
+  },
+  {
+    "name": "example.h",
+    "usage": "sample",
+    "text": "typedef unsigned int Fixture;\n",
+    "finder": "public.c-header",
+    "expected": "Escaped source eligible for C syntax colors.",
+    "fragments": [
+      "data-language=\"c\"",
+      "typedef unsigned int"
+    ]
+  },
+  {
+    "name": "example.js",
+    "usage": "sample",
+    "text": "const value = true;\n",
+    "finder": "com.netscape.javascript-source",
+    "expected": "Escaped source eligible for JavaScript syntax colors.",
+    "fragments": [
+      "data-language=\"javascript\"",
+      "const value"
+    ]
+  },
+  {
+    "name": "example.json",
+    "usage": "probe",
+    "text": "{\"key\":true}\n",
+    "finder": "public.json",
+    "expected": "Formats a JSON object.",
+    "fragments": [
+      "data-language=\"json\"",
+      "&quot;key&quot; : true"
+    ]
+  },
+  {
+    "name": "example.jsonb",
+    "usage": "control",
+    "text": "{\"key\":true}\n",
+    "finder": "No declared JSONB type",
+    "expected": "JSON text in a .jsonb file is eligible for JSON colors when routed.",
+    "fragments": [
+      "data-language=\"json\"",
+      "&quot;key&quot;:true"
+    ]
+  },
+  {
+    "name": "example.jsonl",
+    "usage": "probe",
+    "text": "{\"key\":true}\n",
+    "finder": "com.markwriter.json-lines",
+    "expected": "Formats an individual JSON record.",
+    "fragments": [
+      "JSON Lines",
+      "Line 1</p>"
+    ]
+  },
+  {
+    "name": "example.lock",
+    "usage": "control",
+    "text": "unrecognized lock content\n",
+    "finder": "No generic lock-file registration",
+    "expected": "Unsupported type notice and readable literal source.",
+    "fragments": [
+      "Unsupported file type",
+      "unrecognized lock content"
+    ]
+  },
+  {
+    "name": "example.m",
+    "usage": "control",
+    "text": "@interface Marker\n- (void)show:(id)sender;\n@end\n",
+    "finder": "No Objective-C source declaration",
+    "expected": "Objective-C routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "fragments": [
+      "Unsupported file type",
+      "@interface Marker"
+    ]
+  },
+  {
+    "name": "example.mak",
+    "usage": "sample",
+    "text": "all:\n\t@true\n",
+    "finder": "public.make-source",
+    "expected": "Escaped source eligible for Makefile syntax colors.",
+    "fragments": [
+      "data-language=\"makefile\"",
+      "@true"
+    ]
+  },
+  {
+    "name": "example.markdown",
+    "usage": "sample",
+    "text": "# Markdown\n",
+    "finder": "Markdown",
+    "expected": "Basic Markdown heading.",
+    "fragments": [
+      "<h1>Markdown</h1>"
+    ]
+  },
+  {
+    "name": "example.md",
+    "usage": "probe",
+    "text": "# Markdown\n",
+    "finder": "Markdown",
+    "expected": "Basic Markdown heading.",
+    "fragments": [
+      "<h1>Markdown</h1>"
+    ]
+  },
+  {
+    "name": "example.mdown",
+    "usage": "control",
+    "text": "# Markdown\n",
+    "finder": "Host-dependent",
+    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "fragments": [
+      "<h1>Markdown</h1>"
+    ]
+  },
+  {
+    "name": "example.mjs",
+    "usage": "sample",
+    "text": "export const value = true;\n",
+    "finder": "com.netscape.javascript-source on tested hosts",
+    "expected": "Escaped source eligible for JavaScript syntax colors.",
+    "fragments": [
+      "data-language=\"javascript\"",
+      "export const"
+    ]
+  },
+  {
+    "name": "example.mk",
+    "usage": "sample",
+    "text": "all:\n\t@true\n",
+    "finder": "public.make-source",
+    "expected": "Escaped source eligible for Makefile syntax colors.",
+    "fragments": [
+      "data-language=\"makefile\"",
+      "@true"
+    ]
+  },
+  {
+    "name": "example.mkd",
+    "usage": "control",
+    "text": "# Markdown\n",
+    "finder": "Host-dependent",
+    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "fragments": [
+      "<h1>Markdown</h1>"
+    ]
+  },
+  {
+    "name": "example.mm",
+    "usage": "control",
+    "text": "constexpr int count = 2;\n@interface Marker\n- (void)show:(id)sender;\n@end\n",
+    "finder": "No Objective-C++ source declaration",
+    "expected": "Objective-C++ routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "fragments": [
+      "Unsupported file type",
+      "constexpr int count"
+    ]
+  },
+  {
+    "name": "example.ndjson",
+    "usage": "probe",
+    "text": "{\"key\":true}\n",
+    "finder": "public.ndjson",
+    "expected": "Formats an individual JSON record.",
+    "fragments": [
+      "JSON Lines",
+      "Line 1</p>"
+    ]
+  },
+  {
+    "name": "example.ps1",
+    "usage": "sample",
+    "text": "Write-Output 'fixture'\n",
+    "finder": "com.microsoft.powershell-script",
+    "expected": "Escaped source eligible for PowerShell syntax colors.",
+    "fragments": [
+      "data-language=\"powershell\"",
+      "Write-Output"
+    ],
+    "registration": "com.microsoft.powershell-script"
+  },
+  {
+    "name": "example.psd1",
+    "usage": "probe",
+    "text": "@{ RootModule = 'example.psm1' }\n",
+    "finder": "Declined. preserve preexisting provider",
+    "expected": "MarkWriter declines the suffix before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.psm1",
+    "usage": "probe",
+    "text": "function Get-Fixture { 'fixture' }\n",
+    "finder": "Declined. preserve preexisting provider",
+    "expected": "MarkWriter declines the suffix before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.py",
+    "usage": "sample",
+    "text": "value = True\n",
+    "finder": "public.python-script",
+    "expected": "Escaped source eligible for Python syntax colors.",
+    "fragments": [
+      "data-language=\"python\"",
+      "value = True"
+    ]
+  },
+  {
+    "name": "example.rs",
+    "usage": "control",
+    "text": "fn main() { println!(\"Café\"); }\n",
+    "finder": "No Rust declaration",
+    "expected": "Rust routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "fragments": [
+      "Unsupported file type",
+      "fn main()"
+    ]
+  },
+  {
+    "name": "example.sh",
+    "usage": "sample",
+    "text": "#!/bin/sh\nprintf hello\n",
+    "finder": "public.shell-script",
+    "expected": "Escaped source eligible for Bash syntax colors.",
+    "fragments": [
+      "data-language=\"bash\"",
+      "printf hello"
+    ]
+  },
+  {
+    "name": "example.spec",
+    "usage": "control",
+    "text": "Name: fixture\nVersion: 1\n",
+    "finder": "No RPM spec registration",
+    "expected": "Unsupported type notice and readable literal source.",
+    "fragments": [
+      "Unsupported file type",
+      "Name: fixture"
+    ]
+  },
+  {
+    "name": "example.sql",
+    "usage": "sample",
+    "text": "SELECT 1;\n",
+    "finder": "org.iso.sql",
+    "expected": "Escaped source eligible for SQL syntax colors.",
+    "fragments": [
+      "data-language=\"sql\"",
+      "SELECT 1;"
+    ]
+  },
+  {
+    "name": "example.swift",
+    "usage": "control",
+    "text": "struct Fixture { let title = \"Café\" }\n",
+    "finder": "No Swift source declaration",
+    "expected": "Swift routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "fragments": [
+      "Unsupported file type",
+      "struct Fixture"
+    ]
+  },
+  {
+    "name": "example.toml",
+    "usage": "sample",
+    "text": "key = true\n",
+    "finder": "public.toml or com.markwriter.toml-source",
+    "expected": "Escaped source eligible for TOML syntax colors.",
+    "fragments": [
+      "data-language=\"toml\"",
+      "key = true"
+    ]
+  },
+  {
+    "name": "example.ts",
+    "usage": "control",
+    "text": "const value: boolean = true;\n",
+    "finder": "MPEG transport stream association preserved",
+    "expected": "TypeScript routing control. MarkWriter declines .ts before reading.",
+    "decline": true
+  },
+  {
+    "name": "example.tsx",
+    "usage": "sample",
+    "text": "const node = <span>Fixture</span>;\n",
+    "finder": "com.microsoft.typescript on tested hosts",
+    "expected": "Escaped source eligible for TypeScript syntax colors.",
+    "fragments": [
+      "data-language=\"typescript\"",
+      "&lt;span&gt;Fixture&lt;/span&gt;"
+    ]
+  },
+  {
+    "name": "example.txt",
+    "usage": "probe",
+    "text": "Plain text\n",
+    "finder": "No broad text declaration",
+    "expected": "Unsupported type notice and readable literal source.",
+    "fragments": [
+      "Unsupported file type",
+      "Plain text"
+    ]
+  },
+  {
+    "name": "example.xml",
+    "usage": "probe",
+    "text": "<example>value</example>",
+    "finder": "public.xml",
+    "expected": "Formats the element-only XML.",
+    "fragments": [
+      "Formatted XML",
+      "&lt;example&gt;value&lt;/example&gt;"
+    ]
+  },
+  {
+    "name": "example.yaml",
+    "usage": "probe",
+    "text": "key: true\n",
+    "finder": "public.yaml",
+    "expected": "Formats a basic block mapping.",
+    "fragments": [
+      "Formatted YAML",
+      "key: true"
+    ]
+  },
+  {
+    "name": "example.yml",
+    "usage": "probe",
+    "text": "key: true\n",
+    "finder": "public.yaml",
+    "expected": "Formats a basic block mapping.",
+    "fragments": [
+      "Formatted YAML",
+      "key: true"
+    ]
+  },
+  {
+    "name": "flake.lock",
+    "usage": "control",
+    "text": "{\"version\":7,\"root\":\"root\",\"nodes\":{\"root\":{}}}\n",
+    "finder": "No generic lock-file registration",
+    "expected": "A recognized flake.lock requests JSON colors when routed.",
+    "fragments": [
+      "data-language=\"json\"",
+      "&quot;version&quot;:7"
+    ]
+  },
+  {
+    "name": "flow-anchor.yaml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/flow-anchor.yml",
+    "finder": "public.yaml",
+    "expected": "Literal fallback preserves flow collection, anchor, alias and final Unicode sentinel.",
+    "fragments": [
+      "Literal text",
+      "data-language=\"yaml\"",
+      "&amp;base",
+      "YAML-LITERAL-FINAL"
+    ]
+  },
+  {
+    "name": "flow-anchor.yml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/flow-anchor.yml",
+    "finder": "public.yaml",
+    "expected": "Literal fallback preserves flow collection, anchor, alias and final Unicode sentinel.",
+    "fragments": [
+      "Literal text",
+      "data-language=\"yaml\"",
+      "&amp;base",
+      "YAML-LITERAL-FINAL"
+    ]
+  },
+  {
+    "name": "mixed-fences.md",
+    "usage": "sample",
+    "source": "tools/fixtures/mixed-fences/mixed.md",
+    "finder": "Markdown",
+    "expected": "Markdown fences, Unicode and offline HTML export. the exported visit link stays active.",
+    "fragments": [
+      "<h1>",
+      "data-language=\"mermaid\""
+    ]
+  },
+  {
+    "name": "mixed.xml",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/mixed.xml",
+    "finder": "public.xml",
+    "expected": "Shows escaped literal mixed-content XML with lexical color when enrichment runs.",
+    "fragments": [
+      "Literal text",
+      "data-language=\"xml\"",
+      "XML-MIXED-FINAL"
+    ]
+  },
+  {
+    "name": "partial.jsonl",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/partial.jsonl",
+    "finder": "com.markwriter.json-lines",
+    "expected": "Formats records independently, reports invalid record 2 and retains final record.",
+    "fragments": [
+      "Line 2: invalid JSON",
+      "JSONL-FINAL"
+    ]
+  },
+  {
+    "name": "partial.ndjson",
+    "usage": "sample",
+    "source": "native/quicklook/tests/fixtures/structured/partial.jsonl",
+    "finder": "public.ndjson",
+    "expected": "Formats records independently, reports invalid record 2 and retains final record.",
+    "fragments": [
+      "Line 2: invalid JSON",
+      "JSONL-FINAL"
+    ]
+  },
+  {
+    "name": "source-fidelity.md",
+    "usage": "sample",
+    "source": "tools/fixtures/source-fidelity/installed.input.md",
+    "finder": "Markdown",
+    "expected": "Wrapped prose, a list, a quote and both hard-break forms. Switching editor modes preserves the source.",
+    "fragments": [
+      "Intro paragraph.",
+      "First wrapped line",
+      "First quoted line",
+      "Last line."
+    ]
+  },
+  {
+    "name": "technical-writing.md",
+    "usage": "sample",
+    "source": "tools/fixtures/technical-writing-2.5.md",
+    "finder": "Markdown",
+    "expected": "App Preview adds math, Mermaid, DOT and JavaScript colors. Finder has separate Markdown enrichment. math is app coverage.",
+    "fragments": [
+      "<h1>",
+      "data-language=\"math\"",
+      "data-language=\"mermaid\"",
+      "data-language=\"dot\"",
+      "data-language=\"js\""
+    ]
+  },
+  {
+    "name": "uv.lock",
+    "usage": "control",
+    "text": "version = 1\nrevision = 1\n[[package]]\nname = \"fixture\"\n",
+    "finder": "No generic lock-file registration",
+    "expected": "A recognized uv.lock requests TOML colors when routed.",
+    "fragments": [
+      "data-language=\"toml\"",
+      "revision = 1"
+    ]
+  },
+  {
+    "name": "xml.plist",
+    "usage": "control",
+    "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>key</key>\n\t<string>value</string>\n</dict>\n</plist>\n",
+    "finder": "Narrow com.apple.xml-property-list. generic plist may resolve to a competing provider",
+    "expected": "XML property-list text eligible for colors when routed.",
+    "fragments": [
+      "data-language=\"xml\"",
+      "&lt;key&gt;key&lt;/key&gt;"
+    ]
+  }
+]

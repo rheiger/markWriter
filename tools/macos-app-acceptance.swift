@@ -304,7 +304,7 @@ private final class MacOSAppDriver {
     }
 
     func launch(_ executable: URL, usingExistingProfile existingProfile: URL? = nil,
-                logFilename: String = "app.log", denyOutboundIP: Bool = false) throws {
+                logFilename: String = "app.log", denyOutboundIP: Bool = false, allowLoopback: Bool = false) throws {
         let profile = existingProfile ?? work.appendingPathComponent("profile", isDirectory: true)
         if existingProfile == nil {
             try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
@@ -323,7 +323,9 @@ private final class MacOSAppDriver {
         log = output
         if denyOutboundIP {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-            process.arguments = ["-p", "(version 1)(allow default)(deny network-outbound (remote ip))", executable.path]
+            var network = "(version 1)(allow default)(deny network-outbound (remote ip))"
+            if allowLoopback { network += #"(allow network-outbound (remote ip "localhost:*"))"# }
+            process.arguments = ["-p", network, executable.path]
         } else {
             process.executableURL = executable
         }
@@ -409,6 +411,19 @@ private final class MacOSAppDriver {
         guard let bar: AXUIElement = MacOSAppAX.value(application, kAXMenuBarAttribute) else { return nil }
         return MacOSAppAX.children(bar).first { MacOSAppAX.title($0) == name }
     }
+
+    #if HOSTED_EDITOR_GUTTERS
+    func expectLineNumbersMenu(checked: Bool) throws {
+        _ = try wait("native View → Line Numbers checked=\(checked)") {
+            guard let view = self.nativeMenu("View"),
+                  let item = MacOSAppAX.elements(view).first(where: {
+                      MacOSAppAX.role($0) == "AXMenuItem" && Self.normalizedMenuTitle(MacOSAppAX.title($0)) == "Line Numbers"
+                  }), MacOSAppAX.value(item, kAXEnabledAttribute) as Bool? == true else { return nil as Bool? }
+            let mark: String? = MacOSAppAX.value(item, kAXMenuItemMarkCharAttribute)
+            return (mark?.isEmpty == false) == checked ? true : nil
+        }
+    }
+    #endif
 
     func menu(_ name: String, _ title: String, pointerFallback: Bool = false) throws {
         if !ownsForeground {
@@ -678,7 +693,7 @@ private final class MacOSAppDriver {
         return window
     }
 
-    func verifySampleHelp() throws {
+    func verifySampleHelp(nativeDownload: Bool = false) throws {
         let ready = try wait("focused, ready Untitled editor before opening the User Guide") {
             self.readySampleWindow()
         }
@@ -703,11 +718,14 @@ private final class MacOSAppDriver {
                  MacOSAppAX.string($0, kAXPlaceholderValueAttribute) == "Search topics")
             }
         }
-        try fill(search, "download sample documents")
-        _ = try wait("download button in searched Help") { () -> AXUIElement? in
+        try fill(search, nativeDownload ? "download sample files" : "download sample documents")
+        _ = try wait("download guidance in searched Help") { () -> Bool? in
             let nodes = self.elements
             guard self.containsText("1 topic found", in: nodes) else { return nil }
-            return self.button("Download sample documents", in: nodes)
+            if nativeDownload {
+                return self.containsText("Choose Help → Download Sample Files", in: nodes, prefix: true) ? true : nil
+            }
+            return self.button("Download sample documents", in: nodes) == nil ? nil : true
         }
         try snapshot("sample-help-accessibility.json")
         let close = try wait("User Guide close button") { self.button("Close", in: self.elements) }
@@ -716,6 +734,62 @@ private final class MacOSAppDriver {
             self.containsText("A guide available offline", in: self.elements) ? nil : true
         }
     }
+
+    #if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
+    private func sampleFolderConfirmation() -> AXUIElement? {
+        for owner in windows {
+            let rows = MacOSAppAX.elements(owner)
+            for sheet in rows where ["AXSheet", "AXDialog"].contains(MacOSAppAX.role(sheet)) {
+                let buttons = MacOSAppAX.elements(sheet)
+                if let choose = button("Choose", in: buttons) ?? button("Open", in: buttons) { return choose }
+            }
+        }
+        return nil
+    }
+
+    func chooseSampleLocation(_ directory: URL?) throws {
+        try menu("Help", "Download Sample Files")
+        _ = try wait("native sample folder chooser") { self.sampleFolderConfirmation() }
+        if let directory {
+            try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
+            let path = try wait("native sample folder path field") {
+                self.windows.flatMap { MacOSAppAX.elements($0) }.first {
+                    MacOSAppAX.string($0, kAXIdentifierAttribute) == "PathTextField"
+                }
+            }
+            try fill(path, directory.path)
+            try keyboard(kVK_Return)
+            let choose = try wait("return to the native sample chooser") {
+                let visiting = self.windows.flatMap { MacOSAppAX.elements($0) }.contains {
+                    MacOSAppAX.string($0, kAXIdentifierAttribute) == "PathTextField"
+                }
+                return visiting ? nil : self.sampleFolderConfirmation()
+            }
+            try pressButton(choose, "confirm staged sample destination")
+        } else {
+            try keyboard(kVK_Escape)
+        }
+        _ = try wait("sample folder chooser closed") { self.sampleFolderConfirmation() == nil ? true : nil }
+    }
+
+    func sampleReplacement(_ title: String) throws {
+        let confirm = try wait("sample replacement confirmation") {
+            self.button(title, in: self.windows.flatMap { MacOSAppAX.elements($0) })
+        }
+        try pressButton(confirm, title)
+    }
+
+    func waitForSampleStatus(_ text: String) throws {
+        _ = try wait("sample status \(text)", timeout: 35) {
+            self.elements.flatMap(MacOSAppAX.text).contains { $0.localizedCaseInsensitiveContains(text) } ? true : nil
+        }
+    }
+
+    func cancelActiveSample() throws {
+        let cancel = try wait("active sample cancellation") { self.button("Cancel Download", in: self.elements) }
+        try pressButton(cancel, "Cancel Download")
+    }
+    #endif
 
     func saveEditedSample(_ file: URL, original: Data, expected: Data) throws {
         let title = file.lastPathComponent
@@ -1276,7 +1350,11 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             let sampleDriver = MacOSAppDriver(app: app, work: scratch, results: results, pointerMenus: pointerMenus)
             driver = sampleDriver
             try sampleDriver.launch(executable, logFilename: "sample-help.log", denyOutboundIP: true)
+            #if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
+            try sampleDriver.verifySampleHelp(nativeDownload: true)
+            #else
             try sampleDriver.verifySampleHelp()
+            #endif
             try sampleDriver.open(copy)
             try sampleDriver.selectView("WYSIWYG")
             try sampleDriver.insertFidelityPrefix()
@@ -1293,6 +1371,123 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("sample-help.json"))
         }
         #endif
+        #if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
+        try step("sample-download", ["Used the exact installed native Help action and folder chooser with TLS delivery limited to loopback",
+                                      "Checked saved ZIP bytes, replacement rejection and cancellation"], ["sample-download.json"]) {
+            driver?.stop()
+            let environment = ProcessInfo.processInfo.environment
+            guard let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                  let source = environment["GITHUB_SHA"], let scenario = environment["MARKWRITER_STAGED_SAMPLE_SCENARIO"],
+                  let packageSha256 = receipt.packageSha256, let executableSha256 = receipt.executableSha256 else {
+                throw MacOSAppAcceptanceError("Missing installed sample-download provenance")
+            }
+            let work = work.appendingPathComponent("native-samples", isDirectory: true)
+            let chosen = work.appendingPathComponent("chosen-destination", isDirectory: true)
+            try fs.createDirectory(at: chosen, withIntermediateDirectories: true)
+            let name = "MarkWriter-\(version)-samples.zip"
+            let staged = results.deletingLastPathComponent().appendingPathComponent("sample-pack/\(name)")
+            let expected = try Data(contentsOf: staged)
+            let saved = chosen.appendingPathComponent(name)
+            let running = MacOSAppDriver(app: app, work: work, results: results, pointerMenus: pointerMenus)
+            driver = running
+            try running.launch(executable, logFilename: "native-samples.log", denyOutboundIP: true, allowLoopback: true)
+            let scenarioPath = URL(fileURLWithPath: scenario)
+            try running.chooseSampleLocation(nil)
+            try running.waitForSampleStatus("cancelled")
+            try "valid".write(to: scenarioPath, atomically: true, encoding: .utf8)
+            try running.chooseSampleLocation(chosen)
+            try running.waitForSampleStatus("Sample ZIP saved")
+            try macOSAppRequire(Data(contentsOf: saved) == expected, "Saved ZIP differs from staged fixture")
+            try "bad-checksum".write(to: scenarioPath, atomically: true, encoding: .utf8)
+            try running.chooseSampleLocation(chosen)
+            try running.sampleReplacement("Replace")
+            try running.waitForSampleStatus("did not match")
+            try macOSAppRequire(Data(contentsOf: saved) == expected, "Rejected replacement changed saved ZIP bytes")
+            try "slow".write(to: scenarioPath, atomically: true, encoding: .utf8)
+            try running.chooseSampleLocation(chosen)
+            try running.sampleReplacement("Replace")
+            try running.waitForSampleStatus("Downloading")
+            try running.cancelActiveSample()
+            try running.waitForSampleStatus("cancelled")
+            let retained = try Data(contentsOf: saved)
+            try macOSAppRequire(retained == expected && fs.contentsOfDirectory(atPath: chosen.path) == [name],
+                                "Cancelled replacement changed the prior ZIP or left staging files")
+            var cases = ["chooser-dismissed", "changed-destination", "checksum-failure-preserved-existing", "cancelled-preserved-existing"]
+            let rejected = work.appendingPathComponent("rejected-sample-folder", isDirectory: true)
+            try fs.createDirectory(at: rejected, withIntermediateDirectories: false)
+            for (scenario, message) in [("unavailable", "unavailable on GitHub"), ("truncated", "ended before all bytes"),
+                                        ("oversized", "size limit"), ("invalid-zip", "not a valid MarkWriter sample ZIP"),
+                                        ("disconnect", "Could not reach GitHub"), ("slow", "timed out")] {
+                try scenario.write(to: scenarioPath, atomically: true, encoding: .utf8)
+                try running.chooseSampleLocation(rejected)
+                try running.waitForSampleStatus(message)
+                try macOSAppRequire(fs.contentsOfDirectory(atPath: rejected.path).isEmpty && Data(contentsOf: saved) == expected,
+                                    "Failed sample transfer left a file or changed a prior download")
+                cases.append(scenario == "slow" ? "timeout" : scenario)
+            }
+            running.stop()
+            let offlineWork = work.appendingPathComponent("offline", isDirectory: true)
+            try fs.createDirectory(at: offlineWork, withIntermediateDirectories: false)
+            let offline = MacOSAppDriver(app: app, work: offlineWork, results: results, pointerMenus: pointerMenus)
+            driver = offline
+            try offline.launch(executable, logFilename: "native-samples-offline.log", denyOutboundIP: true)
+            try offline.chooseSampleLocation(rejected)
+            try offline.waitForSampleStatus("Could not reach GitHub")
+            try macOSAppRequire(fs.contentsOfDirectory(atPath: rejected.path).isEmpty, "Offline transfer left a file")
+            cases.append("offline-sandbox")
+            let evidence = MacOSNativeSampleReceipt(passed: true, source: source, version: version,
+                packageSha256: packageSha256, executableSha256: executableSha256,
+                archiveSha256: macOSAppHash(expected), savedSha256: macOSAppHash(retained), cases: cases)
+            try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("sample-download.json"))
+        }
+        #endif
+        #if HOSTED_EDITOR_GUTTERS
+        try step("editor-line-numbers", ["Read and toggled the native View menu checkmark in an isolated profile",
+                                         "Changed Source, Split and WYSIWYG while retaining the shared input bytes"],
+                 ["editor-line-numbers.json", "line-numbers-source.json", "line-numbers-wysiwyg.json"]) {
+            guard let source = ProcessInfo.processInfo.environment["GITHUB_SHA"],
+                  let packageSha256 = receipt.packageSha256, let executableSha256 = receipt.executableSha256 else {
+                throw MacOSAppAcceptanceError("Missing installed line number provenance")
+            }
+            driver?.stop()
+            let scratch = work.appendingPathComponent("editor-gutters", isDirectory: true)
+            try fs.createDirectory(at: scratch, withIntermediateDirectories: false)
+            let input = try Data(contentsOf: fixtures.appendingPathComponent("editor-gutters/source.md"))
+            let original = String(decoding: input, as: UTF8.self)
+            try macOSAppRequire(original.hasSuffix("\n"), "Expected LF sample with final newline")
+            let crlf = Data(original.dropLast().replacingOccurrences(of: "\n", with: "\r\n").utf8)
+            let lfPath = scratch.appendingPathComponent("editor-gutters-lf.md")
+            let crlfPath = scratch.appendingPathComponent("editor-gutters-crlf.md")
+            try input.write(to: lfPath, options: .withoutOverwriting)
+            try crlf.write(to: crlfPath, options: .withoutOverwriting)
+            let running = MacOSAppDriver(app: app, work: scratch, results: results, pointerMenus: pointerMenus)
+            driver = running
+            try running.launch(executable, logFilename: "editor-line-numbers.log", denyOutboundIP: true)
+            try running.open(lfPath)
+            try running.selectView("Source")
+            try running.expectLineNumbersMenu(checked: true)
+            try running.snapshot("line-numbers-source.json")
+            try running.menu("View", "Line Numbers")
+            try running.expectLineNumbersMenu(checked: false)
+            try running.selectView("Split")
+            try running.expectLineNumbersMenu(checked: false)
+            try running.selectView("WYSIWYG")
+            try running.expectLineNumbersMenu(checked: false)
+            try running.menu("View", "Line Numbers")
+            try running.expectLineNumbersMenu(checked: true)
+            try running.snapshot("line-numbers-wysiwyg.json")
+            try running.closeTab(lfPath.lastPathComponent)
+            try running.open(crlfPath)
+            try running.selectView("Source")
+            try running.expectLineNumbersMenu(checked: true)
+            try running.closeTab(crlfPath.lastPathComponent)
+            try macOSAppRequire(Data(contentsOf: lfPath) == input && Data(contentsOf: crlfPath) == crlf,
+                                "View menu actions changed the exact LF or CRLF sample bytes")
+            let installed = MacOSEditorLineNumbersReceipt(passed: true, source: source, packageSha256: packageSha256,
+                executableSha256: executableSha256, fixtureSha256: macOSAppHash(input), crlfSha256: macOSAppHash(crlf))
+            try writeMacOSAppJSON(installed, to: results.appendingPathComponent("editor-line-numbers.json"))
+        }
+        #endif
         receipt.passed = true
         try writeMacOSAppJSON(receipt, to: resultPath)
     } catch {
@@ -1303,6 +1498,30 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
         throw error
     }
 }
+
+#if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
+private struct MacOSNativeSampleReceipt: Encodable {
+    let passed: Bool
+    let source: String
+    let version: String
+    let packageSha256: String
+    let executableSha256: String
+    let archiveSha256: String
+    let savedSha256: String
+    let cases: [String]
+}
+#endif
+
+#if HOSTED_EDITOR_GUTTERS
+private struct MacOSEditorLineNumbersReceipt: Encodable {
+    let passed: Bool
+    let source: String
+    let packageSha256: String
+    let executableSha256: String
+    let fixtureSha256: String
+    let crlfSha256: String
+}
+#endif
 
 #if HOSTED_BACKUP_ACCEPTANCE
 private struct MacOSBackupReceipt: Encodable {
@@ -1585,10 +1804,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3", "2.30.2"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2", "2.31.9"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
     let baselineSupportsDetection = baselineVersion != "2.28.3"
+    let saveDuringRollback = ["2.30.2", "2.31.9"].contains(baselineVersion)
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -1735,7 +1955,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
         try config(trial)["wordWrap"] as? Bool == false ? true : nil
     }
     try macOSAppRequire(config(trial)[preference] as? Bool == false, "v\(baselineVersion) did not preserve the detection opt-out")
-    if baselineVersion == "2.30.2" {
+    if saveDuringRollback {
         try older.saveAndVerify(file, equals: Data(edited.utf8))
         try verifyWorkspace(older, profile: trial, phase: "baseline-saved", draft: edited, saved: edited)
     }
@@ -1746,7 +1966,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try returned.launch(executable, usingExistingProfile: trial, logFilename: "mixed-fence-return.log")
     try returned.verifyMixedFenceView("WYSIWYG", containing: editedTitle)
     try verifyWorkspace(returned, profile: trial, phase: "candidate-return", draft: edited,
-                        saved: baselineVersion == "2.30.2" ? edited : nil)
+                        saved: saveDuringRollback ? edited : nil)
     try returned.setMixedFenceSetting(label, from: false, action: "Cancel")
     try returned.setMixedFenceSetting("Wrap source lines", from: false, action: "Cancel")
     try returned.saveAndVerify(file, equals: Data(edited.utf8))

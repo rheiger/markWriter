@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Path)
+param([Parameter(Mandatory=$true)][string]$Path, [ValidateSet('choose-folder','dismiss-chooser','replace')][string]$SampleAction)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -23,11 +23,23 @@ $root = [System.Windows.Automation.AutomationElement]::RootElement
 $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
 $applicationIds=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $env:MARKWRITER_BINARY } | ForEach-Object ProcessId)
 if(-not $applicationIds.Count){throw 'Installed test application process not found for OS dialog ownership'}
+$dialogTitlePattern = switch ($SampleAction) {
+ 'choose-folder' { '^Choose Folder for MarkWriter Samples$' }
+ 'dismiss-chooser' { '^Choose Folder for MarkWriter Samples$' }
+ 'replace' { '^Replace Existing Sample ZIP\?$' }
+ default { 'Open|Save|Export|^Choose a SQL DDL file$' }
+}
+$buttonTitlePattern = switch ($SampleAction) {
+ 'choose-folder' { '^(Select Folder|Open|Choose)$' }
+ 'dismiss-chooser' { '^Cancel$' }
+ 'replace' { '^Replace$' }
+ default { '^(Open|Save|Export)$' }
+}
 $dialog = $null
 for ($attempt=0; $attempt -lt 300; $attempt++) {
   $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
   foreach ($window in $windows) {
-    if (($window.Current.Name -match 'Open|Save|Export|^Choose a SQL DDL file$') -and ($applicationIds -contains $window.Current.ProcessId) -and -not $window.Current.IsOffscreen) { $dialog=$window; break }
+    if (($window.Current.Name -match $dialogTitlePattern) -and ($applicationIds -contains $window.Current.ProcessId) -and -not $window.Current.IsOffscreen) { $dialog=$window; break }
   }
   if ($dialog) { break }
   Start-Sleep -Milliseconds 100
@@ -39,6 +51,7 @@ if (-not $dialog) {
 }
 # CommonItemDialog may expose File name as an editable ComboBox rather than
 # a standalone Edit. Wait for that real control after the owned window appears.
+if ($SampleAction -ne 'dismiss-chooser' -and $SampleAction -ne 'replace') {
 $field=$null
 $value=$null
 $inputCondition=[System.Windows.Automation.OrCondition]::new(
@@ -47,7 +60,7 @@ $inputCondition=[System.Windows.Automation.OrCondition]::new(
 for($attempt=0;$attempt -lt 300;$attempt++){
  $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$inputCondition)
  foreach($edit in $edits){
-  $filenameControl=$edit.Current.Name -match '^File name' -or $edit.Current.AutomationId -eq '1148' -or ($edit.Current.ClassName -eq 'Edit' -and $edit.Current.AutomationId -eq '1001')
+  $filenameControl=$edit.Current.Name -match '^(File name|Folder)' -or $edit.Current.AutomationId -eq '1148' -or ($edit.Current.ClassName -eq 'Edit' -and $edit.Current.AutomationId -eq '1001')
   if($filenameControl -and -not $edit.Current.IsOffscreen){
    $pattern=$null
    if($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){$field=$edit;$value=$pattern;break}
@@ -62,12 +75,13 @@ if($value){$value.SetValue($Path)}else{
  $messageResult=[UIntPtr]::Zero
  if([PackageDialogControl]::SetText([IntPtr]$field.Current.NativeWindowHandle,0x000C,[UIntPtr]::Zero,$Path,2,5000,[ref]$messageResult) -eq [IntPtr]::Zero -or $messageResult -eq [UIntPtr]::Zero){throw 'Native filename Edit rejected WM_SETTEXT'}
 }
+}
 $buttonCondition=[System.Windows.Automation.OrCondition]::new(
  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button),
  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty,'Button'))
 $buttons=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttonCondition)
 foreach($button in $buttons) {
-  if($button.Current.Name -match '^(Open|Save|Export)$') {
+  if($button.Current.Name -match $buttonTitlePattern) {
     $dialogTitle=$dialog.Current.Name
     $pattern=$null
     if($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke()}else{

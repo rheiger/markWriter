@@ -11,7 +11,8 @@ MarkWriter renders a bounded set of offline PlantUML sequence, class and flat co
 - Markdown and WYSIWYG editing, live Preview, independent windows, movable tabs, per-tab Undo/Redo, Find/Replace and tables.
 - Native file operations and HTML export, local session recovery, themes and independent editor fonts.
 - Offline syntax highlighting, Mermaid, [PlantUML sequence, class and flat component diagrams](docs/supported-markdown.md), [DOT](docs/dot-security.md), [DBML](docs/dbml-2.7.md), explicit math fences and [SQL DDL import preview](docs/sql-import-preview.md).
-- Searchable offline **Help → User Guide**.
+- Searchable offline **Help → User Guide** and a native **Help → Download Sample Files…** command.
+- Default-on line numbers in Source, raw Split, and WYSIWYG.
 
 Markdown is canonical. Navigation and view changes preserve its bytes. WYSIWYG preserves untouched source and may regenerate the syntax of edited blocks. Rendering is bounded and falls back to source when limits are exceeded. See [editing conventions](docs/supported-markdown.md) and [regex search](docs/regex-search.md). Plugins, draw.io and PDF export are not implemented.
 

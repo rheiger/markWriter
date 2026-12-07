@@ -388,9 +388,20 @@ fn hex_digest(bytes: &[u8]) -> String {
 
 /// Stream raw bytes, optionally producing a staged copy. Check the original
 /// handle and pathname after the read so a replaced file cannot furnish a token.
-fn read_observation(path: &Path, mut copy: impl Write) -> io::Result<FileObservation> {
+fn read_observation(path: &Path, copy: impl Write) -> io::Result<FileObservation> {
+    read_bounded_observation(path, copy, u64::MAX)
+}
+
+fn read_bounded_observation(
+    path: &Path,
+    mut copy: impl Write,
+    limit: u64,
+) -> io::Result<FileObservation> {
     let mut file = regular_file(path)?;
     let stamp = file_stamp(&file)?;
+    if stamp.length > limit {
+        return Err(io::Error::other("The file exceeds the read size limit."));
+    }
     let mut digest = Sha256::new();
     let mut buffer = [0; 16 * 1024];
     let mut reader = (&mut file).take(stamp.length.saturating_add(1));
@@ -421,7 +432,7 @@ fn read_observation(path: &Path, mut copy: impl Write) -> io::Result<FileObserva
     })
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct DestinationObservation {
     path: std::path::PathBuf,
     file: Option<FileObservation>,
@@ -429,8 +440,12 @@ pub struct DestinationObservation {
 
 impl DestinationObservation {
     pub fn capture(path: &Path) -> io::Result<Self> {
+        Self::capture_bounded(path, u64::MAX)
+    }
+
+    pub fn capture_bounded(path: &Path, limit: u64) -> io::Result<Self> {
         let file = match fs::symlink_metadata(path) {
-            Ok(_) => Some(read_observation(path, io::sink())?),
+            Ok(_) => Some(read_bounded_observation(path, io::sink(), limit)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };

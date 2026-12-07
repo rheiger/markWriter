@@ -18,5 +18,35 @@ can come back to its original form. The documents and diagrams work offline.
   Visiting that external site requires a connection. The Dockerfile fence
   is a display example.
 
-All Markdown in this archive is synthetic MarkWriter project material.
+All samples in this archive are synthetic MarkWriter project material.
 The included LICENSE carries the MIT terms and copyright attribution.
+
+## Editor gutter walkthrough
+
+Open **editor-gutters.md** in a narrow window. Source and the raw pane in
+Split count physical Markdown lines, including blank lines, and leave visual
+wrap continuations empty. WYSIWYG numbers the two highlighted TSX payload rows
+from 1 and resumes document numbering at the heading on line 19 after the
+rendered Mermaid diagram. The rendered Split pane has no gutter. Toggle
+**Line Numbers** in View and confirm the text and file bytes stay the same.
+The second half combines math and intentionally unknown or malformed fences.
+
+## Standalone preview walkthrough
+
+Use an extracted copy in a dedicated folder. The code, configuration and
+build files are synthetic examples for viewing. Keep their exact filenames,
+including the extensionless names and leading dots.
+
+On Apple silicon macOS, select a file in Finder and press Space. The table
+describes MarkWriter’s expected renderer behavior when Finder selects its
+provider. Syntax color depends on local WebKit enrichment. A competing provider
+may win, and the Finder Preview pane needs separate qualification. Controls
+cover pending routing, intentional declines and fallback behavior. Their
+presence in this archive does not imply installed provider coverage.
+
+On Windows x64, the installer supplies a basic Markdown preview for
+`*.md` and `*.markdown` in Explorer. On Ubuntu 26.04 x64 the optional Sushi
+provider renders basic Markdown in Nautilus, and the optional Dolphin plugin
+supplies Markdown thumbnails. Neither platform supplies MarkWriter previews
+for the standalone code or structured inputs. Check the installed provider
+and the system’s `text/markdown` classification when comparing desktop results.

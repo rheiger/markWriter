@@ -7,16 +7,13 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { readSampleEntries } from './samples/fixtures.mjs'
 
 const run = promisify(execFile)
 const root = fileURLToPath(new URL('../', import.meta.url))
-const sources = {
-  LICENSE: 'LICENSE',
-  'README.md': 'tools/samples/README.md',
-  'mixed-fences.md': 'tools/fixtures/mixed-fences/mixed.md',
-  'source-fidelity.md': 'tools/fixtures/source-fidelity/installed.input.md',
-  'technical-writing.md': 'tools/fixtures/technical-writing-2.5.md',
-}
+const catalog = JSON.parse(await readFile(join(root, 'tools/samples/fixtures.json'), 'utf8'))
+const archivedNames = ['LICENSE', 'README.md', ...catalog.filter(row => row.usage !== 'probe').map(row => row.name)]
+  .sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)))
 
 async function temporaryDirectory(t) {
   const dir = await mkdtemp(join(tmpdir(), 'markwriter-samples-'))
@@ -41,18 +38,32 @@ test('builds a reproducible versioned ZIP with exactly the allowed source bytes'
   assert.equal(digest(await readFile(first)), digest(await readFile(second)))
 
   const { stdout } = await run('unzip', ['-Z1', first])
-  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), Object.keys(sources))
+  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), archivedNames)
   const extracted = join(dir, 'extracted')
   await run('unzip', ['-q', first, '-d', extracted])
-  for (const [name, source] of Object.entries(sources)) {
-    assert.deepEqual(await readFile(join(extracted, name)), await readFile(join(root, source)), name)
+  for (const { name, data } of await readSampleEntries()) {
+    assert.deepEqual(await readFile(join(extracted, name)), data, name)
   }
+  assert.deepEqual(await readFile(join(extracted, 'LICENSE')), await readFile(join(root, 'LICENSE')))
+  for (const row of catalog.filter(row => row.usage !== 'probe')) {
+    const source = row.source ? await readFile(join(root, row.source))
+      : row.text !== undefined ? Buffer.from(row.text, 'utf8') : Buffer.from(row.hex, 'hex')
+    assert.deepEqual(await readFile(join(extracted, row.name)), source, row.name)
+  }
+  const guide = await readFile(join(extracted, 'README.md'), 'utf8')
+  assert.match(guide, /Sample inventory/)
+  assert.match(guide, /`Dockerfile`.*Control/)
+  assert.match(guide, /`editor-gutters.md`.*Sample/)
 })
 
 test('fails without creating an archive when a required fixture is missing', async t => {
   const dir = await temporaryDirectory(t)
-  const omitted = sources['technical-writing.md']
-  for (const path of ['frontend/package.json', 'tools/build-samples.mjs', ...Object.values(sources)]) {
+  const omitted = 'tools/fixtures/technical-writing-2.5.md'
+  for (const path of new Set([
+    'LICENSE', 'frontend/package.json', 'tools/build-samples.mjs',
+    'tools/samples/fixtures.mjs', 'tools/samples/fixtures.json', 'tools/samples/README.md',
+    ...catalog.flatMap(row => row.source ?? []),
+  ])) {
     if (path === omitted) continue
     const target = join(dir, path)
     await mkdir(dirname(target), { recursive: true })

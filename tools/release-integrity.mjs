@@ -33,7 +33,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
    }
   }
-  if (/^2\.(30|31)\./.test(expected.version)) {
+  if (/^2\.(30|31|32)\./.test(expected.version)) {
    const macOS = m.platform === 'macos-arm64'
    const prefix = macOS ? 'editor-export/' : ''
    const mixedFences = m.acceptance.mixedFences
@@ -46,11 +46,23 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(mixedFences.exports[phase].sha256, /^[0-9a-f]{64}$/)
    }
    if (!macOS) {
+    const baselineVersion = {30: '2.29.3', 31: '2.30.2', 32: rollbackBaseline.version}[expected.version.split('.')[1]]
     const rollback = m.acceptance.profileRollback
     assert.equal(rollback?.path, 'profile-rollback.json', 'Installed profile rollback qualification required')
-    assert.equal(rollback.baselineVersion, expected.version.startsWith('2.31.') ? rollbackBaseline.version : '2.29.3')
+    assert.equal(rollback.baselineVersion, baselineVersion)
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/)
    }
+  }
+  if (expected.version.startsWith('2.32.')) {
+   const lineNumbers = m.acceptance.editorLineNumbers
+   const prefix = m.platform === 'macos-arm64' ? 'editor-export/' : ''
+   const download = m.acceptance.sampleDownload
+   assert.equal(download?.path, prefix + 'sample-download.json', 'Installed native sample download qualification required')
+   assert.match(download.sha256, /^[0-9a-f]{64}$/)
+   assert.match(download.archiveSha256, /^[0-9a-f]{64}$/)
+   assert.equal(lineNumbers?.path, prefix + 'editor-line-numbers.json', 'Installed editor line numbers qualification required')
+   assert.match(lineNumbers.sha256, /^[0-9a-f]{64}$/)
+   assert.match(lineNumbers.fixtureSha256, /^[0-9a-f]{64}$/)
   }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)

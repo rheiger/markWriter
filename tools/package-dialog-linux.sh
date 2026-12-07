@@ -8,6 +8,13 @@ package_dialog_capture() {
 }
 trap 'package_dialog_capture failure' ERR
 package_dialog_titles='^(Open( File)?|Save( File| As)?|Save a Copy|Export.*|Choose a SQL DDL file)$'
+package_sample_action=${2:-}
+case "$package_sample_action" in
+  choose-folder|dismiss-chooser) package_dialog_titles='^Choose Folder for MarkWriter Samples$' ;;
+  replace) package_dialog_titles='^Replace Existing Sample ZIP\?$' ;;
+  '') ;;
+  *) echo "Unknown sample dialog action: $package_sample_action" >&2; exit 2 ;;
+esac
 package_dialog_window=''
 for package_dialog_attempt in {1..100}; do
   package_dialog_window=$(xdotool search --onlyvisible --name "$package_dialog_titles" 2>/dev/null | tail -1 || true)
@@ -19,6 +26,16 @@ if [[ -z "$package_dialog_window" ]]; then
   exit 1
 fi
 package_dialog_capture before
+case "$package_sample_action" in
+  dismiss-chooser)
+    xdotool windowactivate --sync "$package_dialog_window"
+    xdotool key --clearmodifiers Escape
+    exit 0
+    ;;
+  replace)
+    exec timeout --kill-after=2 18 /usr/bin/python3 -B "$(dirname "$0")/package-sample-replace-linux.py"
+    ;;
+esac
 package_dialog_name=$(xdotool getwindowname "$package_dialog_window")
 if [[ "$package_dialog_name" == Open || "$package_dialog_name" == 'Open File' ]]; then
   # Bound the helper as a whole as well as each accessibility/readiness wait.

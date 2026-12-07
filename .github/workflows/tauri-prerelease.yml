@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   push:
-    branches: [main]
+    branches: [main, 'codex/pi-232-integration']
     tags: ['v2.*']
     paths: ['LICENSE', 'frontend/**', 'src-tauri/**', 'native/quicklook/**', 'native/windows-preview/**', 'tools/**', 'notices/**', '.github/workflows/tauri-prerelease.yml']
   workflow_dispatch:
@@ -81,13 +81,21 @@ jobs:
           # Tauri bundles without a signing identity. macOS seals the final DMG below.
           CI: true
         run: node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --ci --bundles ${{ matrix.bundles }}
-      - name: Extract versioned samples for installed Help acceptance
+      - name: Stage and extract versioned samples for installed acceptance
         run: |
           version=$(node -p "require('./frontend/package.json').version")
           sample_dir=package-acceptance-results/sample-pack
           mkdir -p "$sample_dir"
           node tools/build-samples.mjs "$sample_dir"
           archive="$sample_dir/MarkWriter-$version-samples.zip"
+          node --input-type=module - "$archive" "$sample_dir/SHA256SUMS" <<'JS'
+          import { createHash } from 'node:crypto'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { basename } from 'node:path'
+          const [archive, sums] = process.argv.slice(2)
+          const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex')
+          writeFileSync(sums, `${sha256}  ${basename(archive)}\n`, { flag: 'wx' })
+          JS
           if [[ "$RUNNER_OS" == Windows ]]; then
             MARKWRITER_SAMPLE_ARCHIVE="$archive" MARKWRITER_SAMPLE_DIR="$sample_dir" \
               pwsh -NoProfile -Command 'Expand-Archive -LiteralPath $env:MARKWRITER_SAMPLE_ARCHIVE -DestinationPath $env:MARKWRITER_SAMPLE_DIR'
@@ -172,7 +180,7 @@ jobs:
         run: |
           ./tools/test-windows-uninstall.ps1
           node tools/shell-preview-assets.mjs explorer release-assets package-acceptance-results/explorer-preview.json
-      - name: Rehearse installed v2.30.2 profile rollback
+      - name: Rehearse installed v2.31.9 profile rollback
         if: runner.os != 'macOS'
         run: node tools/run-profile-rollback.mjs && node tools/release-metadata.mjs --attach-profile-rollback
       - name: Retain production packages and provenance
