@@ -31,3 +31,27 @@ describes how to identify and copy a retained generation.
 Settings and workspace snapshots use separate versioned JSON schemas in native config/data directories, atomic replacement, validation/migration and visible recoverable errors. Corrupt originals are retained. Recovery snapshots are debounced local copies, never writes to original documents; disk-source comparison at restart detects conflicts. Explicit discard removes recovery ownership before closing. Both editor histories survive tab switches and successful moves between windows. A move transfers the histories in memory. A process restart restores document recovery data with fresh histories. Final unflushed keystrokes cannot be guaranteed after abrupt termination.
 
 Keep settings authoritative in the store. Dialog drafts apply only through Apply; Reset changes the draft and Cancel commits nothing. No unimplemented preferences are exposed.
+
+## Line-number preference
+
+Settings **Show line numbers by default** writes the boolean
+`config.defaultLineNumbers` in the version 1 `preferences.json`. The default
+is on for new profiles and for existing records without the field. On macOS,
+the editor uses `~/Library/Application Support/com.markwriter.app/preferences.json`
+or `preferences.json` inside an explicitly isolated `MARKWRITER_PROFILE_DIR`.
+Apply publishes the saved value to editor windows using the preference commit
+event. **View → Line Numbers** applies a temporary override across tabs in the
+current window. The override lasts until the window closes, including across
+changes to the saved default.
+
+The v2.32.3 editor opens with line numbers on and ignores this field in its
+interface. Its normal version 1 preference merge preserves the field when an
+unrelated setting is saved. Keep a copy of the managed profile when rehearsing
+rollback. Settings exports created with the line-number preference include
+the portable default. v2.32.3 rejects those exports as containing an unknown
+setting.
+
+For [Finder qualification](https://github.com/rheiger/markWriter/issues/290),
+the candidate input is the saved boolean with the same missing-field default.
+Installed provider access to the managed file with the editor closed requires
+separate offline qualification.

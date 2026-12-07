@@ -7,11 +7,11 @@ describe('portable settings profiles', () => {
 
   it('round-trips only portable settings, including Unicode', () => {
     const config = { ...defaultConfig, theme: 'dark' as const, fontFamily: 'ＭＳ ゴシック, monospace', detectUnlabeledCodeFences: false,
-      path: '/local/draft.md', defaultDocumentFolder: '/private/documents', defaultHtmlExportFolder: '/private/exports' }
+      defaultLineNumbers: false, path: '/local/draft.md', defaultDocumentFolder: '/private/documents', defaultHtmlExportFolder: '/private/exports' }
     const profile = encodeSettingsProfile(config)
     expect(profile).toEqual({
       format: 'markwriter-settings', version: 1,
-      config: { ...portable, theme: 'dark', fontFamily: config.fontFamily, detectUnlabeledCodeFences: false },
+      config: { ...portable, theme: 'dark', fontFamily: config.fontFamily, detectUnlabeledCodeFences: false, defaultLineNumbers: false },
     })
     expect(parseSettingsProfile(profile)).toEqual(profile.config)
   })
