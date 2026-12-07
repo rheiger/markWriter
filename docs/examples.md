@@ -8,25 +8,24 @@ open **Help → User Guide** to find the Help topics below.
 
 ## Downloadable samples
 
-In MarkWriter, open **Help → User Guide**, then choose **Download sample
-documents** under **Getting started**. The system browser downloads
-`MarkWriter-<version>-samples.zip` from the GitHub release for the running
-version. Extract the ZIP to a writable folder and follow its README. The download
-requires internet access. The extracted examples and their rendered diagrams
-work offline.
+In MarkWriter, choose **Help → Download Sample Files…** and select where to save
+`MarkWriter-<version>-samples.zip` for the running release. Extract the ZIP into
+a dedicated writable folder and follow its README. The download needs Internet
+access. The extracted examples and the User Guide work offline.
 
 | Archive entry | Repository source |
 | --- | --- |
-| `README.md` | [Sample walkthrough](../tools/samples/README.md) |
+| `README.md` | [Sample walkthrough](../tools/samples/README.md) with the generated fixture inventory |
 | `LICENSE` | [MarkWriter MIT license and attribution](../LICENSE) |
 | `source-fidelity.md` | [Source fidelity fixture](../tools/fixtures/source-fidelity/installed.input.md) |
 | `technical-writing.md` | [Technical writing fixture](../tools/fixtures/technical-writing-2.5.md) |
 | `mixed-fences.md` | [Mixed fences fixture](../tools/fixtures/mixed-fences/mixed.md) |
+| `editor-gutters.md` | [Editor gutter and mixed Markdown fixture](../tools/fixtures/editor-gutters/source.md) |
+| Standalone source, structured data and routing controls | [Shared sources and exact filenames](../tools/samples/fixtures.json) · [Platform coverage](sample-fixture-coverage.md) |
 
-Each document is original synthetic MarkWriter project material distributed
-under the included MIT license. The ZIP contains no bundled third-party code,
-fonts, or images. The HTML export exercise includes a link to example.com and
-requires a connection only to visit that destination.
+Each sample is original synthetic MarkWriter project material distributed under
+the included MIT license. The HTML export exercise includes an active link to
+example.com. Visiting that destination requires a connection.
 
 Build and verify the ZIP from the release tree with Node 24 and `unzip`.
 

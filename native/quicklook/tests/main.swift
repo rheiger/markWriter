@@ -260,3 +260,11 @@ for fixture in sampleCases {
     }
 }
 print("Shared sample renderer tests passed")
+
+let sharedMixedMarkdown = try Data(contentsOf: sampleFixtures.appendingPathComponent("editor-gutters.md"))
+let overLimitMixedMarkdown = sharedMixedMarkdown + Data(repeating: 65, count: PreviewRenderer.limit)
+let overLimitMixedPreview = PreviewRenderer.render(data: overLimitMixedMarkdown, extension: "md")
+check(overLimitMixedPreview.contains("truncated source") &&
+      overLimitMixedPreview.contains("Editor gutter sample") &&
+      !overLimitMixedPreview.contains("data-language="),
+      "oversized shared Markdown remains an explicitly truncated source preview")

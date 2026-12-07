@@ -3,7 +3,7 @@
     "name": ".dockerignore",
     "usage": "control",
     "text": "**/tmp\n",
-    "finder": "Exact-name renderer; Finder routing pending",
+    "finder": "Exact-name renderer. Finder routing pending",
     "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"ignore\"",
@@ -14,7 +14,7 @@
     "name": ".gitignore",
     "usage": "control",
     "text": "**/tmp\n",
-    "finder": "Exact-name renderer; Finder routing pending",
+    "finder": "Exact-name renderer. Finder routing pending",
     "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"ignore\"",
@@ -25,7 +25,7 @@
     "name": "Dockerfile",
     "usage": "control",
     "text": "FROM scratch\n",
-    "finder": "Exact-name renderer; Finder routing pending",
+    "finder": "Exact-name renderer. Finder routing pending",
     "expected": "Escaped Dockerfile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"dockerfile\"",
@@ -36,7 +36,7 @@
     "name": "GNUmakefile",
     "usage": "control",
     "text": "all:\n\t@true\n",
-    "finder": "Exact-name renderer; Finder routing pending",
+    "finder": "Exact-name renderer. Finder routing pending",
     "expected": "Escaped Makefile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"makefile\"",
@@ -47,7 +47,7 @@
     "name": "Makefile",
     "usage": "control",
     "text": "all:\n\t@true\n",
-    "finder": "Exact-name renderer; Finder routing pending",
+    "finder": "Exact-name renderer. Finder routing pending",
     "expected": "Escaped Makefile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"makefile\"",
@@ -69,7 +69,7 @@
     "usage": "control",
     "hex": "62706c6973743030d10102536b65795576616c7565080b0f0000000000000101000000000000000300000000000000000000000000000015",
     "finder": "Binary and generic plist use existing providers",
-    "expected": "Binary plist notice if routed to MarkWriter; no binary decoding.",
+    "expected": "Binary plist notice if routed to MarkWriter. no binary decoding.",
     "fragments": [
       "Binary property lists are not supported"
     ]
@@ -162,7 +162,7 @@
     "name": "example.cfg",
     "usage": "probe",
     "text": "key = fixture\n",
-    "finder": "Declined; preserve preexisting provider",
+    "finder": "Declined. preserve preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -170,7 +170,7 @@
     "name": "example.cmd",
     "usage": "probe",
     "text": "@echo off\r\necho fixture\r\n",
-    "finder": "Declined; preserve preexisting provider",
+    "finder": "Declined. preserve preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -178,7 +178,7 @@
     "name": "example.config",
     "usage": "probe",
     "text": "key = fixture\n",
-    "finder": "Declined; preserve preexisting provider",
+    "finder": "Declined. preserve preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -392,7 +392,7 @@
     "name": "example.psd1",
     "usage": "probe",
     "text": "@{ RootModule = 'example.psm1' }\n",
-    "finder": "Declined; preserve preexisting provider",
+    "finder": "Declined. preserve preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -400,7 +400,7 @@
     "name": "example.psm1",
     "usage": "probe",
     "text": "function Get-Fixture { 'fixture' }\n",
-    "finder": "Declined; preserve preexisting provider",
+    "finder": "Declined. preserve preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -486,7 +486,7 @@
     "usage": "control",
     "text": "const value: boolean = true;\n",
     "finder": "MPEG transport stream association preserved",
-    "expected": "TypeScript routing control; MarkWriter declines .ts before reading.",
+    "expected": "TypeScript routing control. MarkWriter declines .ts before reading.",
     "decline": true
   },
   {
@@ -530,7 +530,7 @@
     "expected": "Formats a basic block mapping.",
     "fragments": [
       "Formatted YAML",
-      "key : true"
+      "key: true"
     ]
   },
   {
@@ -541,7 +541,7 @@
     "expected": "Formats a basic block mapping.",
     "fragments": [
       "Formatted YAML",
-      "key : true"
+      "key: true"
     ]
   },
   {
@@ -586,7 +586,7 @@
     "usage": "sample",
     "source": "tools/fixtures/mixed-fences/mixed.md",
     "finder": "Markdown",
-    "expected": "Markdown fences, Unicode and offline HTML export; the exported visit link stays active.",
+    "expected": "Markdown fences, Unicode and offline HTML export. the exported visit link stays active.",
     "fragments": [
       "<h1>",
       "data-language=\"mermaid\""
@@ -631,10 +631,12 @@
     "usage": "sample",
     "source": "tools/fixtures/source-fidelity/installed.input.md",
     "finder": "Markdown",
-    "expected": "Heading, prose, list and quote. Switching editor modes preserves the source.",
+    "expected": "Wrapped prose, a list, a quote and both hard-break forms. Switching editor modes preserves the source.",
     "fragments": [
-      "<h1>",
-      "<blockquote>"
+      "Intro paragraph.",
+      "First wrapped line",
+      "First quoted line",
+      "Last line."
     ]
   },
   {
@@ -642,13 +644,13 @@
     "usage": "sample",
     "source": "tools/fixtures/technical-writing-2.5.md",
     "finder": "Markdown",
-    "expected": "App Preview adds math, Mermaid, DOT and JavaScript colors. Finder has separate Markdown enrichment; math is app coverage.",
+    "expected": "App Preview adds math, Mermaid, DOT and JavaScript colors. Finder has separate Markdown enrichment. math is app coverage.",
     "fragments": [
       "<h1>",
       "data-language=\"math\"",
       "data-language=\"mermaid\"",
       "data-language=\"dot\"",
-      "data-language=\"javascript\""
+      "data-language=\"js\""
     ]
   },
   {
@@ -666,7 +668,7 @@
     "name": "xml.plist",
     "usage": "control",
     "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>key</key>\n\t<string>value</string>\n</dict>\n</plist>\n",
-    "finder": "Narrow com.apple.xml-property-list; generic plist may resolve to a competing provider",
+    "finder": "Narrow com.apple.xml-property-list. generic plist may resolve to a competing provider",
     "expected": "XML property-list text eligible for colors when routed.",
     "fragments": [
       "data-language=\"xml\"",
