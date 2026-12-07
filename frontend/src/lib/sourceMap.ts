@@ -3,7 +3,7 @@ import type { Token } from 'markdown-it'
 export interface MapOwner { documentId: string; revision: number; generation: number }
 export interface SourceBlock { id: number; from: number; to: number; kind: string }
 export interface TextSegment { id: number; block: number; text: string; starts: number[]; ends: number[] }
-export interface PreviewMap { owner: MapOwner; blocks: SourceBlock[]; segments: TextSegment[]; html: string }
+export interface PreviewMap { owner: MapOwner; blocks: SourceBlock[]; segments: TextSegment[]; lineStarts: number[]; html: string }
 
 export function sourceOffset(segment: TextSegment, offset: number, bias = 1): number {
   if (offset >= segment.text.length) return segment.ends[segment.ends.length - 1]
@@ -85,7 +85,9 @@ export function mapTokens(source: string, tokens: Token[], owner: MapOwner, deco
 
 export function mapTokenPositions(source: string, tokens: Token[], decode: (text: string) => string) {
   const norm = normalizedSource(source)
-  const map: Pick<PreviewMap, 'blocks' | 'segments'> = { blocks: [], segments: [] }
+  const map: Pick<PreviewMap, 'blocks' | 'segments' | 'lineStarts'> = {
+    blocks: [], segments: [], lineStarts: norm.lines.map(offset => norm.starts[offset] ?? source.length),
+  }
   let block: SourceBlock | undefined
   let rowCells: ReturnType<typeof cells> = [], cell = 0
   for (const token of tokens) {

@@ -382,8 +382,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const handleZoomOut = () => { updateConfig({ [fontSizeKey]: Math.max(config[fontSizeKey] - 2, 10) }); setActiveMenu(null) }
   const handleActualSize = () => { updateConfig({ [fontSizeKey]: defaultTextSize }); setActiveMenu(null) }
   const handleAbout = () => { setAboutOpen(true); setActiveMenu(null) }
+  const canToggleLineNumbers = !!currentDocument && !modal && !!onToggleLineNumbers
   const handleLineNumbers = () => {
-    if (!canEdit || modal) return
+    if (!canToggleLineNumbers) return
     onToggleLineNumbers?.()
     setActiveMenu(null)
     if (!nativeMac) editorViewRef?.current?.focus()
@@ -773,7 +774,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             <button className="menu-option" disabled={!currentDocument || modal} onClick={openComparison}>Compare with Saved Markdown…</button>
             <div className="menu-separator" />
             <button className="menu-option" role="menuitemcheckbox" aria-checked={lineNumbers}
-              disabled={!canEdit || modal || !onToggleLineNumbers} onClick={handleLineNumbers}>
+              disabled={!canToggleLineNumbers} onClick={handleLineNumbers}>
               <span>Line Numbers</span><span aria-hidden="true">{lineNumbers ? '✓' : ''}</span>
             </button>
             <button className="menu-option" role="menuitemcheckbox" aria-checked={config.syntaxHighlighting}

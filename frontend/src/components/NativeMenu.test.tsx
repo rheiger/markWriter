@@ -54,7 +54,7 @@ afterEach(() => {
 })
 
 describe('native Mac menu dispatch', () => {
-  it('updates the line numbers check only for the current editable view', async () => {
+  it('updates the line numbers check and accepts commands in current Preview', async () => {
     const toggle = vi.fn()
     const { rerender } = render(<MenuBar lineNumbers onToggleLineNumbers={toggle} />)
     await act(async () => {})
@@ -70,9 +70,13 @@ describe('native Mac menu dispatch', () => {
       state: expect.objectContaining({ lineNumbers: false }),
     }))
     act(() => send('line-numbers', generation))
-    rerender(<MenuBar editorMode="preview" lineNumbers={false} onToggleLineNumbers={toggle} />)
-    act(() => send('line-numbers'))
     expect(toggle).toHaveBeenCalledOnce()
+    rerender(<MenuBar editorMode="preview" lineNumbers={false} onToggleLineNumbers={toggle} />)
+    expect(invoke).toHaveBeenCalledWith('sync_native_menu', expect.objectContaining({
+      state: expect.objectContaining({ viewMode: 'preview', lineNumbers: false }),
+    }))
+    act(() => send('line-numbers'))
+    expect(toggle).toHaveBeenCalledTimes(2)
   })
 
   it.each(['tab', 'revision'])('rejects queued actions after a %s change before React renders', async change => {
