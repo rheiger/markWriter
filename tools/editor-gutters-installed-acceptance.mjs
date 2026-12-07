@@ -18,8 +18,9 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
     return { numbers: entries.map(e => e.textContent.trim()),
       align: getComputedStyle(entries[0] ?? pane).textAlign, width: pane.getBoundingClientRect().width };`
   const renderedGutter = `
-    const gutter = document.querySelector('[data-active=true] .rendered-line-numbers');
-    if (!gutter?.parentElement.getBoundingClientRect().height) return null;
+    const gutters = document.querySelectorAll('[data-active=true] .rendered-line-numbers');
+    const gutter = [...gutters].find(candidate => candidate.parentElement.getBoundingClientRect().height > 0);
+    if (!gutter) return null;
     return { source: [...gutter.querySelectorAll('.rendered-line-number-source')].map(e => e.textContent),
       snippet: [...gutter.querySelectorAll('.rendered-line-number-snippet')].map(e => e.textContent),
       fallback: [...gutter.querySelectorAll('.rendered-line-number-block')].map(e => e.textContent) };`
@@ -41,9 +42,14 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
   const showPreview = async () => {
     await menu('View', 'Preview')
     await wait(() => run(`const active = document.querySelector('[data-active=true]');
-      return active.querySelector('.standalone-preview .markwriter-preview')?.getBoundingClientRect().height > 0 &&
-        !active.querySelector('.cm-content, .tiptap, [contenteditable=true]');`), 'standalone Preview stays read-only')
+      const preview = active.querySelector('.standalone-preview .markwriter-preview');
+      return preview?.getBoundingClientRect().height > 0 && !preview.querySelector('[contenteditable=true]') &&
+        [...active.querySelectorAll('.cm-content, .tiptap')].every(editor => editor.getClientRects().length === 0);`),
+    'standalone Preview stays read-only')
   }
+  const visibleSplit = () => run(`const active = document.querySelector('[data-active=true]');
+    const preview = [...active.querySelectorAll('.markwriter-preview')].find(element => !element.closest('.standalone-preview') && element.getBoundingClientRect().height > 0);
+    return Boolean(preview) && active.querySelector('.cm-content')?.getBoundingClientRect().height > 0;`)
   const centerPreview = selector => wait(() => run(`
     const target = document.querySelector('[data-active=true] .standalone-preview ' + arguments[0]);
     if (!target?.getBoundingClientRect().height) return false;
@@ -104,12 +110,13 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
   await saveScreenshot('preview-snippet')
   await centerPreview('h2')
   await observe('previewResumesAfterDiagram', async () => {
-    const ready = await run(`return Boolean(document.querySelector('[data-active=true] .standalone-preview [data-type=mermaid] svg'));`)
+    const ready = await run(`const preview = document.querySelector('[data-active=true] .standalone-preview');
+      return Boolean(preview?.querySelector('[data-type=mermaid] svg') && preview.querySelector('[data-type=math] .katex'));`)
     const gutter = await run(renderedGutter)
     return ready && gutter?.source.includes('19') && [14, 15, 16, 17, 21, 22, 23].every(line =>
       !gutter.source.includes(String(line)) && !gutter.fallback.includes(String(line))) && gutter
   })
-  await centerPreview('[data-preview-fence-fallback]')
+  await centerPreview('[data-type=mermaid] [data-preview-fence-fallback]')
   await observe('previewReadableFallback', async () => {
     const gutter = await run(renderedGutter)
     return gutter?.fallback.includes('30') && gutter.fallback.includes('31') && gutter
@@ -118,9 +125,9 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
   await menu('View', 'Line Numbers')
   await observe('previewToggleOff', async () => !(await run(renderedGutter)))
   await menu('View', 'Split')
-  await observe('splitRetainsOffWithoutRenderedGutter', async () => !(await run(renderedGutter)) && !(await run(sourceGutter)))
+  await observe('splitRetainsOffWithoutRenderedGutter', async () => await visibleSplit() && !(await run(renderedGutter)) && !(await run(sourceGutter)))
   await menu('View', 'Line Numbers')
-  await observe('splitRetainsRawOnly', async () => !(await run(renderedGutter)) && Boolean(await run(sourceGutter)))
+  await observe('splitRetainsRawOnly', async () => await visibleSplit() && !(await run(renderedGutter)) && Boolean(await run(sourceGutter)))
   assert.equal(await run('return !!document.querySelector("[role=tab][aria-selected=true] [aria-label=Unsaved]")'), false)
   const lfSavedSha256 = await verifySavedCopy('editor-gutters-lf-saved.md', input)
   await close()
