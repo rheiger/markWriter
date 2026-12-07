@@ -736,7 +736,7 @@ private final class MacOSAppDriver {
     }
 
     #if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
-    private func sampleFolderConfirmation() -> AXUIElement? {
+    private func sampleFolderControls() -> (panel: AXUIElement, choose: AXUIElement, cancel: AXUIElement)? {
         for owner in windows {
             let rows = MacOSAppAX.elements(owner)
             for panel in rows where ["AXSheet", "AXDialog"].contains(MacOSAppAX.role(panel)) ||
@@ -744,7 +744,10 @@ private final class MacOSAppDriver {
                 (MacOSAppAX.role(panel) == "AXWindow" && MacOSAppAX.title(panel) == "Open") {
                 let buttons = MacOSAppAX.elements(panel)
                 if let choose = button("Choose", in: buttons) ?? button("Open", in: buttons),
-                   button("Cancel", in: buttons) != nil { return choose }
+                   let cancel = button("Cancel", in: buttons),
+                   containsText("Choose Folder for MarkWriter Samples", in: buttons) {
+                    return (panel, choose, cancel)
+                }
             }
         }
         return nil
@@ -753,14 +756,14 @@ private final class MacOSAppDriver {
     func chooseSampleLocation(_ directory: URL?) throws {
         let ready = try wait("focused MarkWriter editor before requesting a sample") { self.readySampleWindow() }
         try menu("Help", "Download Sample Files", pointerFallback: true)
-        if try observe("native sample chooser after pointer input", timeout: 4, { self.sampleFolderConfirmation() }) == nil,
+        if try observe("native sample chooser after pointer input", timeout: 4, { self.sampleFolderControls() }) == nil,
            let current = readySampleWindow(), MacOSAppAX.same(current, ready),
            !containsText("Choose where to save the sample ZIP.", in: elements) {
             // A normal window can appear before its WebView registers the menu listener.
             // Retry only if the same editor is ready and the request never reached it.
             try menu("Help", "Download Sample Files")
         }
-        _ = try wait("native sample folder chooser") { self.sampleFolderConfirmation() }
+        let controls = try wait("native sample folder chooser") { self.sampleFolderControls() }
         if let directory {
             try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
             let path = try wait("native sample folder path field") {
@@ -770,17 +773,26 @@ private final class MacOSAppDriver {
             }
             try fill(path, directory.path)
             try keyboard(kVK_Return)
-            let choose = try wait("return to the native sample chooser") {
-                let visiting = self.windows.flatMap { MacOSAppAX.elements($0) }.contains {
+            let destination = try wait("native sample chooser points to \(directory.lastPathComponent)") {
+                guard let controls = self.sampleFolderControls() else { return nil as (panel: AXUIElement, choose: AXUIElement, cancel: AXUIElement)? }
+                let nodes = MacOSAppAX.elements(controls.panel)
+                let visiting = nodes.contains {
                     MacOSAppAX.string($0, kAXIdentifierAttribute) == "PathTextField"
                 }
-                return visiting ? nil : self.sampleFolderConfirmation()
+                let atDestination = nodes.contains {
+                    MacOSAppAX.role($0) == "AXPopUpButton" &&
+                        MacOSAppAX.text($0).contains(directory.lastPathComponent)
+                }
+                return !visiting && atDestination ? controls : nil
             }
-            try pressButton(choose, "confirm staged sample destination")
+            try snapshot(destination.panel, named: "sample-folder-destination.json")
+            try action(destination.choose, kAXPressAction, "confirm staged sample destination")
         } else {
-            try keyboard(kVK_Escape)
+            try snapshot(controls.panel, named: "sample-folder-default.json")
+            // The AppKit panel stayed open when Escape was posted to the editor PID.
+            try action(controls.cancel, kAXPressAction, "cancel native sample folder chooser")
         }
-        _ = try wait("sample folder chooser closed") { self.sampleFolderConfirmation() == nil ? true : nil }
+        _ = try wait("sample folder chooser closed") { self.sampleFolderControls() == nil ? true : nil }
     }
 
     func sampleReplacement(_ title: String) throws {
