@@ -739,16 +739,27 @@ private final class MacOSAppDriver {
     private func sampleFolderConfirmation() -> AXUIElement? {
         for owner in windows {
             let rows = MacOSAppAX.elements(owner)
-            for sheet in rows where ["AXSheet", "AXDialog"].contains(MacOSAppAX.role(sheet)) {
-                let buttons = MacOSAppAX.elements(sheet)
-                if let choose = button("Choose", in: buttons) ?? button("Open", in: buttons) { return choose }
+            for panel in rows where ["AXSheet", "AXDialog"].contains(MacOSAppAX.role(panel)) ||
+                MacOSAppAX.string(panel, kAXIdentifierAttribute) == "open-panel" ||
+                (MacOSAppAX.role(panel) == "AXWindow" && MacOSAppAX.title(panel) == "Open") {
+                let buttons = MacOSAppAX.elements(panel)
+                if let choose = button("Choose", in: buttons) ?? button("Open", in: buttons),
+                   button("Cancel", in: buttons) != nil { return choose }
             }
         }
         return nil
     }
 
     func chooseSampleLocation(_ directory: URL?) throws {
-        try menu("Help", "Download Sample Files")
+        let ready = try wait("focused MarkWriter editor before requesting a sample") { self.readySampleWindow() }
+        try menu("Help", "Download Sample Files", pointerFallback: true)
+        if try observe("native sample chooser after pointer input", timeout: 4, { self.sampleFolderConfirmation() }) == nil,
+           let current = readySampleWindow(), MacOSAppAX.same(current, ready),
+           !containsText("Choose where to save the sample ZIP.", in: elements) {
+            // A normal window can appear before its WebView registers the menu listener.
+            // Retry only if the same editor is ready and the request never reached it.
+            try menu("Help", "Download Sample Files")
+        }
         _ = try wait("native sample folder chooser") { self.sampleFolderConfirmation() }
         if let directory {
             try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
