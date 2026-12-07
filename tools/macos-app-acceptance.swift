@@ -928,6 +928,17 @@ private final class MacOSAppDriver {
         let editing = elements.contains { ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role($0)) }
         if wysiwyg && preview == nil { return ("WYSIWYG", nil) }
         if !wysiwyg, let preview { return (editing ? "Split" : "Preview", preview) }
+        #if HOSTED_EDITOR_GUTTERS
+        if !wysiwyg && preview == nil,
+           elements.contains(where: { MacOSAppAX.role($0) == "AXTextArea" }),
+           elements.contains(where: {
+               let labels = MacOSAppAX.text($0)
+               return MacOSAppAX.role($0) == "AXCheckBox" && labels.contains("Markdown mode") &&
+                   labels.contains("Switch to WYSIWYG editing")
+           }) {
+            return ("Source", nil)
+        }
+        #endif
         return ("unrecognized", nil)
     }
 
