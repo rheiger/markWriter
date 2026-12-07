@@ -149,8 +149,8 @@ function patchText(source: string, transaction: Transaction, after: Node, blocks
 
 // A serializer can normalize unrelated layout, for example a loose list
 // that is loose only because of an embedded reference definition. Allow an
-// exact editor-model match as well. Source provenance can differ while
-// rendered content, marks and block structure are equal.
+// editor-model match as well, allowing differences from source provenance
+// and the serializer's closing-fence separator.
 function sameEditorModel(candidate: Node, actual: Node): boolean {
   if (candidate === actual || candidate.eq(actual)) return true
   if (candidate.type !== actual.type || candidate.text !== actual.text || candidate.childCount !== actual.childCount) return false
@@ -160,6 +160,12 @@ function sameEditorModel(candidate: Node, actual: Node): boolean {
         !candidate.type.create({ ...candidate.attrs, [provenance]: actual.attrs[provenance] }, candidate.content, candidate.marks).sameMarkup(actual)) {
       return false
     }
+  }
+  if (candidate.type.name === 'codeBlock') {
+    const code = actual.textContent
+    // A freshly typed code block can lack the LF that serialization adds
+    // before its closing fence. Preserve exact text if it already ends in LF.
+    if (code.trim() && !code.endsWith('\n') && candidate.textContent === code + '\n') return true
   }
   for (let i = 0; i < candidate.childCount; i++) {
     if (!sameEditorModel(candidate.child(i), actual.child(i))) return false

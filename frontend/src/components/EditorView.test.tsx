@@ -134,6 +134,31 @@ describe('document fidelity with real editors', () => {
     expect(ref.current!.getMarkdown()).toBe('Two  words.\r\n\r\n# Sample title\r\n\r\n## O\r\n')
   })
 
+  it('inserts a toolbar code block before an authored empty fence with a language', async () => {
+    const title = '# Sample title\n\n'
+    const suffix = '```js\n```\n\nAfter\n'
+    const source = title + suffix
+    const { ref, editor } = await mount(source)
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1)
+      editor.commands.splitBlock()
+      ref.current!.toggleCodeBlock()
+    })
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(editor.state.selection.$from.parent.type.name).toBe('codeBlock')
+    expect(editor.state.selection.$from.parent.content.size).toBe(0)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('O')))
+    expect(ref.current!.getMarkdown()).toBe(title + '```\nO\n```\n\n' + suffix)
+    expect(editor.isEditable).toBe(true)
+    act(() => editor.view.dispatch(editor.state.tr.insertText('ne')))
+    const expected = title + '```\nOne\n```\n\n' + suffix
+    expect(ref.current!.getMarkdown()).toBe(expected)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(ref.current!.getMarkdown()).toBe(expected)
+  })
+
   it.each([1, 3])('preserves byte-only whitespace edits and further typing (%i original spaces)', async existing => {
     const source = 'Two' + ' '.repeat(existing) + 'words.\r\n\r\nKeep wrap\r\nnext.\r\n'
     const { ref, editor } = await mount(source)
