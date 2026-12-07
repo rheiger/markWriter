@@ -1,0 +1,203 @@
+import { readFileSync } from 'node:fs'
+import { createRef } from 'react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import mermaid from 'mermaid'
+import { mathRenderer } from '../lib/mathRenderer'
+import { renderMarkdownHtml, renderMappedMarkdown } from '../lib/markdown'
+import { previewPoint } from '../lib/previewSync'
+import { defaultConfig } from '../lib/preferences'
+import { useAppStore } from '../store/useAppStore'
+import { EditorView, type EditorViewRef } from './EditorView'
+
+const fixture = readFileSync('../tools/fixtures/editor-gutters/source.md', 'utf8')
+const documentState = useAppStore.getState
+const activePreview = '[data-active=true] .standalone-preview'
+const open = (id: string, content: string) => documentState().setCurrentDocument({
+  id, title: id, path: '/' + id + '.md', content, isDirty: false, lastModified: new Date(0), revision: 1,
+})
+
+function mockGeometry() {
+  let softBreakSharesRow = true
+  let lineHeight = 16
+  const resize = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly notify: () => void
+    constructor(callback: ResizeObserverCallback) { this.notify = () => callback([], this) }
+    observe() { resize.add(this.notify) }
+    unobserve() { this.disconnect() }
+    disconnect() { resize.delete(this.notify) }
+  })
+  const box = (element: Element) => {
+    const scroller = element.closest<HTMLElement>('.standalone-preview')
+    const block = element.closest<HTMLElement>('[data-mw-block]')
+    return new DOMRect(0, Number(block?.dataset.mwBlock ?? 0) * lineHeight * 3 - (scroller?.scrollTop ?? 0), 600, lineHeight)
+  }
+  const bounds = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('standalone-preview')) return new DOMRect(0, 0, 600, 1000)
+    return this.closest('.standalone-preview') ? box(this) : bounds.call(this)
+  })
+  vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+    const node = this.startContainer
+    const parent = node.parentElement
+    if (!parent?.closest('.standalone-preview')) return Object.assign([], { item: () => null })
+    let row = 0
+    const literal = parent.closest('pre')
+    if (literal) {
+      const prefix = document.createRange()
+      prefix.selectNodeContents(literal)
+      prefix.setEnd(node, this.startOffset)
+      row = prefix.toString().split('\n').length - 1
+    }
+    const text = node.textContent ?? ''
+    if (text.startsWith('This intentionally') && this.startOffset > 200) row = 2
+    if (text.startsWith('This soft Markdown')) row = softBreakSharesRow ? 2 : 3
+    const rect = new DOMRect(0, box(parent).top + row * lineHeight, 8, lineHeight)
+    return Object.assign([rect], { item: (i: number) => i === 0 ? rect : null })
+  })
+  return {
+    reflow() {
+      softBreakSharesRow = false
+      resize.forEach(notify => notify())
+    },
+    setFontSize() {
+      lineHeight = 20
+    },
+  }
+}
+
+function labels(container: HTMLElement) {
+  return [...container.querySelectorAll(activePreview + ' .rendered-line-number')].map(marker => [
+    marker.textContent,
+    marker.classList.contains('rendered-line-number-snippet') ? 'snippet' :
+      marker.classList.contains('rendered-line-number-block') ? 'block' : 'source',
+  ])
+}
+
+beforeEach(() => {
+  useAppStore.setState({ documents: [], currentDocument: null, config: defaultConfig, error: null })
+  vi.mocked(mermaid.render).mockImplementation(async (_id, chart) => {
+    if (chart.includes('--> [')) throw new Error('malformed Mermaid')
+    return { svg: '<svg><text>Rendered diagram</text></svg>', diagramType: 'flowchart' }
+  })
+  vi.spyOn(mathRenderer, 'render').mockResolvedValue({ html: '<span class="katex">Rendered formula</span>', release: () => {} })
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+it.each([
+  ['LF with final newline', '\n', true],
+  ['LF without final newline', '\n', false],
+  ['CRLF with final newline', '\r\n', true],
+  ['CRLF without final newline', '\r\n', false],
+])('shows revision-owned numbers in standalone Preview for %s', async (_variant, eol, finalNewline) => {
+  const geometry = mockGeometry()
+  const source = (finalNewline ? fixture : fixture.slice(0, -1)).replaceAll('\n', eol)
+  open('fixture', source)
+  const ref = createRef<EditorViewRef>()
+  const view = render(<EditorView ref={ref} />)
+  act(() => ref.current!.setMode('preview'))
+  const preview = await view.findByRole('region', { name: 'Read-only Markdown preview' })
+  await waitFor(() => expect(labels(view.container)).toEqual([
+    ['1', 'source'], ['3', 'source'], ['6', 'source'], ['7', 'source'],
+    ['1', 'snippet'], ['2', 'snippet'], ['19', 'source'], ['26', 'source'],
+    ['30', 'block'], ['31', 'block'], ['34', 'source'],
+  ]))
+  expect(preview.querySelector('svg')).toHaveTextContent('Rendered diagram')
+  expect(preview.querySelector('.katex')).toHaveTextContent('Rendered formula')
+  expect(preview.querySelector('[data-preview-fence-fallback]')).toHaveTextContent('Draft --> [')
+  expect(preview.querySelector('[contenteditable]')).toBeNull()
+  expect(preview.querySelector('.rendered-line-numbers')).toBeNull()
+
+  act(() => ref.current!.selectAll())
+  const selection = ref.current!.getSelection()
+  expect(selection).toContain('The final text follows both fallback blocks.')
+  expect(selection).toBe(preview.textContent)
+  fireEvent.keyDown(preview, { key: 'x' })
+  act(() => {
+    ref.current!.insertText('x')
+    ref.current!.undo()
+  })
+  view.rerender(<EditorView ref={ref} lineNumbers={false} />)
+  expect(labels(view.container)).toEqual([])
+  expect(ref.current!.getSelection()).toBe(selection)
+  view.rerender(<EditorView ref={ref} lineNumbers />)
+
+  geometry.reflow()
+  await waitFor(() => expect(labels(view.container)).toContainEqual(['4', 'source']))
+  const scroller = preview.parentElement!
+  const label = () => scroller.querySelector('.rendered-line-number') as HTMLElement
+  const previousTop = label().style.top
+  geometry.setFontSize()
+  act(() => documentState().updateConfig({ theme: 'dark', renderedFontFamily: 'serif', renderedFontSize: 22 }))
+  await waitFor(() => expect(label().style.top).not.toBe(previousTop))
+  const top = label().style.top
+  scroller.scrollTop = 12
+  fireEvent.scroll(scroller)
+  await waitFor(() => expect(label().style.top).toBe(top))
+  expect(scroller.scrollTop).toBe(12)
+  scroller.scrollTop = 500
+  fireEvent.scroll(scroller)
+  await waitFor(() => expect(labels(view.container)).not.toContainEqual(['1', 'source']))
+  expect(labels(view.container)).toContainEqual(['34', 'source'])
+  scroller.scrollTop = 0
+  fireEvent.scroll(scroller)
+
+  act(() => documentState().updateConfig({ syntaxHighlighting: false }))
+  await waitFor(() => expect(labels(view.container)).toContainEqual(['10', 'source']))
+  expect(labels(view.container)).toContainEqual(['11', 'source'])
+  expect(labels(view.container).some(([, kind]) => kind === 'snippet')).toBe(false)
+
+  act(() => ref.current!.setMode('markdown'))
+  await waitFor(() => expect(view.container.querySelector('.cm-lineNumbers')).toBeVisible())
+  expect(preview.parentElement?.querySelector('.rendered-line-numbers')).toBeNull()
+  expect(documentState().currentDocument).toMatchObject({ content: source, revision: 1, isDirty: false })
+})
+
+it('drops inactive and superseded diagram completions during tab and view changes', async () => {
+  mockGeometry()
+  const reject: ((error: Error) => void)[] = []
+  vi.mocked(mermaid.render).mockImplementation(() => new Promise((_resolve, fail) => reject.push(fail)))
+  const source = '# First\n\n```mermaid\nold <source>\n```'
+  open('second', '# Second')
+  open('first', source)
+  const ref = createRef<EditorViewRef>()
+  const view = render(<EditorView ref={ref} />)
+  act(() => ref.current!.setMode('preview'))
+  await waitFor(() => expect(reject).toHaveLength(1))
+
+  act(() => documentState().activateDocument('second'))
+  act(() => ref.current!.setMode('preview'))
+  await waitFor(() => expect(view.container.querySelector(activePreview + ' h1')).toHaveTextContent('Second'))
+  expect(view.container.querySelector('[data-active=false] .standalone-preview .rendered-line-numbers')).toBeNull()
+  act(() => documentState().updateDocumentContent('## Second\n\nAnother paragraph', 'second'))
+  await waitFor(() => expect(labels(view.container)).toEqual([['1', 'source'], ['3', 'source']]))
+  await act(async () => reject[0](new Error('late rejection')))
+  expect(view.container.querySelector('[data-preview-fence-fallback]')).toBeNull()
+  expect(labels(view.container)).toEqual([['1', 'source'], ['3', 'source']])
+
+  act(() => documentState().activateDocument('first'))
+  await waitFor(() => expect(reject).toHaveLength(2))
+  act(() => ref.current!.setMode('wysiwyg'))
+  await act(async () => reject[1](new Error('after mode change')))
+  expect(view.container.querySelector('[data-preview-fence-fallback]')).toBeNull()
+  expect(documentState().currentDocument).toMatchObject({ content: source, revision: 1, isDirty: false })
+})
+
+it('keeps exact text selection distinct from a block fallback and export links active', () => {
+  const source = '[Read](https://example.test)\n\n![image](pic.png)'
+  const map = renderMappedMarkdown(source, { documentId: 'link', revision: 1, generation: 1 })
+  const root = document.createElement('div')
+  root.innerHTML = map.html
+  const link = root.querySelector('a')!
+  expect(link.getAttribute('href')).toBeNull()
+  expect(previewPoint(root, map, link.querySelector('[data-mw-text]')!.firstChild!, 0, 1))
+    .toEqual({ position: 1, exact: true })
+  expect(previewPoint(root, map, root.querySelector('img')!, 0, 1))
+    .toEqual({ position: source.indexOf('!['), exact: false })
+  expect(renderMarkdownHtml(source)).toContain('href="https://example.test"')
+  expect(renderMarkdownHtml(source)).not.toMatch(/data-mw-(?:block|text)|rendered-line-numbers/)
+})
