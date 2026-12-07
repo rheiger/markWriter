@@ -143,7 +143,8 @@ async function syntaxHighlighting(enabled,surface){
  if(current!==enabled){if(surface==='menu')await menu('View','Syntax highlighting');else await click('//button[@aria-label="Syntax highlighting"]')}
  await wait(()=>run('return document.querySelector("button[aria-label=\\"Syntax highlighting\\"]").getAttribute("aria-pressed")===String(arguments[0])',enabled),'ordinary syntax toolbar preference')
  await click('//button[normalize-space(.)="View"]')
- assert.equal(await run('return document.querySelector("button[role=menuitemcheckbox]").getAttribute("aria-checked")'),String(enabled),'View and toolbar syntax controls agree')
+ assert.equal(await run(`return [...document.querySelectorAll('button[role=menuitemcheckbox]')]
+  .find(button => button.firstElementChild?.textContent === 'Syntax highlighting')?.getAttribute('aria-checked')`),String(enabled),'View and toolbar syntax controls agree')
  await closeMenu()
 }
 async function themeChoice(name){
