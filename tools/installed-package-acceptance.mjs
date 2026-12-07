@@ -173,7 +173,10 @@ async function verifyNewRenderedBlockInput() {
   const check = text => wait(() => run(`
     const active = document.querySelector('[data-active=true]');
     const block = active.querySelector('.tiptap ' + arguments[0]);
+    const selection = getSelection();
     return block?.textContent === arguments[1] && block.isContentEditable &&
+      document.activeElement === block.closest('.tiptap') && selection.isCollapsed &&
+      block.contains(selection.anchorNode) &&
       !active.querySelector('[aria-label="Review Markdown formatting"]');`, scenario.selector, text), `${scenario.name} accepts ${text} without formatting review`)
   await check('')
   await typeNativeKey('O')

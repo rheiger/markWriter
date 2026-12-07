@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
-import { includesNativeSampleDownload } from './release-policy.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
 
 async function fixture(version = '2.1.0-alpha3') {
@@ -82,7 +81,13 @@ test('requires installed backup evidence on every target and a macOS profile rol
   await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })
 
-for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.6', '2.30.2'], ['2.31.9', '2.30.2'], ['2.32.3', '2.31.9'], ['2.33.1', '2.32.3']]) {
+for (const [candidate, baseline, requiresNativeSamples] of [
+  ['2.30.2', '2.29.3', false],
+  ['2.31.6', '2.30.2', false],
+  ['2.31.9', '2.30.2', false],
+  ['2.32.3', '2.31.9', true],
+  ['2.33.1', '2.32.3', true],
+]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
     const sha256 = 'a'.repeat(64)
@@ -99,13 +104,13 @@ for (const [candidate, baseline] of [['2.30.2', '2.29.3'], ['2.31.6', '2.30.2'],
         },
       }
       if (!macOS) manifest.acceptance.profileRollback = {path: 'profile-rollback.json', sha256, baselineVersion: baseline}
-      if (includesNativeSampleDownload(candidate)) {
+      if (requiresNativeSamples) {
         manifest.acceptance.editorLineNumbers = {path: prefix + 'editor-line-numbers.json', sha256, fixtureSha256: sha256}
         manifest.acceptance.sampleDownload = {path: prefix + 'sample-download.json', sha256, archiveSha256: sha256}
       }
     }
     await verifyReleaseAssets(dir, manifests, expected)
-    if (includesNativeSampleDownload(candidate)) {
+    if (requiresNativeSamples) {
       const lineNumbers = manifests[1].acceptance.editorLineNumbers
       delete manifests[1].acceptance.editorLineNumbers
       await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed editor line numbers qualification/)
