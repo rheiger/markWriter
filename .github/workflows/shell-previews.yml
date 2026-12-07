@@ -4,9 +4,15 @@ on:
   pull_request:
     paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', '.github/workflows/shell-previews.yml']
   push:
-    branches: [main, 'codex/2.6.3-shell-previews']
+    branches: [main, 'codex/2.6.3-shell-previews', 'codex/pi-232-integration']
     tags: ['v2.*']
-    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', '.github/workflows/shell-previews.yml']
+    paths:
+      - 'LICENSE'
+      - 'frontend/**'
+      - 'src-tauri/**'
+      - 'native/**'
+      - 'tools/**'
+      - '.github/workflows/shell-previews.yml'
   workflow_dispatch:
 
 permissions:

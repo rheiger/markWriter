@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.32.3
+
+- Download the current release’s verified sample ZIP directly from native Help. [#267](https://github.com/rheiger/markWriter/issues/267)
+- Share synthetic standalone examples across the sample archive and preview checks. [#286](https://github.com/rheiger/markWriter/issues/286)
+- Show default-on line numbers in Source, raw Split, and WYSIWYG. [#287](https://github.com/rheiger/markWriter/issues/287)
+
+[Release notes](docs/releases/2.32.3.md) · [Installation, restoration and rollback](docs/install-2.32.3.md)
+
 ## 2.31.9
 
 - Carry forward the PI 2.31 sample archive, PDF study, and Developer ID runbook described below.

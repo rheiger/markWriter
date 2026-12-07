@@ -145,7 +145,8 @@ async function syntax(enabled, control = 'toolbar') {
   await waitFor(async () => (await snapshot()).config.syntaxHighlighting === enabled, 'syntax preference update')
   assert.equal(await run(`return document.querySelector('button[aria-label="Syntax highlighting"]').getAttribute('aria-pressed')`), String(enabled))
   await click('//button[normalize-space(.)="View"]')
-  assert.equal(await run('return document.querySelector("button[role=menuitemcheckbox]").getAttribute("aria-checked")'), String(enabled))
+  assert.equal(await run(`return [...document.querySelectorAll('button[role=menuitemcheckbox]')]
+    .find(button => button.firstElementChild?.textContent === 'Syntax highlighting')?.getAttribute('aria-checked')`), String(enabled))
   await dismissMenu()
 }
 async function theme(name) {

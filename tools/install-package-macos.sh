@@ -17,6 +17,7 @@ extension_path=Contents/PlugIns/MarkWriterQuickLook.appex
 mkdir -p "$package_mount" "$package_install" "$package_profile" package-acceptance-results release-assets
 registration_probe="$package_work/quicklook-registration-probe"
 registration_fixtures="$package_work/quicklook-fixtures"
+node tools/samples/fixtures.mjs "$registration_fixtures"
 xcrun swiftc tools/quicklook-registration-probe.swift -o "$registration_probe"
 "$registration_probe" "$registration_fixtures" >package-acceptance-results/quicklook-types-before.json
 

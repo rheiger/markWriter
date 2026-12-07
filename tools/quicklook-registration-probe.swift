@@ -1,10 +1,12 @@
 import AppKit
+import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 
 // This records file type resolution and the effective Open With application.
 // It does not invoke Quick Look or inspect Finder's selected provider.
 struct FileObservation: Codable {
+    let fixtureSHA256: String
     let contentType: String?
     let extensionTypes: [String]
     let defaultApplication: String?
@@ -31,63 +33,15 @@ let expectedScriptTypes = [
     "example.bat": "com.microsoft.batch-file",
 ]
 
-let fixtures = [
-    "example.md": "# Markdown\n",
-    "example.markdown": "# Markdown\n",
-    "example.mdown": "# Markdown\n",
-    "example.mkd": "# Markdown\n",
-    "example.json": "{\"key\":true}\n",
-    "example.jsonb": "{\"key\":true}\n",
-    "example.jsonl": "{\"key\":true}\n",
-    "example.ndjson": "{\"key\":true}\n",
-    "example.xml": "<example>value</example>",
-    "example.yaml": "key: true\n",
-    "example.yml": "key: true\n",
-    "example.sh": "#!/bin/sh\nprintf hello\n",
-    "example.bash": "#!/bin/bash\nprintf hello\n",
-    "example.py": "value = True\n",
-    "example.sql": "SELECT 1;\n",
-    "example.toml": "key = true\n",
-    "example.mk": "all:\n\t@true\n",
-    "example.mak": "all:\n\t@true\n",
-    "Makefile": "all:\n\t@true\n",
-    "GNUmakefile": "all:\n\t@true\n",
-    "example.h": "typedef unsigned int Fixture;\n",
-    "example.cpp": "constexpr int value = 1;\n",
-    "example.js": "const value = true;\n",
-    "example.mjs": "export const value = true;\n",
-    "example.tsx": "const node = <span>Fixture</span>;\n",
-    "example.ts": "const value: boolean = true;\n",
-    "example.css": "span { color: black; }\n",
-    "Dockerfile": "FROM scratch\n",
-    ".dockerignore": "**/tmp\n",
-    ".gitignore": "**/tmp\n",
-    "example.ps1": "Write-Output 'fixture'\n",
-    "example.bat": "@echo off\r\necho fixture\r\n",
-    "example.cmd": "@echo off\r\necho fixture\r\n",
-    "example.psm1": "function Get-Fixture { 'fixture' }\n",
-    "example.psd1": "@{ RootModule = 'example.psm1' }\n",
-    "example.spec": "Name: fixture\nVersion: 1\n",
-    "example.lock": "unrecognized lock content\n",
-    "flake.lock": "{\"version\":7,\"root\":\"root\",\"nodes\":{\"root\":{}}}\n",
-    "uv.lock": "version = 1\nrevision = 1\n[[package]]\nname = \"fixture\"\n",
-    "example.txt": "Plain text\n",
-    "example.cfg": "key = fixture\n",
-    "example.config": "key = fixture\n",
-]
-
 func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
     try require(args.count == 1 || args.count == 3,
                 "Usage: quicklook-registration-probe FIXTURE_DIR [INSTALLED_APP BASELINE_JSON]")
     let fixtureDir = URL(fileURLWithPath: args[0], isDirectory: true)
     let workspace = NSWorkspace.shared
-    var payloads = fixtures.mapValues { Data($0.utf8) }
-    for (name, format) in [("xml.plist", PropertyListSerialization.PropertyListFormat.xml),
-                           ("binary.plist", .binary)] {
-        payloads[name] = try PropertyListSerialization.data(fromPropertyList: ["key": "value"],
-                                                            format: format, options: 0)
-    }
+    let fixtures = try FileManager.default.contentsOfDirectory(at: fixtureDir,
+                                                               includingPropertiesForKeys: [.isRegularFileKey])
+    try require(!fixtures.isEmpty, "Expected staged registration fixtures")
     let previewTypes: [String]
     let baseline: [String: FileObservation]
     if args.count == 3 {
@@ -126,20 +80,24 @@ func run() throws {
         baseline = try JSONDecoder().decode([String: FileObservation].self,
                                           from: Data(contentsOf: URL(fileURLWithPath: args[2])))
     } else {
-        try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: false)
-        for (name, bytes) in payloads {
-            try bytes.write(to: fixtureDir.appendingPathComponent(name), options: .withoutOverwriting)
-        }
         previewTypes = []
         baseline = [:]
     }
 
     var results: [String: FileObservation] = [:]
     var violations: [String] = []
-    for (name, bytes) in payloads {
-        let url = fixtureDir.appendingPathComponent(name)
-        let existing = try Data(contentsOf: url)
-        try require(existing == bytes, "Synthetic fixture changed: \(name)")
+    if args.count == 3 {
+        try require(Set(fixtures.map(\.lastPathComponent)) == Set(baseline.keys),
+                    "Synthetic fixture set changed after registration")
+    }
+    for url in fixtures.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        let name = url.lastPathComponent
+        try require(try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+                    "Expected a regular synthetic fixture: \(name)")
+        let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+        if let prior = baseline[name] {
+            try require(prior.fixtureSHA256 == digest, "Synthetic fixture changed: \(name)")
+        }
         let ext = url.pathExtension
         let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
         let editor = workspace.urlForApplication(toOpen: url)?.resolvingSymlinksInPath()
@@ -148,6 +106,7 @@ func run() throws {
             return type.conforms(to: declared)
         }
         let current = FileObservation(
+            fixtureSHA256: digest,
             contentType: type?.identifier,
             extensionTypes: ext.isEmpty ? [] : UTType.types(tag: ext, tagClass: .filenameExtension,
                                                           conformingTo: nil).map(\.identifier),
@@ -159,7 +118,7 @@ func run() throws {
 
         // The app already has an alternate Markdown editor role. Test source
         // formats independently of that longstanding document association.
-        if let prior = baseline[name], name != "example.md", name != "example.markdown" {
+        if let prior = baseline[name], !["md", "markdown"].contains(ext.lowercased()) {
             if let original = prior.defaultApplication, current.defaultApplication != original {
                 violations.append("Existing default application changed for \(name)")
             }

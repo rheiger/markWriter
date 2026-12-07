@@ -7,6 +7,9 @@ import { verifyTechnicalWriting } from './technical-writing-acceptance.mjs'
 import { verifyPlantUmlComponent } from './plantuml-component-acceptance.mjs'
 import { verifyLongCode } from './long-code-acceptance.mjs'
 import { verifyInstalledMixedFences } from './mixed-fence-installed-acceptance.mjs'
+import { verifyInstalledLineNumbers } from './editor-gutters-installed-acceptance.mjs'
+import { verifyInstalledSampleDownload } from './sample-download-installed-acceptance.mjs'
+import { openStagedSampleDelivery } from './staged-sample-delivery.mjs'
 import { exerciseProfileRollback, profileRollbackPhases, sha256 } from './profile-rollback-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
 import { sqlHighlightFixture } from './sql-highlight-fixtures.mjs'
@@ -34,10 +37,14 @@ const profile=process.env.MARKWRITER_PROFILE_DIR
 assert.ok(profile && resolve(profile)===profile,'Explicit isolated production profile required')
 await mkdir(diagnostics,{recursive:true}); await mkdir(profile,{recursive:true})
 const binary=process.env.MARKWRITER_BINARY; assert.ok(binary,'Installed binary path required')
+const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
+const nativeSamples = !rollbackPhase && version.startsWith('2.32.')
+const delivery = nativeSamples && await openStagedSampleDelivery(version,
+ join(artifacts, 'sample-pack', `MarkWriter-${version}-samples.zip`), join(artifacts, 'sample-pack', 'SHA256SUMS'))
 const source='# Installed package\n\nA paragraph with **same** and a [link](https://example.invalid).\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph {rankdir=LR; a [label=" a ",shape=box]; a -> b}\n```\n\n~~~~graphviz\ndigraph { offline -> ready }\n~~~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n'
 const original=join(fixture,'original.md'), saved=join(fixture,'saved.md'), exported=join(fixture,'export.html')
 await writeFile(original,source)
-const driver=spawn(join(homedir(),'.cargo','bin',`tauri-driver${process.platform==='win32'?'.exe':''}`),['--port','4444','--native-port','4445',...(process.env.MARKWRITER_NATIVE_DRIVER?['--native-driver',process.env.MARKWRITER_NATIVE_DRIVER]:[])],{stdio:['ignore','pipe','pipe'],detached:process.platform!=='win32'})
+const driver=spawn(join(homedir(),'.cargo','bin',`tauri-driver${process.platform==='win32'?'.exe':''}`),['--port','4444','--native-port','4445',...(process.env.MARKWRITER_NATIVE_DRIVER?['--native-driver',process.env.MARKWRITER_NATIVE_DRIVER]:[])],{stdio:['ignore','pipe','pipe'],detached:process.platform!=='win32',env:delivery ? delivery.env : process.env})
 let log='',session,launchError;driver.on('error',e=>launchError=e)
 for(const stream of [driver.stdout,driver.stderr])stream.on('data',c=>log=(log+c).slice(-30000))
 async function request(method,path,body){const r=await fetch('http://127.0.0.1:4444'+path,{method,headers:{'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(60000)});const v=await r.json();if(!r.ok||v.value?.error)throw new Error(JSON.stringify(v));return v.value}
@@ -108,7 +115,7 @@ async function newDocument(){
  await menu('File','New')
  await wait(()=>run('const id=document.querySelector("[data-active=true]")?.getAttribute("data-document-id");return !!id&&id!==arguments[0]',previous),'new native document visible before editor interaction')
 }
-async function dialog(path){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path]:[join(root,'tools/package-dialog-linux.sh'),path],{stdio:['ignore','pipe','pipe'],env:rollbackPhase?{...process.env,MARKWRITER_PACKAGE_DIALOG_EVIDENCE:diagnostics}:process.env});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
+async function dialog(path, sampleAction){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path,...(sampleAction?['-SampleAction',sampleAction]:[])]:[join(root,'tools/package-dialog-linux.sh'),path,...(sampleAction?[sampleAction]:[])],{stdio:['ignore','pipe','pipe'],env:rollbackPhase?{...process.env,MARKWRITER_PACKAGE_DIALOG_EVIDENCE:diagnostics}:process.env});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
 const typeNativeKey = value => request('POST', `/session/${session}/actions`, { actions: [{
   type: 'key', id: 'mixed-fence-typing', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }],
 }] })
@@ -143,7 +150,8 @@ async function syntaxHighlighting(enabled,surface){
  if(current!==enabled){if(surface==='menu')await menu('View','Syntax highlighting');else await click('//button[@aria-label="Syntax highlighting"]')}
  await wait(()=>run('return document.querySelector("button[aria-label=\\"Syntax highlighting\\"]").getAttribute("aria-pressed")===String(arguments[0])',enabled),'ordinary syntax toolbar preference')
  await click('//button[normalize-space(.)="View"]')
- assert.equal(await run('return document.querySelector("button[role=menuitemcheckbox]").getAttribute("aria-checked")'),String(enabled),'View and toolbar syntax controls agree')
+ assert.equal(await run(`return [...document.querySelectorAll('button[role=menuitemcheckbox]')]
+  .find(button => button.firstElementChild?.textContent === 'Syntax highlighting')?.getAttribute('aria-checked')`),String(enabled),'View and toolbar syntax controls agree')
  await closeMenu()
 }
 async function themeChoice(name){
@@ -328,7 +336,7 @@ async function verifyLargeSqlImport() {
   sqlBytes,dbmlBytes:Buffer.byteLength(preview.dbml),warnings:preview.warnings,pickerAndConversionMs,
  },null,2))
 }
-const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
+
 const backups = includesBackupQualification(version) ? createInstalledBackupExercise({
  profile, dir: fixture, artifacts, binary, run, wait, menu, click, dialog, mode, open: openDocument, close: closeCurrentDocument,
 }) : undefined
@@ -345,10 +353,11 @@ async function verifyInstalledSamples(version) {
  await wait(() => run('return document.querySelector(".help-dialog[open]")?.textContent.includes("A guide available offline")'), 'native offline User Guide')
  await run(`const input = document.querySelector(".help-dialog input[type=search]");
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, arguments[0]);
-   input.dispatchEvent(new Event("input", { bubbles: true }))`, 'download sample documents')
+   input.dispatchEvent(new Event("input", { bubbles: true }))`, nativeSamples ? 'download sample files' : 'download sample documents')
  await wait(() => run(`return document.querySelector(".help-dialog [aria-live=polite]")?.textContent.trim() === "1 topic found"
-   && [...document.querySelectorAll(".help-dialog article button")]
-     .some(button => button.textContent.trim() === "Download sample documents" && !button.disabled)`), 'download entry exposed by Help search')
+   && (arguments[0] ? document.querySelector(".help-dialog article")?.textContent.includes("Download Sample Files")
+     : [...document.querySelectorAll(".help-dialog article button")]
+       .some(button => button.textContent.trim() === "Download sample documents" && !button.disabled))`, nativeSamples), 'download guidance exposed by Help search')
  await click('//dialog[contains(@class,"help-dialog")]//button[normalize-space(.)="Close"]')
  await openDocument(path, 'source-fidelity.md')
  const copy = join(fixture, 'sample-copy.md')
@@ -373,10 +382,19 @@ async function verifyInstalledPackage(){
  }
  await menu('Help','About MarkWriter');const version=JSON.parse(await readFile(join(root,'frontend/package.json'),'utf8')).version
  assert.ok(await run('return document.querySelector("dialog[open]").textContent.includes(arguments[0])','Version '+version));assert.ok(await run(`return document.querySelector('dialog[open]').textContent.includes("This program was completely built using vibe coding under the direction of 'Richie'.")`));await click('//dialog//button[normalize-space(.)="Close"]');cases.push('installed native/bundled About and credit')
- if (version.startsWith('2.31.')) {
+ if (version.startsWith('2.31.') || nativeSamples) {
   await verifyInstalledSamples(version)
   cases.push('offline User Guide search and exact Save As of an extracted sample')
  }
+ if (delivery) cases.push(await verifyInstalledSampleDownload({
+  version, artifacts, dir: fixture, executable: binary, delivery, menu, click, run, wait,
+  sampleDialog: (action, path) => dialog(path, action),
+ }))
+ if (version.startsWith('2.32.')) cases.push(await verifyInstalledLineNumbers({
+  root, artifacts, dir: fixture, executable: binary, run, wait, menu,
+  open: openDocument, close: closeCurrentDocument, screenshot: () => request('GET', `/session/${session}/screenshot`),
+  saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
+ }))
  await menu('File','Open...');await dialog(original);await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes("original.md")'),'native document after OS Open');await mode(true);await diagrams();cases.push('ordinary OS Open dialog and offline diagrams')
  workerPolicy=await verifyNativeWorkerResponse(request,session,join(root,'frontend/dist/assets'));cases.push('installed production worker response bytes, MIME and exact CSP')
  await run(`const text=document.querySelector('[data-active=true] .markwriter-preview [data-mw-text]').firstChild,range=document.createRange();range.setStart(text,0);range.setEnd(text,3);getSelection().removeAllRanges();getSelection().addRange(range)`)
@@ -568,4 +586,9 @@ try{
   })
  } else await verifyInstalledPackage()
 }catch(error){if(session){const alert=await request('GET',`/session/${session}/alert/text`).catch(()=>null);if(alert)await writeFile(join(diagnostics,'native-alert.json'),JSON.stringify({alert},null,2));const html=await request('GET',`/session/${session}/source`).catch(()=>null);if(html)await writeFile(join(diagnostics,'failure.html'),html);const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(diagnostics,'failure.png'),Buffer.from(shot,'base64'))}throw error}
-finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(diagnostics,'driver.log'),log)}
+finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(diagnostics,'driver.log'),log)
+ if (delivery) {
+  await delivery.close()
+  await writeFile(join(artifacts,'staged-sample-requests.json'),JSON.stringify(delivery.requests,null,2)+'\n')
+ }
+}

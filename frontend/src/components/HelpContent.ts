@@ -1,6 +1,5 @@
 type HelpBlock =
   | { kind: 'paragraph'; text: string }
-  | { kind: 'sample-download'; label: string }
   | { kind: 'example'; label: string; code: string }
   | { kind: 'shortcuts'; rows: { action: string; mac: string; other: string }[] }
 
@@ -14,8 +13,7 @@ export const helpTopics: HelpTopic[] = [
       { kind: 'paragraph', text: 'Choose View → Source to edit Markdown in the full pane, Split to show Markdown alongside its live Preview, Preview to read the rendered document in a full pane, or WYSIWYG to edit rendered text. Each tab keeps its view while it stays in the window.' },
       { kind: 'paragraph', text: 'Switching views preserves Markdown. WYSIWYG preserves untouched source and can change the syntax of edited blocks. If an edit requires a broader Markdown rewrite, review it before saving. Use the Markdown view to control exact notation.' },
       { kind: 'paragraph', text: 'Use File → Save or Save As to write a Markdown file. File → Export as HTML creates a separate HTML document with rendered diagrams and styling. Linked images and links can still depend on their external locations.' },
-      { kind: 'paragraph', text: 'Get a ZIP of sample Markdown documents for this version of MarkWriter. The download opens in your default browser and requires an internet connection. Extract the ZIP to a writable folder, open README.md for the walkthroughs, and use File → Open to try a copy offline.' },
-      { kind: 'sample-download', label: 'Download sample documents' },
+      { kind: 'paragraph', text: 'Choose Help → Download Sample Files… for the sample documents and standalone examples for this version. MarkWriter proposes the MarkWriter Samples subfolder in your Downloads folder. Choose a different folder if needed. The download requires an internet connection. Extract the ZIP to a writable folder, open README.md for the walkthroughs, and use File → Open to try a copy offline.' },
     ],
   },
   {
@@ -111,7 +109,6 @@ export const helpTopics: HelpTopic[] = [
 function blockText(block: HelpBlock): string {
   switch (block.kind) {
     case 'paragraph': return block.text
-    case 'sample-download': return block.label
     case 'example': return `${block.label} ${block.code}`
     case 'shortcuts': return block.rows.map(row => `${row.action} ${row.mac} ${row.other}`).join(' ')
   }

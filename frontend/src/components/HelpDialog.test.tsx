@@ -1,11 +1,8 @@
-import { invoke } from '@tauri-apps/api/core'
 import { createRef } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { HelpDialog } from './HelpDialog'
 import { useAppStore } from '../store/useAppStore'
-
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
 HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
 
@@ -85,18 +82,12 @@ it('closes through the Close button and native cancel event', () => {
   expect(cancel).toHaveBeenCalledOnce()
 })
 
-it('keeps the offline sample instructions available when the browser handoff fails', async () => {
-  vi.mocked(invoke).mockRejectedValueOnce(new Error('Browser unavailable')).mockResolvedValueOnce(null)
+it('finds the native sample download instructions in the offline guide', () => {
   render(<HelpDialog onClose={vi.fn()} />)
 
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'sample documents' } })
-  const download = screen.getByRole('button', { name: 'Download sample documents' })
-  expect(invoke).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'download sample files' } })
+  expect(screen.getByRole('heading', { name: 'Getting started' })).toBeVisible()
+  expect(screen.getByText(/Help → Download Sample Files…/)).toBeVisible()
+  expect(screen.getByText(/the MarkWriter Samples subfolder in your Downloads folder/)).toBeVisible()
   expect(screen.getByText(/extract the ZIP to a writable folder/i)).toBeVisible()
-
-  fireEvent.click(download)
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the default browser')
-  fireEvent.click(download)
-  expect(screen.queryByRole('alert')).toBeNull()
-  await waitFor(() => expect(download).toBeEnabled())
 })

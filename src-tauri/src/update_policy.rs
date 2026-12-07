@@ -149,7 +149,7 @@ fn release_page_url(tag: &str) -> String {
     format!("{RELEASE_PAGES}/tag/{tag}")
 }
 
-fn asset_url(tag: &str, name: &str) -> String {
+pub(crate) fn asset_url(tag: &str, name: &str) -> String {
     format!("{RELEASE_PAGES}/download/{tag}/{name}")
 }
 
@@ -222,6 +222,7 @@ pub async fn check_updates() -> Result<UpdateCheckResult, String> {
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
+        .tls_built_in_native_certs(false)
         .build()
         .map_err(|_| "Could not initialize update check".to_string())?;
     let mut response = match client
@@ -283,18 +284,6 @@ pub async fn open_update_link(version: String, url: String) -> Result<(), String
         return Err("Invalid MarkWriter release link".to_owned());
     }
     hand_off_to_browser(url).await
-}
-
-fn sample_documents_url(version: &str) -> String {
-    asset_url(
-        &format!("v{version}"),
-        &format!("MarkWriter-{version}-samples.zip"),
-    )
-}
-
-#[tauri::command]
-pub async fn open_sample_documents() -> Result<(), String> {
-    hand_off_to_browser(sample_documents_url(env!("CARGO_PKG_VERSION"))).await
 }
 
 async fn hand_off_to_browser(url: String) -> Result<(), String> {
@@ -368,14 +357,6 @@ fn open_in_default_browser(_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn samples_download_targets_the_running_release() {
-        assert_eq!(
-            sample_documents_url("2.31.3"),
-            "https://github.com/rheiger/markWriter/releases/download/v2.31.3/MarkWriter-2.31.3-samples.zip"
-        );
-    }
-
     fn release(tag: &str, draft: bool, prerelease: bool) -> Release {
         Release {
             tag_name: tag.into(),
@@ -384,6 +365,7 @@ mod tests {
             assets: Vec::new(),
         }
     }
+
     #[test]
     fn available_response_matches_the_installer_for_each_supported_platform() {
         let releases = r#"[{

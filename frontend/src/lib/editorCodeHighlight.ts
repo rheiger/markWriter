@@ -156,7 +156,12 @@ export const sourceCodeHighlighting = StateField.define({
 
 type CodeHighlightSettings = { enabled: boolean; detectUnlabeledCodeFences: boolean }
 type CodeHighlightRequest = { settings?: CodeHighlightSettings; fencedOrigins?: ReadonlySet<PMNode> }
-type CodeHighlightState = CodeHighlightSettings & { decorations: DecorationSet; codeNodes: PMNode[]; fencedOrigins: ReadonlySet<PMNode> }
+type CodeHighlightState = CodeHighlightSettings & {
+  decorations: DecorationSet
+  codeNodes: PMNode[]
+  fencedOrigins: ReadonlySet<PMNode>
+  highlightedNodes: ReadonlySet<PMNode>
+}
 export const codeHighlightKey = new PluginKey<CodeHighlightState>('markwriter-code-highlighting')
 
 function renderedDecorations(doc: PMNode, settings: CodeHighlightSettings, previousFences: ReadonlySet<PMNode> = new Set()) {
@@ -164,6 +169,7 @@ function renderedDecorations(doc: PMNode, settings: CodeHighlightSettings, previ
   const highlight = createCodeHighlighter(enabled, 'editor', detectUnlabeledCodeFences), decorations: PMDecoration[] = []
   const codeNodes: PMNode[] = []
   const fencedOrigins = new Set<PMNode>()
+  const highlightedNodes = new Set<PMNode>()
   doc.descendants((node, pos) => {
     if (node.type.name !== 'codeBlock') return true
     if (codeNodes.length < DOCUMENT_CODE_BLOCK_LIMIT) codeNodes.push(node)
@@ -171,12 +177,13 @@ function renderedDecorations(doc: PMNode, settings: CodeHighlightSettings, previ
     if (markedAsFence) fencedOrigins.add(node)
     const result = highlight(node.textContent, node.attrs.language ?? '', node.attrs.indented && !markedAsFence ? 'indented' : 'fence')
     if (result.fallback) decorations.push(PMDecoration.node(pos, pos + node.nodeSize, fallbackAttributes(result.language)))
+    if (result.ranges.length) highlightedNodes.add(node)
     for (const token of result.ranges) {
       decorations.push(PMDecoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }))
     }
     return false
   })
-  return { ...settings, decorations: DecorationSet.create(doc, decorations), codeNodes, fencedOrigins }
+  return { ...settings, decorations: DecorationSet.create(doc, decorations), codeNodes, fencedOrigins, highlightedNodes }
 }
 
 export function updateRenderedHighlightSettings(editor: Editor, settings: CodeHighlightSettings) {

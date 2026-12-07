@@ -14,6 +14,7 @@ import { MarkdownComparison } from './MarkdownComparison'
 import { SettingsDialog } from './SettingsDialog'
 import { AboutDialog } from './AboutDialog'
 import { HelpDialog } from './HelpDialog'
+import { SampleDownloadPanel, useSampleDownload } from './SampleDownload'
 import { UpdateDialog } from './UpdateDialog'
 import { updateInterval, useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
 import { saveUpdateChoice } from '../lib/persistence'
@@ -43,9 +44,13 @@ interface MenuBarProps {
   editorMode?: EditorMode
   editorViewRef?: React.RefObject<EditorViewRef>
   openButtonRef?: React.RefObject<HTMLButtonElement>
+  lineNumbers?: boolean
+  onToggleLineNumbers?: () => void
 }
 
-export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, editorMode = 'wysiwyg' }) => {
+export const MenuBar: React.FC<MenuBarProps> = ({
+  editorViewRef, openButtonRef, editorMode = 'wysiwyg', lineNumbers = true, onToggleLineNumbers,
+}) => {
   const {
     currentDocument,
     config,
@@ -90,6 +95,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
     setComparison(captureComparison(doc))
   }
   const [helpOpen, setHelpOpen] = useState(false)
+  const samples = useSampleDownload()
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)
   const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, discoverUpdates)
   const [aboutOpen, setAboutOpen] = useState(false)
@@ -111,7 +117,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   const canEdit = !!currentDocument && editorMode !== 'preview'
   const menuIdentity = useRef({ key: '', generation: 0 })
   const modal = !!comparison || windowBusy || windowsOpen || helpOpen || aboutOpen || settingsOpen || !!updatesOpen || !!sqlTarget || !!pendingClose || !!pendingDiskReload
-  const identityKey = JSON.stringify([currentDocument?.id,currentDocument?.revision,editorMode,modal,config.syntaxHighlighting,theme])
+  const identityKey = JSON.stringify([currentDocument?.id,currentDocument?.revision,editorMode,modal,config.syntaxHighlighting,lineNumbers,theme])
   if (menuIdentity.current.key !== identityKey) menuIdentity.current = { key: identityKey, generation: menuIdentity.current.generation + 1 }
   const generation = menuIdentity.current.generation
   useEffect(() => {
@@ -376,6 +382,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   const handleZoomOut = () => { updateConfig({ [fontSizeKey]: Math.max(config[fontSizeKey] - 2, 10) }); setActiveMenu(null) }
   const handleActualSize = () => { updateConfig({ [fontSizeKey]: defaultTextSize }); setActiveMenu(null) }
   const handleAbout = () => { setAboutOpen(true); setActiveMenu(null) }
+  const handleLineNumbers = () => {
+    if (!canEdit || modal) return
+    onToggleLineNumbers?.()
+    setActiveMenu(null)
+    if (!nativeMac) editorViewRef?.current?.focus()
+  }
 
   const handleViewMode = (mode: EditorMode) => {
     if (currentDocument && !modal) {
@@ -551,8 +563,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
       export: () => { void handleExportHTML() }, quit: () => { void handleQuit() },
       undo: handleUndo, redo: handleRedo, find: () => handleFind(), replace: () => handleFind(true),
       updates: () => setUpdatesOpen(true), settings: () => setSettingsOpen(true), about: handleAbout, help: () => setHelpOpen(true),
+      'download-samples': () => { void samples.start() },
       source: () => handleViewMode('source'), markdown: () => handleViewMode('markdown'),
       preview: () => handleViewMode('preview'), wysiwyg: () => handleViewMode('wysiwyg'),
+      'line-numbers': handleLineNumbers,
       'compare-markdown': openComparison, 'import-sql': handleSqlImport,
       erd: () => editorViewRef?.current?.insertMarkdown(mermaidErdTemplate),
       dot: () => editorViewRef?.current?.insertMarkdown(dotTemplate), math: () => editorViewRef?.current?.insertMarkdown(mathTemplate),
@@ -582,9 +596,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   useEffect(() => {
     if (!isTauri()) return
     void invoke('sync_native_menu', { state: { generation, ready: true, hasDocument: !!currentDocument, modal,
-      viewMode: editorMode, highlighting: config.syntaxHighlighting, theme, title: currentDocument?.title || 'MarkWriter' } })
+      viewMode: editorMode, highlighting: config.syntaxHighlighting, lineNumbers, theme, title: currentDocument?.title || 'MarkWriter' } })
       .catch(error => useAppStore.getState().setError(String(error)))
-  }, [generation, currentDocument, modal, editorMode, config.syntaxHighlighting, theme])
+  }, [generation, currentDocument, modal, editorMode, config.syntaxHighlighting, lineNumbers, theme])
 
   const menuBar = (
     <div className={nativeMac ? 'native-menu-host' : 'menu-bar'}>
@@ -758,6 +772,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
             <div className="menu-separator" />
             <button className="menu-option" disabled={!currentDocument || modal} onClick={openComparison}>Compare with Saved Markdown…</button>
             <div className="menu-separator" />
+            <button className="menu-option" role="menuitemcheckbox" aria-checked={lineNumbers}
+              disabled={!canEdit || modal || !onToggleLineNumbers} onClick={handleLineNumbers}>
+              <span>Line Numbers</span><span aria-hidden="true">{lineNumbers ? '✓' : ''}</span>
+            </button>
             <button className="menu-option" role="menuitemcheckbox" aria-checked={config.syntaxHighlighting}
               onClick={() => { updateConfig({ syntaxHighlighting: !config.syntaxHighlighting }); setActiveMenu(null) }}>
               <span>Syntax highlighting</span><span aria-hidden="true">{config.syntaxHighlighting ? '✓' : ''}</span>
@@ -818,6 +836,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
         {activeMenu === 'help' && (
           <div className="menu-dropdown">
             <button className="menu-option" onClick={() => { closeMenus(); setHelpOpen(true) }}>User Guide</button>
+            <button className="menu-option" onClick={() => { closeMenus(); void samples.start() }}>Download Sample Files…</button>
             <button className="menu-option" onClick={() => { closeMenus(); setUpdatesOpen(true) }}>Check for Updates…</button>
             <button className="menu-option" onClick={handleAbout}>
               <span>About MarkWriter</span>
@@ -859,6 +878,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   return (
     <>
       {menuBar}
+      {samples.status && <SampleDownloadPanel status={samples.status} cancel={() => void samples.cancel()} dismiss={samples.dismiss} />}
       <div ref={updateNoticeRef} className={notice ? 'update-notice' : undefined}>
         <span role="status">{notice && 'MarkWriter ' + notice.version + ' is available.'}</span>
         {notice && <>

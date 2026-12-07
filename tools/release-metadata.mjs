@@ -147,6 +147,68 @@ async function collectSampleHelpReceipt(source) {
  return {path, sha256: sha(bytes), archiveSha256}
 }
 
+async function collectSampleDownloadReceipt(source, executableSha256, packageSha256) {
+ const macOS = process.platform === 'darwin'
+ const path = `${macOS ? 'editor-export/' : ''}sample-download.json`
+ const results = join(root, 'package-acceptance-results')
+ const bytes = await readFile(join(results, path))
+ const receipt = JSON.parse(bytes)
+ const name = `MarkWriter-${version}-samples.zip`
+ const archiveSha256 = sha(await readFile(join(results, 'sample-pack', name)))
+ for (const [field, value] of Object.entries({ passed: true, source, version, executableSha256, archiveSha256, savedSha256: archiveSha256 })) {
+  assert.equal(receipt[field], value, `Installed sample download: ${field}`)
+ }
+ if (macOS) assert.equal(receipt.packageSha256, packageSha256)
+ else {
+  assert.equal(receipt.platform, process.platform)
+  assert.equal(receipt.arch, process.arch)
+ }
+ assert.deepEqual(receipt.cases, [
+  'chooser-dismissed', 'changed-destination', 'checksum-failure-preserved-existing', 'cancelled-preserved-existing',
+  'unavailable', 'truncated', 'oversized', 'invalid-zip', 'disconnect', 'timeout', ...(macOS ? ['offline-sandbox'] : []),
+ ])
+ const requests = await json('package-acceptance-results/staged-sample-requests.json')
+ const route = `/rheiger/markWriter/releases/download/v${version}/`
+ assert.ok(requests.every(request => [route + name, route + 'SHA256SUMS'].includes(request.path)))
+ assert.deepEqual(requests.filter(request => request.scenario === 'valid').map(request => request.path), [route + 'SHA256SUMS', route + name])
+ return { path, sha256: sha(bytes), archiveSha256 }
+}
+
+async function collectEditorLineNumbersReceipt(source, executableSha256, packageSha256) {
+ const macOS = process.platform === 'darwin'
+ const path = `${macOS ? 'editor-export/' : ''}editor-line-numbers.json`
+ const bytes = await readFile(join(root, 'package-acceptance-results', path))
+ const receipt = JSON.parse(bytes)
+ const input = await readFile(join(root, 'tools/fixtures/editor-gutters/source.md'), 'utf8')
+ const fixtureSha256 = sha(input)
+ const crlfSha256 = sha(input.replace(/\n$/, '').replaceAll('\n', '\r\n'))
+ assert.equal(receipt.passed, true, 'Installed editor line numbers qualification required')
+ assert.equal(receipt.source, source)
+ assert.equal(receipt.executableSha256, executableSha256)
+ assert.equal(receipt.fixtureSha256, fixtureSha256)
+ if (macOS) {
+  assert.equal(receipt.packageSha256, packageSha256)
+  assert.equal(receipt.crlfSha256, crlfSha256)
+ } else {
+  assert.equal(receipt.platform, process.platform)
+  assert.equal(receipt.arch, process.arch)
+  const observations = receipt.observations
+  for (const phase of ['splitRawOnly', 'toggleOff', 'toggleAcrossModes']) assert.equal(observations[phase], true, phase)
+  for (const phase of ['sourceStartsOn', 'crlfWithoutFinalNewline']) {
+   assert.deepEqual(observations[phase].numbers.slice(0, 5), ['1', '2', '3', '4', '5'], phase)
+   assert.equal(observations[phase].align, 'right', phase)
+  }
+  assert.ok(observations.wrappingKeepsOneNumber.wrapped > observations.wrappingKeepsOneNumber.unit * 1.5)
+  assert.deepEqual(observations.snippetLocalInLight.snippet, ['1', '2'])
+  assert.ok(observations.diagramGapInDark.source.includes('19'))
+  assert.ok([14, 15, 16, 17].every(line => !observations.diagramGapInDark.source.includes(String(line))))
+  assert.deepEqual(observations.unchangedFiles, {
+   lfSha256: fixtureSha256, crlfSha256, lfSavedSha256: fixtureSha256, crlfSavedSha256: crlfSha256,
+  })
+ }
+ return { path, sha256: sha(bytes), fixtureSha256 }
+}
+
 async function collectMixedFenceReceipt(source, executableSha256, packageSha256) {
  const releaseResults = 'package-acceptance-results'
  const prefix = process.platform === 'darwin' ? 'editor-export/' : ''
@@ -163,7 +225,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && /^2\.(30|31)\./.test(version)) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && /^2\.(30|31|32)\./.test(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -173,10 +235,14 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (/^2\.(30|31)\./.test(version)) {
-   const baseline = version.startsWith('2.31.') ? {
+  if (/^2\.(30|31|32)\./.test(version)) {
+   const baseline = version.startsWith('2.32.') ? {
     version: rollbackBaseline.version,
     ...rollbackBaseline.packages['macos-arm64'],
+   } : version.startsWith('2.31.') ? {
+    version: '2.30.2',
+    packageSha256: 'eebe8594f0b7a2412feeef8ffd3e09e378e5bda3a1dbcc6580fb209495762e0b',
+    executableSha256: 'ed43cc3d063b4f003768d5e5ac747603b84ed5e85e7aacf16575febb2cf1650e',
    } : {
     version: '2.29.3',
     packageSha256: '70d8a4808f2160b41bf1f67eb6ce7c47a1fed93146c93afe47437d16099a0ed1',
@@ -300,10 +366,14 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30|31)\./.test(version)) {
+ if (/^2\.(29|30|31|32)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (version.startsWith('2.31.')) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (/^2\.(31|32)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (version.startsWith('2.32.')) {
+  acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
+  acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
+ }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
  const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source,buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:packageSha256},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}
  await writeFile(join(assets,`${platform}.manifest.json`),JSON.stringify(manifest,null,2)+'\n')
@@ -379,6 +449,9 @@ if(args.includes('--aggregate')){
   assert.equal(receipt?.path, path, 'Installed sample walkthrough required')
   assert.match(receipt.sha256, /^[a-f0-9]{64}$/)
   assert.equal(receipt.archiveSha256, samples.sha256, 'Installed walkthrough must use the staged archive bytes')
+  if (version.startsWith('2.32.')) {
+   assert.equal(manifest.acceptance.sampleDownload.archiveSha256, samples.sha256, 'Native download must use the staged archive bytes')
+  }
  }
  await writeFile(join(assets,'release-manifest.json'),JSON.stringify({schemaVersion:1,version,source:process.env.GITHUB_SHA,prerelease:releasePolicy.prerelease,makeLatest:releasePolicy.makeLatest,platforms:manifests,shellPreviews,samples},null,2)+'\n')
  const sums=[];for(const name of (await readdir(assets)).filter(n=>n!=='SHA256SUMS').sort())sums.push(`${sha(await readFile(join(assets,name)))}  ${name}`)
