@@ -14,6 +14,7 @@ import { MarkdownComparison } from './MarkdownComparison'
 import { SettingsDialog } from './SettingsDialog'
 import { AboutDialog } from './AboutDialog'
 import { HelpDialog } from './HelpDialog'
+import { SampleDownloadPanel, useSampleDownload } from './SampleDownload'
 import { UpdateDialog } from './UpdateDialog'
 import { updateInterval, useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
 import { saveUpdateChoice } from '../lib/persistence'
@@ -90,6 +91,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
     setComparison(captureComparison(doc))
   }
   const [helpOpen, setHelpOpen] = useState(false)
+  const samples = useSampleDownload()
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)
   const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, discoverUpdates)
   const [aboutOpen, setAboutOpen] = useState(false)
@@ -551,6 +553,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
       export: () => { void handleExportHTML() }, quit: () => { void handleQuit() },
       undo: handleUndo, redo: handleRedo, find: () => handleFind(), replace: () => handleFind(true),
       updates: () => setUpdatesOpen(true), settings: () => setSettingsOpen(true), about: handleAbout, help: () => setHelpOpen(true),
+      'download-samples': () => { void samples.start() },
       source: () => handleViewMode('source'), markdown: () => handleViewMode('markdown'),
       preview: () => handleViewMode('preview'), wysiwyg: () => handleViewMode('wysiwyg'),
       'compare-markdown': openComparison, 'import-sql': handleSqlImport,
@@ -818,6 +821,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
         {activeMenu === 'help' && (
           <div className="menu-dropdown">
             <button className="menu-option" onClick={() => { closeMenus(); setHelpOpen(true) }}>User Guide</button>
+            <button className="menu-option" onClick={() => { closeMenus(); void samples.start() }}>Download Sample Files…</button>
             <button className="menu-option" onClick={() => { closeMenus(); setUpdatesOpen(true) }}>Check for Updates…</button>
             <button className="menu-option" onClick={handleAbout}>
               <span>About MarkWriter</span>
@@ -859,6 +863,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({ editorViewRef, openButtonRef, 
   return (
     <>
       {menuBar}
+      {samples.status && <SampleDownloadPanel status={samples.status} cancel={() => void samples.cancel()} dismiss={samples.dismiss} />}
       <div ref={updateNoticeRef} className={notice ? 'update-notice' : undefined}>
         <span role="status">{notice && 'MarkWriter ' + notice.version + ' is available.'}</span>
         {notice && <>

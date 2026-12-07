@@ -165,7 +165,7 @@ fn apply_menu_state(app: &tauri::AppHandle, state: MenuState) -> Result<(), Stri
                 Some(has_document && !state.modal)
             }
             "new" | "new-window" | "close-window" | "window-list" | "open" | "settings"
-            | "about" | "help" | "updates" | "highlighting" | "theme-system" | "theme-light"
+            | "about" | "help" | "download-samples" | "updates" | "highlighting" | "theme-system" | "theme-light"
             | "theme-dark" => Some(!state.modal),
             _ => None,
         };
@@ -295,6 +295,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         .build()?;
     let help = SubmenuBuilder::new(app, "Help")
         .item(&item("help", "User Guide", None)?)
+        .item(&item("download-samples", "Download Sample Files…", None)?)
         .build()?;
     app.set_menu(
         MenuBuilder::new(app)

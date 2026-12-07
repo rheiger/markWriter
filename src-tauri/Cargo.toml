@@ -29,9 +29,10 @@ serde_json = "1"
 # Utilities
 uuid = { version = "1.6", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots"] }
 tempfile = "3"
 sha2 = "0.10.9"
+crc32fast = "1"
 
 [dev-dependencies]
 ring = "0.17"

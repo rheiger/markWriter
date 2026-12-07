@@ -11,6 +11,7 @@ mod window_service;
 mod native_menu;
 mod os_open;
 mod update_policy;
+mod sample_download;
 #[cfg(test)]
 mod update_trust;
 mod sql_import;
@@ -335,6 +336,7 @@ fn main() {
         .manage(window_service::WindowService::default())
         .manage(window_preferences::PreferenceState::default())
         .manage(sql_import::SqlPicker::default())
+        .manage(sample_download::DownloadState::default())
         .manage(settings_profile::SettingsProfilePicker::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -342,7 +344,8 @@ fn main() {
             native_menu::sync_native_menu,
             update_policy::check_updates,
             update_policy::open_update_link,
-            update_policy::open_sample_documents,
+            sample_download::download_sample_files,
+            sample_download::cancel_sample_download,
             window_service::take_os_open,
             sql_import::pick_sql_source,
             settings_profile::import_settings_profile,
