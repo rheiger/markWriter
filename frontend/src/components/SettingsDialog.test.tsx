@@ -44,6 +44,31 @@ it('storage failure leaves current preferences intact and dialog retryable', asy
   await waitFor(() => expect(useAppStore.getState().config.theme).toBe('dark'))
 })
 
+it('publishes the line-number default after a successful Apply and leaves it intact on Cancel', async () => {
+  const close = vi.fn()
+  const { unmount } = render(<SettingsDialog onClose={close} />)
+  const checkbox = () => screen.getByRole('checkbox', { name: 'Show line numbers by default' })
+  expect(checkbox()).toBeChecked()
+  fireEvent.click(checkbox())
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(invoke).not.toHaveBeenCalled()
+  expect(useAppStore.getState().config.defaultLineNumbers).toBe(true)
+  unmount()
+
+  const stored = Promise.withResolvers<null>()
+  vi.mocked(invoke).mockReturnValueOnce(stored.promise)
+  render(<SettingsDialog onClose={close} />)
+  fireEvent.click(checkbox())
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('save_preferences', expect.objectContaining({
+    value: { version: 1, config: { ...defaultConfig, defaultLineNumbers: false } },
+  })))
+  expect(useAppStore.getState().config.defaultLineNumbers).toBe(true)
+  await act(async () => { stored.resolve(null); await stored.promise })
+  expect(useAppStore.getState().config.defaultLineNumbers).toBe(false)
+  expect(close).toHaveBeenCalledTimes(2)
+})
+
 it('applies unlabeled detection independently and keeps Reset and Cancel inside the draft', async () => {
   useAppStore.setState({ config: { ...defaultConfig, syntaxHighlighting: false } })
   const label = 'Detect language in unlabeled code fences'

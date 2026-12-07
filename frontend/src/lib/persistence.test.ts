@@ -243,10 +243,13 @@ it('accepts the newest cross-window preferences without echoing another windowâ€
   try {
     await vi.waitFor(() => expect(commit).toBeDefined())
     commit!({ id: 1, event: 'preferences-committed', payload: { version: 1, generation: 101,
-      config: { ...defaultConfig, defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false } } })
+      config: { ...defaultConfig, defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false, defaultLineNumbers: false } } })
     commit!({ id: 2, event: 'preferences-committed', payload: { version: 1, generation: 100, config: defaultConfig } })
     await flushPreferences()
-    expect(useAppStore.getState().config).toMatchObject({ defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false })
+    expect(useAppStore.getState().config).toMatchObject({
+      defaultEditorMode: 'markdown', backupGenerations: 4, detectUnlabeledCodeFences: false, defaultLineNumbers: false,
+    })
+    expect(useAppStore.getState().currentDocument).toBe(draft)
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'save_preferences')).toBe(false)
   } finally {
     stop()

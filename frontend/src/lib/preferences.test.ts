@@ -14,6 +14,13 @@ describe('preferences schema', () => {
     expect(parsePreferences({ config: { detectUnlabeledCodeFences: false } }).detectUnlabeledCodeFences).toBe(false)
     expect(() => parsePreferences({ config: { detectUnlabeledCodeFences: 'false' } })).toThrow(/detectUnlabeledCodeFences/)
   })
+  it('defaults line numbers on for new and older profiles and validates an existing value', () => {
+    expect(defaultConfig.defaultLineNumbers).toBe(true)
+    expect(parsePreferences({ version: 0 }).defaultLineNumbers).toBe(true)
+    expect(parsePreferences({ version: 1, config: { theme: 'dark' } }).defaultLineNumbers).toBe(true)
+    expect(parsePreferences({ version: 1, config: { defaultLineNumbers: false } }).defaultLineNumbers).toBe(false)
+    expect(() => parsePreferences({ version: 1, config: { defaultLineNumbers: 'false' } })).toThrow('defaultLineNumbers')
+  })
   it('migrates missing fields and the legacy single font size', () => {
     expect(parsePreferences({ fontSize: 18, autoSave: true })).toMatchObject({ fontSize: 18, renderedFontSize: 20, restoreSession: true })
     expect(parsePreferences({ version: 1, config: { theme: 'dark' } })).toEqual({ ...defaultConfig, theme: 'dark' })
