@@ -5,7 +5,7 @@ import taskLists from 'markdown-it-task-lists'
 import TurndownService from 'turndown'
 // @ts-expect-error plugin has no bundled declarations
 import { gfm } from 'turndown-plugin-gfm'
-import { mapTokenPositions, mapTokens, type MapOwner, type PreviewMap } from './sourceMap'
+import { mapTokenPositions, mapTokens, type MapOwner, type PreviewMap, type TextSegment } from './sourceMap'
 import { createCodeHighlighter, highlightedHtml, SQL_FALLBACK_NOTICE, TOML_FALLBACK_NOTICE } from './codeHighlight'
 
 const markdown = new MarkdownIt({ html: false, linkify: true })
@@ -71,6 +71,10 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
   const inline = inlines[leaf]
   if (!inline || inlines.length !== leafCount) return undefined
   const { segments } = mapTokenPositions(source, tokens, text => markdown.utils.unescapeAll(text))
+  return mappedInlinePositions(source, inline, segments, renderedText)
+}
+
+function mappedInlinePositions(source: string, inline: MarkdownToken, segments: TextSegment[], renderedText: string) {
   const positions: { from: number; to: number }[] = []
   const collapsedSpaces: { first: number; last: number; from: number }[] = []
   const whitespace = /[ \t\r\n\f]+/y
@@ -127,6 +131,70 @@ export function wysiwygInlinePositions(source: string, leaf: number, leafCount: 
     for (let i = 0; i < trailing.length; i++) positions.push({ from: end + i, to: end + i + 1 })
   }
   return { positions, collapsedSpaces }
+}
+
+interface WysiwygLineSource {
+  kind: string
+  line: number
+  code?: string
+  fence?: boolean
+  continuation?: (text: string) => { offset: number; line: number }[] | undefined
+}
+
+// Use the same parser line ranges and exact character projection that protect
+// rendered edits. The editor can omit a physical line when parsing collapses
+// its break. No serialized editor state or text search determines its origin.
+export function wysiwygLineSources(source: string): WysiwygLineSource[] {
+  const tokens = markdown.parse(source, {})
+  const starts = [0]
+  for (const newline of source.matchAll(/\r\n?|\n/g)) starts.push(newline.index + newline[0].length)
+  let segments: TextSegment[] | undefined
+  const result: WysiwygLineSource[] = []
+  for (const [index, token] of tokens.entries()) {
+    if (!token.map) continue
+    const [start, end] = token.map
+    const line = start + 1
+    switch (token.type) {
+      case 'paragraph_open':
+      case 'heading_open': {
+        const block: WysiwygLineSource = { kind: token.type === 'paragraph_open' ? 'paragraph' : 'heading', line }
+        if (end > start + 1 && tokens[index + 1]?.type === 'inline') {
+          const inline = tokens[index + 1]
+          block.continuation = text => {
+            segments ??= mapTokenPositions(source, tokens, value => markdown.utils.unescapeAll(value)).segments
+            const positions = mappedInlinePositions(source, inline, segments, text)?.positions
+            if (!positions) return undefined
+            const lines = []
+            let current = start
+            for (const [offset, position] of positions.entries()) {
+              if (position.from < (starts[current + 1] ?? Infinity)) continue
+              while (position.from >= (starts[current + 1] ?? Infinity)) current++
+              lines.push({ offset, line: current + 1 })
+            }
+            return lines
+          }
+        }
+        result.push(block)
+        break
+      }
+      case 'tr_open':
+        result.push({ kind: 'tableRow', line })
+        break
+      case 'hr':
+        result.push({ kind: 'horizontalRule', line })
+        break
+      case 'code_block':
+        result.push({ kind: 'codeBlock', line, code: withoutLastNewline(token.content) })
+        break
+      case 'fence': {
+        const info = token.info.trim()
+        const kind = info === 'graphviz' ? 'dot' : opaqueFences.has(info) || info === 'mermaid' ? info : 'codeBlock'
+        result.push(kind === 'codeBlock' ? { kind, line, code: withoutLastNewline(token.content), fence: true } : { kind, line })
+        break
+      }
+    }
+  }
+  return result
 }
 
 function enclosingContainer(tokens: MarkdownToken[], index: number) {

@@ -15,6 +15,7 @@ pub struct MenuState {
     pub modal: bool,
     pub view_mode: String,
     pub highlighting: bool,
+    pub line_numbers: bool,
     pub theme: String,
     pub title: Option<String>,
 }
@@ -29,7 +30,7 @@ struct Command {
 
 #[cfg(target_os = "macos")]
 pub fn emit(app: &tauri::AppHandle, action: &str) {
-    if ["source", "markdown", "preview", "wysiwyg"].contains(&action) {
+    if ["source", "markdown", "preview", "wysiwyg", "line-numbers"].contains(&action) {
         // The platform toggles a check item on click. Keep the current view
         // checked until the frontend accepts the request and reports its state.
         refresh_focused(app);
@@ -96,6 +97,7 @@ fn sync_window_state(window: &tauri::WebviewWindow, state: MenuState) -> Result<
                 || old.modal != state.modal
                 || old.view_mode != state.view_mode
                 || old.highlighting != state.highlighting
+                || old.line_numbers != state.line_numbers
                 || old.theme != state.theme
         });
         (title_changed, menu_changed)
@@ -159,7 +161,7 @@ fn apply_menu_state(app: &tauri::AppHandle, state: MenuState) -> Result<(), Stri
         let id = item.id().as_ref();
         let enabled = match id {
             "undo" | "redo" => Some(state.ready && (state.modal || editing)),
-            "find" | "replace" | "erd" | "dot" | "import-sql" | "math" => Some(editing),
+            "find" | "replace" | "erd" | "dot" | "import-sql" | "math" | "line-numbers" => Some(editing),
             "save" | "save-as" | "save-all" | "close-tab" | "export" | "source" | "markdown"
             | "preview" | "wysiwyg" | "compare-markdown" | "zoom-in" | "zoom-out" | "actual-size" => {
                 Some(has_document && !state.modal)
@@ -174,6 +176,7 @@ fn apply_menu_state(app: &tauri::AppHandle, state: MenuState) -> Result<(), Stri
                 Some(has_document && id == state.view_mode)
             }
             "highlighting" => Some(state.highlighting),
+            "line-numbers" => Some(state.line_numbers),
             "theme-system" => Some(state.theme == "system"),
             "theme-light" => Some(state.theme == "light"),
             "theme-dark" => Some(state.theme == "dark"),
@@ -279,6 +282,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         .separator()
         .item(&item("compare-markdown", "Compare with Saved Markdown…", None)?)
         .separator()
+        .item(&check("line-numbers", "Line Numbers")?)
         .item(&check("highlighting", "Syntax highlighting")?)
         .item(&theme)
         .separator()
