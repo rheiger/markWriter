@@ -36,6 +36,7 @@ function mockGeometry() {
   const bounds = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.classList.contains('standalone-preview')) return new DOMRect(0, 0, 600, 1000)
+    if (this.matches('.standalone-preview img')) return new DOMRect(0, box(this).top + lineHeight - 5, 1, 1)
     return this.closest('.standalone-preview') ? box(this) : bounds.call(this)
   })
   vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
@@ -53,6 +54,7 @@ function mockGeometry() {
     const text = node.textContent ?? ''
     if (text.startsWith('This intentionally') && this.startOffset > 200) row = 2
     if (text.startsWith('This soft Markdown')) row = softBreakSharesRow ? 2 : 3
+    if (text.startsWith('Text after image.')) row = softBreakSharesRow ? 0 : 1
     const rect = new DOMRect(0, box(parent).top + row * lineHeight, 8, lineHeight)
     return Object.assign([rect], { item: (i: number) => i === 0 ? rect : null })
   })
@@ -155,6 +157,28 @@ it.each([
   await waitFor(() => expect(view.container.querySelector('.cm-lineNumbers')).toBeVisible())
   expect(preview.parentElement?.querySelector('.rendered-line-numbers')).toBeNull()
   expect(documentState().currentDocument).toMatchObject({ content: source, revision: 1, isDirty: false })
+})
+
+it('keeps the dashed image row and numbers the next source line only when it wraps separately', async () => {
+  const geometry = mockGeometry()
+  open('image', '![dot](small.png)\nText after image.\n\nAfter the paragraph.')
+  const ref = createRef<EditorViewRef>()
+  const view = render(<EditorView ref={ref} />)
+  act(() => ref.current!.setMode('preview'))
+
+  await waitFor(() => expect(labels(view.container)).toEqual([['1', 'block'], ['4', 'source']]))
+  geometry.reflow()
+  await waitFor(() => expect(labels(view.container)).toEqual([['1', 'block'], ['2', 'source'], ['4', 'source']]))
+})
+
+it('shows the exact continuation number when the preceding source line renders nothing visible', async () => {
+  mockGeometry()
+  open('empty-inline', '[]()\nVisible text.')
+  const ref = createRef<EditorViewRef>()
+  const view = render(<EditorView ref={ref} />)
+  act(() => ref.current!.setMode('preview'))
+
+  await waitFor(() => expect(labels(view.container)).toEqual([['2', 'source']]))
 })
 
 it('drops inactive and superseded diagram completions during tab and view changes', async () => {

@@ -6,11 +6,12 @@ type Marker = {
   kind: 'source' | 'snippet' | 'block'
   element: HTMLElement
   point?: TextPoint
-  previous?: TextPoint
+  previous?: TextPoint | HTMLElement
 }
 
 const textBlocks = new Set(['paragraph_open', 'heading_open'])
 const blockFallbacks = new Set([...textBlocks, 'list_item_open', 'tr_open', 'hr'])
+const inlineGlyph = /[^ \t\r\n\f]/
 
 function lineAt(starts: number[], offset: number): number {
   let left = 0, right = starts.length
@@ -43,6 +44,19 @@ function literalMarkers(element: HTMLElement, line: number, kind: Marker['kind']
   return markers
 }
 
+function firstInlinePoint(element: HTMLElement): TextPoint | HTMLElement | undefined {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const visible = node instanceof HTMLElement ? node.matches('img, input, br')
+        : node instanceof Text && inlineGlyph.test(node.data)
+      return visible ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    },
+  })
+  const node = walker.nextNode()
+  if (node instanceof HTMLElement) return node
+  if (node instanceof Text) return { node, offset: node.data.search(inlineGlyph) }
+}
+
 function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
   const blocks = new Map<number, HTMLElement>()
   const parts = new Map<number, HTMLElement[]>()
@@ -62,7 +76,7 @@ function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
   const markers = new Map<number, Marker>()
   const fallbacks = new Map<number, Marker>()
   const fenceLines = new Set<number>()
-  const addText = (block: SourceBlock) => {
+  const addText = (block: SourceBlock, firstLine: number) => {
     let prior: { line: number; point: TextPoint } | undefined
     for (const element of parts.get(block.id) ?? []) {
       const segment = map.segments[Number(element.dataset.mwText)]
@@ -73,12 +87,26 @@ function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
         let end = start + 1
         while (end < segment.starts.length && segment.starts[end] < (map.lineStarts[line] ?? Infinity)) end++
         const text = segment.text.slice(start, end)
-        const first = text.search(/[^ \t\r\n\f]/)
+        const first = text.search(inlineGlyph)
         if (first >= 0) {
-          if (!markers.has(line)) markers.set(line, {
-            element, number: line, kind: 'source', point: { node, offset: start + first },
-            previous: prior && prior.line < line ? prior.point : undefined,
-          })
+          if (!markers.has(line)) {
+            let previous: Marker['previous']
+            if (prior && prior.line < line) previous = prior.point
+            // An image or other unmapped inline can own the dashed first row.
+            // Use its layout to tell when a following source line shares that row.
+            else if (!prior && line > firstLine && !markers.has(firstLine)) {
+              const fallback = fallbacks.get(firstLine)
+              if (fallback) {
+                previous = firstInlinePoint(fallback.element)
+                if (previous && !(previous instanceof HTMLElement) && previous.node === node && previous.offset === start + first) {
+                  // The block starts with invisible markup, so its first glyph already owns this exact source line.
+                  fallbacks.delete(firstLine)
+                  previous = undefined
+                }
+              }
+            }
+            markers.set(line, { element, number: line, kind: 'source', point: { node, offset: start + first }, previous })
+          }
           const last = text.replace(/[ \t\r\n\f]+$/, '').length - 1
           prior = { line, point: { node, offset: start + last } }
         }
@@ -90,7 +118,8 @@ function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
   for (const block of map.blocks) {
     const element = blocks.get(block.id)
     const line = lineAt(map.lineStarts, block.from)
-    if (textBlocks.has(block.kind)) addText(block)
+    if (element && blockFallbacks.has(block.kind)) fallbacks.set(line, { number: line, kind: 'block', element })
+    if (textBlocks.has(block.kind)) addText(block, line)
     if (!element) continue
     if (block.kind === 'fence' || block.kind === 'code_block') {
       fenceLines.add(line)
@@ -104,8 +133,6 @@ function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
       const rows = literalMarkers(code, start, kind)
       if (rows.length) rows.forEach((marker, row) => markers.set(start + row, marker))
       else markers.set(line, { number: line, kind: 'block', element: code.closest('pre') ?? code })
-    } else if (blockFallbacks.has(block.kind)) {
-      fallbacks.set(line, { number: line, kind: 'block', element })
     }
   }
   for (const [line, marker] of fallbacks) {
@@ -170,10 +197,17 @@ export function observePreviewLineNumbers(
       const marker = markers[index]
       const y = yAt(marker)
       if (y > viewport.bottom + margin) break
-      const prior = marker.previous && glyphRect(range, marker.previous)
-      // An HTML soft break can collapse inside a visual row, including the
-      // last wrapped row of a preceding physical line.
-      if (prior && y >= prior.top && y <= prior.bottom) continue
+      const previous = marker.previous
+      // Inline atoms may be much shorter than the glyphs on their row.
+      if (previous instanceof HTMLElement) {
+        const prior = previous.getBoundingClientRect()
+        const glyph = marker.point && glyphRect(range, marker.point)
+        if (prior.height && glyph && prior.top < glyph.bottom && glyph.top < prior.bottom) continue
+      } else if (previous) {
+        const prior = glyphRect(range, previous)
+        // A soft break can collapse inside the last wrapped row of a preceding physical line.
+        if (prior && y >= prior.top && y <= prior.bottom) continue
+      }
       const label = document.createElement('span')
       label.className = `rendered-line-number rendered-line-number-${marker.kind}`
       label.style.top = `${y - origin}px`
