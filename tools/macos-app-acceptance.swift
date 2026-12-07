@@ -602,7 +602,10 @@ private final class MacOSAppDriver {
         }
     }
 
-    private func keyboard(_ code: Int, flags: CGEventFlags = [], text: String? = nil) throws {
+    private func keyboard(_ code: Int, flags: CGEventFlags = [], text: String? = nil, throughWindowServer: Bool = false) throws {
+        if throughWindowServer {
+            try macOSAppRequire(ownsForeground && process.isRunning, "The verified app must own foreground keyboard input")
+        }
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) else {
                 throw MacOSAppAcceptanceError("Could not create targeted keyboard event")
@@ -612,7 +615,8 @@ private final class MacOSAppDriver {
                 let ascii = Array(text.utf16)
                 ascii.withUnsafeBufferPointer { event.keyboardSetUnicodeString(stringLength: ascii.count, unicodeString: $0.baseAddress) }
             }
-            event.postToPid(process.processIdentifier)
+            if throughWindowServer { event.post(tap: .cghidEventTap) }
+            else { event.postToPid(process.processIdentifier) }
         }
     }
 
@@ -765,14 +769,18 @@ private final class MacOSAppDriver {
         }
         let controls = try wait("native sample folder chooser") { self.sampleFolderControls() }
         if let directory {
-            try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift])
+            try keyboard(kVK_ANSI_G, flags: [.maskCommand, .maskShift], throughWindowServer: true)
             let path = try wait("native sample folder path field") {
                 self.windows.flatMap { MacOSAppAX.elements($0) }.first {
                     MacOSAppAX.string($0, kAXIdentifierAttribute) == "PathTextField"
                 }
             }
-            try fill(path, directory.path)
-            try keyboard(kVK_Return)
+            let status = AXUIElementSetAttributeValue(path, kAXValueAttribute as CFString, directory.path as CFString)
+            try macOSAppRequire(status == .success, "Could not set native chooser path (AX status \(status.rawValue))")
+            _ = try wait("native chooser shows the complete path") {
+                MacOSAppAX.string(path, kAXValueAttribute) == directory.path ? true : nil
+            }
+            try keyboard(kVK_Return, throughWindowServer: true)
             let destination = try wait("native sample chooser points to \(directory.lastPathComponent)") {
                 guard let controls = self.sampleFolderControls() else { return nil as (panel: AXUIElement, choose: AXUIElement, cancel: AXUIElement)? }
                 let nodes = MacOSAppAX.elements(controls.panel)
@@ -780,8 +788,10 @@ private final class MacOSAppDriver {
                     MacOSAppAX.string($0, kAXIdentifierAttribute) == "PathTextField"
                 }
                 let atDestination = nodes.contains {
-                    MacOSAppAX.role($0) == "AXPopUpButton" &&
-                        MacOSAppAX.text($0).contains(directory.lastPathComponent)
+                    guard MacOSAppAX.role($0) == "AXPopUpButton" else { return false }
+                    let labels = MacOSAppAX.text($0)
+                    let isLocation = MacOSAppAX.string($0, kAXIdentifierAttribute) == "where popup" || labels.contains("Where:")
+                    return isLocation && labels.contains(directory.lastPathComponent)
                 }
                 return !visiting && atDestination ? controls : nil
             }
