@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.33.1
+
+- Keep WYSIWYG editing active when the first character is typed into a newly formatted heading, list, or code block. [#295](https://github.com/rheiger/markWriter/issues/295)
+
+[Release notes](docs/releases/2.33.1.md) · [Installation, restoration and rollback](docs/install-2.33.1.md)
+
 ## 2.32.3
 
 - Download the current release’s verified sample ZIP directly from native Help. [#267](https://github.com/rheiger/markWriter/issues/267)

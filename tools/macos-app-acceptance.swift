@@ -1848,11 +1848,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3", "2.30.2", "2.31.9"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2", "2.31.9", "2.32.3"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
     let baselineSupportsDetection = baselineVersion != "2.28.3"
-    let saveDuringRollback = ["2.30.2", "2.31.9"].contains(baselineVersion)
+    let saveDuringRollback = ["2.30.2", "2.31.9", "2.32.3"].contains(baselineVersion)
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)

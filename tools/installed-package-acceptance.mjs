@@ -1,3 +1,4 @@
+import { includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
 import { createInstalledBackupExercise, includesBackupQualification } from './backup-acceptance.mjs'
 import { verifyUpdateCheck } from './update-check-acceptance.mjs'
@@ -38,7 +39,7 @@ assert.ok(profile && resolve(profile)===profile,'Explicit isolated production pr
 await mkdir(diagnostics,{recursive:true}); await mkdir(profile,{recursive:true})
 const binary=process.env.MARKWRITER_BINARY; assert.ok(binary,'Installed binary path required')
 const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
-const nativeSamples = !rollbackPhase && version.startsWith('2.32.')
+const nativeSamples = !rollbackPhase && includesNativeSampleDownload(version)
 const delivery = nativeSamples && await openStagedSampleDelivery(version,
  join(artifacts, 'sample-pack', `MarkWriter-${version}-samples.zip`), join(artifacts, 'sample-pack', 'SHA256SUMS'))
 const source='# Installed package\n\nA paragraph with **same** and a [link](https://example.invalid).\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph {rankdir=LR; a [label=" a ",shape=box]; a -> b}\n```\n\n~~~~graphviz\ndigraph { offline -> ready }\n~~~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n'
@@ -139,6 +140,52 @@ async function closeCurrentDocument(){
  const id=await run('return document.querySelector("[data-active=true]")?.getAttribute("data-document-id")')
  await menu('File','Close Tab')
  await wait(()=>run('return document.querySelector("[data-active=true]")?.getAttribute("data-document-id")!==arguments[0]',id),'view-only code tab closes cleanly')
+}
+async function verifyNewRenderedBlockInput() {
+ const initial = '# Sample title\n\n'
+ const scenarios = [
+  { name: 'Heading 2', dropdown: true, selector: 'h2', markdown: '## Ok' },
+  { name: 'Numbered List', selector: 'ol li', markdown: '1.  Ok' },
+  { name: 'Bullet List', selector: 'ul li', markdown: '-   Ok' },
+  { name: 'Code Block', dropdown: true, selector: 'pre code', markdown: '```\nOk\n```' },
+ ]
+ for (const [index, scenario] of scenarios.entries()) {
+  const title = `new-rendered-block-${index + 1}.md`
+  const path = join(fixture, title)
+  await writeFile(path, initial)
+  await openDocument(path, title)
+  await mode(false)
+  assert.equal(await run(`
+    const editor = document.querySelector('[data-active=true] .tiptap');
+    const title = editor.querySelector('h1')?.firstChild;
+    if (title?.nodeValue !== 'Sample title') return false;
+    editor.focus();
+    getSelection().collapse(title, title.length);
+    return true;`), true)
+  await typeNativeKey('\uE007')
+  await wait(() => run(`return !!document.querySelector('[data-active=true] .tiptap > h1 + p')`), 'split the installed WYSIWYG title')
+  if (scenario.dropdown) {
+   await click('//button[@title="Headings"]')
+   await click(`//button[normalize-space(.)="${scenario.name}"]`)
+  } else {
+   await click(`//button[@title="${scenario.name}"]`)
+  }
+  const check = text => wait(() => run(`
+    const active = document.querySelector('[data-active=true]');
+    const block = active.querySelector('.tiptap ' + arguments[0]);
+    return block?.textContent === arguments[1] && block.isContentEditable &&
+      !active.querySelector('[aria-label="Review Markdown formatting"]');`, scenario.selector, text), `${scenario.name} accepts ${text} without formatting review`)
+  await check('')
+  await typeNativeKey('O')
+  await check('O')
+  await typeNativeKey('k')
+  await check('Ok')
+  await mode(true)
+  await menu('File', 'Save')
+  await wait(async () => await readFile(path, 'utf8') === initial + scenario.markdown + '\n\n', `${scenario.name} saves exact Markdown after mode change`)
+  await closeCurrentDocument()
+ }
+ return 'ordinary installed WYSIWYG toolbar heading, numbered list, bullet list and code block accept continued typing and save exact Markdown'
 }
 async function codePresentation(code,highlighted,markdown,label){
  await mode(markdown)
@@ -390,11 +437,12 @@ async function verifyInstalledPackage(){
   version, artifacts, dir: fixture, executable: binary, delivery, menu, click, run, wait,
   sampleDialog: (action, path) => dialog(path, action),
  }))
- if (version.startsWith('2.32.')) cases.push(await verifyInstalledLineNumbers({
+ if (includesNativeSampleDownload(version)) cases.push(await verifyInstalledLineNumbers({
   root, artifacts, dir: fixture, executable: binary, run, wait, menu,
   open: openDocument, close: closeCurrentDocument, screenshot: () => request('GET', `/session/${session}/screenshot`),
   saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
  }))
+ if (version.startsWith('2.33.')) cases.push(await verifyNewRenderedBlockInput())
  await menu('File','Open...');await dialog(original);await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes("original.md")'),'native document after OS Open');await mode(true);await diagrams();cases.push('ordinary OS Open dialog and offline diagrams')
  workerPolicy=await verifyNativeWorkerResponse(request,session,join(root,'frontend/dist/assets'));cases.push('installed production worker response bytes, MIME and exact CSP')
  await run(`const text=document.querySelector('[data-active=true] .markwriter-preview [data-mw-text]').firstChild,range=document.createRange();range.setStart(text,0);range.setEnd(text,3);getSelection().removeAllRanges();getSelection().addRange(range)`)

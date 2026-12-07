@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
-import { releasePolicy, rollbackBaseline, draftReleaseArgs } from './release-policy.mjs'
+import { releasePolicy, rollbackBaseline, draftReleaseArgs, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { includesBackupQualification } from './backup-acceptance.mjs'
@@ -225,7 +225,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && /^2\.(30|31|32)\./.test(version)) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && /^2\.(30|31|32|33)\./.test(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -235,10 +235,14 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (/^2\.(30|31|32)\./.test(version)) {
-   const baseline = version.startsWith('2.32.') ? {
+  if (/^2\.(30|31|32|33)\./.test(version)) {
+   const baseline = version.startsWith('2.33.') ? {
     version: rollbackBaseline.version,
     ...rollbackBaseline.packages['macos-arm64'],
+   } : version.startsWith('2.32.') ? {
+    version: '2.31.9',
+    packageSha256: 'fc7cf680e82ca3b8536d2c89726798206db39a8321f5d8d554b2b80895582c35',
+    executableSha256: '7d732eb0322ad092940e0f5eb6a70314f97be14ff33d98878e5fae8046ada0f1',
    } : version.startsWith('2.31.') ? {
     version: '2.30.2',
     packageSha256: 'eebe8594f0b7a2412feeef8ffd3e09e378e5bda3a1dbcc6580fb209495762e0b',
@@ -366,11 +370,11 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30|31|32)\./.test(version)) {
+ if (/^2\.(29|30|31|32|33)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.(31|32)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
- if (version.startsWith('2.32.')) {
+ if (/^2\.(31|32|33)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
  }
@@ -449,7 +453,7 @@ if(args.includes('--aggregate')){
   assert.equal(receipt?.path, path, 'Installed sample walkthrough required')
   assert.match(receipt.sha256, /^[a-f0-9]{64}$/)
   assert.equal(receipt.archiveSha256, samples.sha256, 'Installed walkthrough must use the staged archive bytes')
-  if (version.startsWith('2.32.')) {
+  if (includesNativeSampleDownload(version)) {
    assert.equal(manifest.acceptance.sampleDownload.archiveSha256, samples.sha256, 'Native download must use the staged archive bytes')
   }
  }
