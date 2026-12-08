@@ -21,11 +21,6 @@ LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 PLUGIN = '/usr/bin/pluginkit'
 CODESIGN = '/usr/bin/codesign'
 EXT = Path('Contents/PlugIns/MarkWriterQuickLook.appex')
-THUMB = Path('Contents/PlugIns/MarkWriterThumbnail.appex')
-PROVIDERS = {
-    EXT: ('QuickLookPrototype', 'com.markwriter.app.quicklook', 'com.apple.quicklook.preview'),
-    THUMB: ('MarkWriterThumbnail', 'com.markwriter.app.thumbnail', 'com.apple.quicklook.thumbnail'),
-}
 QUARANTINE = '.markwriter-removal-backup'
 
 class Refusal(Exception):
@@ -253,19 +248,14 @@ def read_component(app, relative, digest=None, limit=None):
         for fd in reversed(opened):
             os.close(fd)
 
-def provider_paths(app):
-    # All callers verify the exact layout before mutating any registration.
-    return [EXT, THUMB] if (app / THUMB).exists() else [EXT]
-
-
 def identity(app):
     info = app.lstat()
     digest = hashlib.sha256()
-    components = ['Contents/Info.plist', 'Contents/MacOS/markwriter', 'Contents/_CodeSignature/CodeResources']
-    for path in provider_paths(app):
-        components.extend(str(path / suffix) for suffix in (
-            'Contents/Info.plist', 'Contents/MacOS/' + PROVIDERS[path][0], 'Contents/_CodeSignature/CodeResources'))
-    for relative in components:
+    for relative in ('Contents/Info.plist', 'Contents/MacOS/markwriter',
+                     'Contents/_CodeSignature/CodeResources',
+                     str(EXT / 'Contents/Info.plist'),
+                     str(EXT / 'Contents/MacOS/QuickLookPrototype'),
+                     str(EXT / 'Contents/_CodeSignature/CodeResources')):
         limit = 4 * 1024 * 1024 if relative.endswith('Info.plist') else (32 * 1024 * 1024 if relative.endswith('CodeResources') else None)
         read_component(app, relative, digest=digest, limit=limit)
     if entry_identity(app) != (info.st_dev, info.st_ino):
@@ -290,58 +280,44 @@ def verify(app, version):
     info = app.lstat()
     if info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022:
         raise Refusal('App directory has unsafe ownership or write permissions')
-    parts = re.match(r'^(\d+)\.(\d+)\.', version)
-    if not parts:
-        raise Refusal('Unexpected bundle version')
-    paths = [EXT, THUMB] if tuple(map(int, parts.groups())) >= (2, 34) else [EXT]
-    plugins = app / 'Contents/PlugIns'
-    if plugins.is_symlink() or not plugins.is_dir() or {p.name for p in plugins.iterdir()} != {p.name for p in paths}:
+    paths = [app / 'Contents', app / 'Contents/Info.plist', app / 'Contents/MacOS', app / 'Contents/MacOS/markwriter',
+             app / 'Contents/PlugIns', app / EXT, app / EXT / 'Contents', app / EXT / 'Contents/Info.plist', app / EXT / 'Contents/MacOS', app / EXT / 'Contents/MacOS/QuickLookPrototype',
+             app / 'Contents/_CodeSignature', app / 'Contents/_CodeSignature/CodeResources',
+             app / EXT / 'Contents/_CodeSignature', app / EXT / 'Contents/_CodeSignature/CodeResources']
+    if any(p.is_symlink() or not p.exists() for p in paths):
+        raise Refusal('Missing or symlinked required bundle component')
+    directories = {0, 2, 4, 5, 6, 8, 10, 12}
+    for index, path in enumerate(paths):
+        info = path.lstat()
+        if index in directories:
+            if not stat.S_ISDIR(info.st_mode):
+                raise Refusal(f'Required bundle component is not a directory: {path}')
+        elif not stat.S_ISREG(info.st_mode):
+            raise Refusal(f'Required bundle component is not a regular file: {path}')
+        if info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022:
+            raise Refusal(f'Unsafe component ownership or permissions: {path}')
+    if sorted(p.name for p in (app / 'Contents/PlugIns').iterdir()) != ['MarkWriterQuickLook.appex']:
         raise Refusal('Unexpected extension layout')
-
-    def metadata(relative):
-        try:
-            result = plistlib.loads(read_component(app, relative, limit=4 * 1024 * 1024))
-        except Exception as exc:
-            raise Refusal('Malformed or unreadable bundle metadata') from exc
-        if not isinstance(result, dict):
-            raise Refusal('Unexpected bundle metadata shape')
-        return result
-
-    bundles = [(Path('.'), 'markwriter', 'com.markwriter.app', 'APPL', None)]
-    for path in paths:
-        executable, identifier, point = PROVIDERS[path]
-        bundles.append((path, executable, identifier, 'XPC!', point))
-    for base, executable, _, _, _ in bundles:
-        contents = app / base / 'Contents'
-        directories = [app / base, plugins, contents, contents / 'MacOS', contents / '_CodeSignature']
-        files = [contents / 'Info.plist', contents / 'MacOS' / executable, contents / '_CodeSignature/CodeResources']
-        for component in directories + files:
-            try:
-                info = component.lstat()
-            except OSError as exc:
-                raise Refusal('Missing required bundle component') from exc
-            if component in directories and not stat.S_ISDIR(info.st_mode):
-                raise Refusal(f'Required bundle component is not a directory: {component}')
-            if component in files and not stat.S_ISREG(info.st_mode):
-                raise Refusal(f'Required bundle component is not a regular file: {component}')
-            if info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022:
-                raise Refusal(f'Unsafe component ownership or permissions: {component}')
-    host = metadata('Contents/Info.plist')
-    for base, executable, identifier, package, point in bundles:
-        values = metadata(str(base / 'Contents/Info.plist')) if point else host
-        if values.get('CFBundlePackageType') != package or values.get('CFBundleExecutable') != executable:
-            raise Refusal('Unexpected executable or extension package type')
-        if values.get('CFBundleIdentifier') != identifier:
-            raise Refusal('Bundle identifiers do not match')
-        if values.get('CFBundleShortVersionString') != version:
-            raise Refusal('Bundle versions do not match the requested version')
-        if not host.get('CFBundleVersion') or values.get('CFBundleVersion') != host['CFBundleVersion']:
-            raise Refusal('Bundle build numbers do not match')
-        if point:
-            spec = values.get('NSExtension')
-            if not isinstance(spec, dict) or spec.get('NSExtensionPointIdentifier') != point:
-                raise Refusal('Unexpected extension point')
-            command(CODESIGN, '--verify', '--strict', f'-R=identifier "{identifier}"', str(app / base))
+    try:
+        host = plistlib.loads(read_component(app, 'Contents/Info.plist', limit=4 * 1024 * 1024))
+        ext = plistlib.loads(read_component(app, str(EXT / 'Contents/Info.plist'), limit=4 * 1024 * 1024))
+    except Exception as exc:
+        # plistlib can raise different parse/shape errors for corrupt binary
+        # and XML inputs; convert them while preserving transaction recovery.
+        raise Refusal('Malformed or unreadable bundle metadata') from exc
+    if not isinstance(host, dict) or not isinstance(ext, dict) or not isinstance(ext.get('NSExtension'), dict):
+        raise Refusal('Unexpected bundle metadata shape')
+    if host.get('CFBundlePackageType') != 'APPL' or host.get('CFBundleExecutable') != 'markwriter' or ext.get('CFBundleExecutable') != 'QuickLookPrototype' or ext.get('CFBundlePackageType') != 'XPC!':
+        raise Refusal('Unexpected executable or extension package type')
+    if host.get('CFBundleIdentifier') != 'com.markwriter.app' or ext.get('CFBundleIdentifier') != 'com.markwriter.app.quicklook':
+        raise Refusal('Bundle identifiers do not match')
+    if host.get('CFBundleShortVersionString') != version or ext.get('CFBundleShortVersionString') != version:
+        raise Refusal('Bundle versions do not match the requested version')
+    if not host.get('CFBundleVersion') or host.get('CFBundleVersion') != ext.get('CFBundleVersion'):
+        raise Refusal('Bundle build numbers do not match')
+    if ext.get('NSExtension', {}).get('NSExtensionPointIdentifier') != 'com.apple.quicklook.preview':
+        raise Refusal('Unexpected extension point')
+    command(CODESIGN, '--verify', '--strict', '-R=identifier \"com.markwriter.app.quicklook\"', str(app / EXT))
     command(CODESIGN, '--verify', '--deep', '--strict', str(app))
     command(CODESIGN, '--verify', '--strict', '-R=identifier \"com.markwriter.app\"', str(app))
 
@@ -373,12 +349,11 @@ def assert_stopped(app, prior_path=None):
 def register(app, version, proof):
     verify_proof(app, version, proof)
     command(LSREGISTER, '-f', str(app))
-    for path in provider_paths(app):
-        verify_proof(app, version, proof)
-        command(PLUGIN, '-a', str(app / path))
+    verify_proof(app, version, proof)
+    command(PLUGIN, '-a', str(app / EXT))
 
-def registration_paths(identifier=PROVIDERS[EXT][1]):
-    result = subprocess.run([PLUGIN, '-m', '-ADvv', '-i', identifier],
+def registration_paths():
+    result = subprocess.run([PLUGIN, '-m', '-ADvv', '-i', 'com.markwriter.app.quicklook'],
                             check=True, text=True, capture_output=True)
     if result.stderr and result.stderr.strip():
         raise Refusal('PlugInKit query returned a warning')
@@ -393,11 +368,7 @@ def registration_paths(identifier=PROVIDERS[EXT][1]):
 
 def remove_quicklook_registration(app):
     """Request removal of the exact path for independent confirmation by the caller."""
-    for path in provider_paths(app):
-        remove_provider(str(app / path))
-
-
-def remove_provider(extension):
+    extension = str(app / EXT)
     try:
         command(PLUGIN, '-r', extension)
     except subprocess.CalledProcessError as exc:
@@ -413,23 +384,16 @@ def remove_provider(extension):
 def confirm_unregistered(app, backup):
     def normalized(path):
         return unicodedata.normalize('NFD', os.path.normpath(str(path))).casefold()
-    for path, records in registered_providers(backup):
-        original = normalized(app / path)
-        moved = normalized(backup / path)
-        for record in records:
-            if normalized(record) in (original, moved):
-                raise Refusal('Selected extension is still registered')
-            try:
-                if os.path.samefile(record, backup / path):
-                    raise Refusal('Quarantined extension is still registered')
-            except OSError as exc:
-                raise Refusal(f'Cannot inspect registered extension path: {exc}')
-
-
-def registered_providers(*bundles):
-    yield EXT, registration_paths()
-    if any(THUMB in provider_paths(bundle) for bundle in bundles):
-        yield THUMB, registration_paths(PROVIDERS[THUMB][1])
+    original = normalized(app / EXT)
+    moved = normalized(backup / EXT)
+    for record in registration_paths():
+        if normalized(record) in (original, moved):
+            raise Refusal('Selected extension is still registered')
+        try:
+            if os.path.samefile(record, backup / EXT):
+                raise Refusal('Quarantined extension is still registered')
+        except OSError as exc:
+            raise Refusal(f'Cannot inspect registered extension path: {exc}')
 
 def run_locked(app, version, apply=False, restore=False, repair=False):
     backup_dir = app.parent / QUARANTINE

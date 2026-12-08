@@ -1,7 +1,8 @@
-// Exercise the same installed script, native fallback and thumbnail snapshot as Finder.
+// Exercise the same installed script, native fallback and selectable PDF as Finder.
 import AppKit
 import CryptoKit
 import WebKit
+import PDFKit
 
 @main
 struct FinderGutterPackageProbe {
@@ -30,21 +31,24 @@ struct FinderGutterPackageProbe {
                     "four offline MathML blocks and a readable wide equation")
         try require(page.contains("Mermaid diagram") && page.contains("DOT diagram"), "both technical-writing diagrams")
 
-        let size = CGSize(width: 446, height: 446)
-        func thumbnailHash(_ numbered: Bool) async throws -> String {
+        func verifyPDF(_ numbered: Bool) async throws -> Int {
             let html = try await render(source, numbered: numbered)
-            try require(html.contains("data-ql-line=\"19\"") == numbered, "numbering after the diagram")
-            let image = try await ThumbnailSnapshot().render(html: html, size: size, scale: 1)
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                throw Mismatch(expectation: "thumbnail PNG")
+            let data = try await FinderPDF().render(html)
+            guard let pdf = PDFDocument(data: data), let text = pdf.string else {
+                throw Mismatch(expectation: "selectable PDF")
             }
-            try require(image.width >= 446 && image.height >= 446 && png.count > 4000, "nonblank reading-size thumbnail")
-            return SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+            try require(pdf.pageCount > 1 && text.contains("Editor gutter sample") && text.contains("The final text follows"),
+                        "complete multi-page Markdown")
+            try require(text.contains("Diagram source") && text.contains("Draft --> Review"), "visible diagram source appendix")
+            try require(text.components(separatedBy: .newlines).contains("19") == numbered, "saved preference in PDF text")
+            for index in 0..<pdf.pageCount {
+                let bounds = pdf.page(at: index)!.bounds(for: .mediaBox)
+                try require(bounds.width == 540 && bounds.height > 0 && bounds.height <= 701, "bounded PDF page")
+            }
+            return pdf.pageCount
         }
-        let on = try await thumbnailHash(true)
-        let off = try await thumbnailHash(false)
-        try require(on != off, "distinct numbered and unnumbered thumbnail pixels")
+        let on = try await verifyPDF(true)
+        let off = try await verifyPDF(false)
 
         // Let WebKit find both a shared visual row and a new row after a soft
         // break. Neither Finder surface executes script in the returned HTML.
@@ -70,7 +74,7 @@ struct FinderGutterPackageProbe {
             """, arguments: [:], in: nil, contentWorld: .defaultClient)
         try require(geometry as? Bool == true, "same-row suppression and newly wrapped continuation")
         let hash = SHA256.hash(data: try Data(contentsOf: script)).map { String(format: "%02x", $0) }.joined()
-        let receipt: [String: Any] = ["passed": true, "rendererSha256": hash, "thumbnailOnSha256": on, "thumbnailOffSha256": off,
+        let receipt: [String: Any] = ["passed": true, "rendererSha256": hash, "numberedPDFPages": on, "unnumberedPDFPages": off,
                                       "technicalWritingMath": 4, "technicalWritingWideFallback": 1, "softWrapGeometry": true]
         print(String(decoding: try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), as: UTF8.self))
     }

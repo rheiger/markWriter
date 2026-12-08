@@ -57,15 +57,16 @@ single versioned JSON file under Application Support. The Finder extension
 uses the ordinary user profile. An isolated editor profile and a window's
 temporary override apply to that editor session only. A missing, invalid,
 unsupported or oversized preference record gives Finder the default of on.
-Restoring an earlier version 1 file takes effect on the next provider request. Finder can reuse a cached thumbnail independently
-of the application.
+Restoring an earlier version 1 file takes effect on the next provider request.
 
-Finder Space receives static HTML. Finder’s thumbnail provider draws the same
-HTML into a bounded, nonpersistent WebKit bitmap for the Preview pane. Both
-surfaces use source-numbered Markdown blocks, local row
+Finder returns a selectable PDF composed from inert HTML for Space and the
+Preview pane. Both use source-numbered Markdown blocks, local row
 numbers for highlighted snippets, and gaps for rendered diagrams and math.
 Long lines wrap under their content. Unknown fences keep source numbers,
 and failed visualizations retain readable source with dashed gutter labels.
 Finder renders explicit math fences as native MathML within the editor’s math
 budgets. An equation whose typeset width exceeds the 800-point Finder preview
-remains readable as wrapped source.
+remains readable as wrapped source. The PDF adds diagram source in an appendix.
+Its pages are at most 540 by 700 points. Output is limited to 128 pages,
+16 MiB and a six-second conversion deadline. If conversion exceeds a bound,
+the provider returns the readable offline HTML preview.

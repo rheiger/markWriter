@@ -14,7 +14,6 @@ package_stage="$package_work/stage"
 package_install="$package_work/installed"
 package_profile="$package_work/profile"
 extension_path=Contents/PlugIns/MarkWriterQuickLook.appex
-thumbnail_path=Contents/PlugIns/MarkWriterThumbnail.appex
 mkdir -p "$package_mount" "$package_install" "$package_profile" package-acceptance-results release-assets
 registration_probe="$package_work/quicklook-registration-probe"
 registration_fixtures="$package_work/quicklook-fixtures"
@@ -39,9 +38,7 @@ tools/package-quicklook-macos.sh stage "$package_mount/MarkWriter.app" "$package
 unmount_package
 staged_app="$package_stage/MarkWriter.app"
 # Ad hoc signing takes no key material. Sign nested code before sealing the host.
-for bundled_extension in "$extension_path" "$thumbnail_path"; do
-  codesign --force --sign - --timestamp=none --entitlements native/quicklook/Preview.entitlements "$staged_app/$bundled_extension"
-done
+codesign --force --sign - --timestamp=none --entitlements native/quicklook/Preview.entitlements "$staged_app/$extension_path"
 codesign --force --sign - --timestamp=none "$staged_app"
 tools/package-quicklook-macos.sh dmg "$package_stage" "$package_dmg"
 hdiutil verify "$package_dmg"
@@ -56,7 +53,6 @@ unmount_package
 package_app="$package_install/MarkWriter.app"
 package_binary="$package_app/Contents/MacOS/markwriter"
 package_extension="$package_app/$extension_path"
-package_thumbnail="$package_app/$thumbnail_path"
 test -x "$package_binary"
 otool -s __TEXT __text "$package_binary" | tail -n +3 >"$package_work/final-text"
 cmp "$package_work/candidate-text" "$package_work/final-text"
@@ -76,9 +72,6 @@ verify_signature() {
 
 verify_signature "$package_app" com.markwriter.app package-acceptance-results/signature.txt
 verify_signature "$package_extension" com.markwriter.app.quicklook package-acceptance-results/quicklook-signature.txt
-verify_signature "$package_thumbnail" com.markwriter.app.thumbnail package-acceptance-results/thumbnail-signature.txt
-test "$(lipo -archs "$package_thumbnail/Contents/MacOS/MarkWriterThumbnail")" = arm64
-cmp "$package_extension/Contents/Resources/quicklook-render.js" "$package_thumbnail/Contents/Resources/quicklook-render.js"
 test "$(plutil -extract CFBundleShortVersionString raw "$package_app/Contents/Info.plist")" = "$package_version"
 test "$(plutil -extract CFBundleShortVersionString raw "$package_extension/Contents/Info.plist")" = "$package_version"
 plutil -extract NSExtension xml1 -o package-acceptance-results/extension-metadata.plist "$package_extension/Contents/Info.plist"
@@ -94,7 +87,7 @@ xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,
 "$package_work/quicklook-plantuml-probe" "$quicklook_script" native/quicklook/tests/fixtures/components \
   >package-acceptance-results/quicklook-plantuml-package.json
 
-xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,SafeFileReader,FinderDocument,ThumbnailProvider,QuickLookWebRenderer}.swift \
+xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderPDF,QuickLookWebRenderer}.swift \
   tools/quicklook-gutter-package-probe.swift -o "$package_work/quicklook-gutter-probe"
 "$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" >package-acceptance-results/quicklook-gutters.json
 

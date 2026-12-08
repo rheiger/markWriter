@@ -345,20 +345,12 @@ if(args.includes('--collect')){
   }
   const details=await readFile(join(root,'package-acceptance-results/signature.txt'),'utf8')
   const quickLookDetails=await readFile(join(root,'package-acceptance-results/quicklook-signature.txt'),'utf8')
-  const thumbnailDetails=await readFile(join(root,'package-acceptance-results/thumbnail-signature.txt'),'utf8')
-  const thumb=join(app,'Contents/PlugIns/MarkWriterThumbnail.appex/Contents')
-  acceptance.hostedMacOS.thumbnail={
-   bundleIdentifier:'com.markwriter.app.thumbnail',
-   executableSha256:sha(await readFile(join(thumb,'MacOS/MarkWriterThumbnail'))),
-   rendererSha256:sha(await readFile(join(thumb,'Resources/quicklook-render.js'))),
-  }
-  assert.equal(acceptance.hostedMacOS.thumbnail.rendererSha256,sha(await readFile(renderer)),'Preview and thumbnail renderer identity')
-  for(const signature of [details,quickLookDetails,thumbnailDetails]){
+  for(const signature of [details,quickLookDetails]){
    assert.match(signature,/^Signature=adhoc$/m)
    assert.match(signature,/^TeamIdentifier=not set$/m)
    assert.match(signature,/^Sealed Resources version=2 /m)
   }
-  signing={status:'ad-hoc',sealed:true,strictVerified:true,trusted:false,notarized:false,details,quickLookDetails,thumbnailDetails}
+  signing={status:'ad-hoc',sealed:true,strictVerified:true,trusted:false,notarized:false,details,quickLookDetails}
   const iconName=command('plutil',['-extract','CFBundleIconFile','raw',join(app,'Contents/Info.plist')]);assert.equal(iconName,'icon.icns')
   const installedIcon=join(app,'Contents/Resources',iconName),iconHash=sha(await readFile(installedIcon))
   assert.equal(iconHash,iconSources.find(icon=>icon.path.endsWith('.icns')).sha256,'Installed macOS icon bytes')
