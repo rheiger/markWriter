@@ -1,0 +1,60 @@
+import { readFileSync } from 'node:fs'
+import { describe, it, expect, vi } from 'vitest'
+import { quickLookRender } from './quickLookRender'
+import mermaid from 'mermaid'
+
+vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } }))
+
+const gutters = readFileSync('../tools/fixtures/editor-gutters/source.md', 'utf8')
+const technical = readFileSync('../tools/fixtures/technical-writing-2.5.md', 'utf8')
+const render = async (source: string, enabled = true) => new DOMParser().parseFromString(
+  await quickLookRender(`<html><body${enabled ? ' data-ql-numbered' : ''}></body></html>`, source), 'text/html')
+const labels = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-ql-line]')].map(
+  element => [Number(element.dataset.qlLine), element.dataset.qlKind])
+
+describe('static Finder Markdown with the editor closed', () => {
+  it.each([['\n', true], ['\n', false], ['\r\n', true], ['\r\n', false]] as const)(
+    'numbers the canonical fixture with eol %j, terminal newline %s', async (eol, final) => {
+      vi.mocked(mermaid.render).mockImplementation(async (_id, text) => {
+        if (text.includes('--> [')) throw Error('invalid')
+        return { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>', diagramType: 'flowchart' }
+      })
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {}, drawImage() {} } as unknown as CanvasRenderingContext2D)
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA')
+      vi.stubGlobal('Image', class { onload?: () => void; set src(_value: string) { queueMicrotask(() => this.onload?.()) } })
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:local', revokeObjectURL() {} })
+      try {
+        const doc = await render((final ? gutters : gutters.trimEnd()).replaceAll('\n', eol))
+        expect(labels(doc)).toEqual([
+          [1,'source'], [3,'source'], [4,'source'], [6,'source'], [7,'source'], [1,'snippet'], [2,'snippet'],
+          [19,'source'], [26,'source'], [30,'block'], [31,'block'], [34,'source'],
+        ])
+        expect(doc.querySelectorAll('img, math')).toHaveLength(2)
+        expect(doc.querySelector('code[data-language=tsx]')?.textContent).toContain('Café 🧭')
+        expect(labels(doc.querySelector('details')!)).toEqual([])
+      } finally { vi.restoreAllMocks(); vi.unstubAllGlobals() }
+    })
+  it('renders four sample equations offline and retains the long equation with numbering disabled', async () => {
+    const doc = await render(technical, false)
+    expect(doc.querySelectorAll('math[display=block]')).toHaveLength(4)
+    expect(doc.querySelector('pre code[data-language=math]')?.textContent).toContain(String.raw`\sum_{i=1}`)
+    expect(doc.body.textContent).toContain('512-byte Finder math limit')
+    expect(doc.querySelector('mfrac')).not.toBeNull()
+    expect(doc.querySelectorAll('mtable').length).toBeGreaterThanOrEqual(2)
+    expect(doc.body.textContent).toContain('Ordinary dollars $5 and $$x$$ remain literal.')
+    expect(labels(doc)).toEqual([])
+  })
+  it('retains malformed, external and oversized math as numbered literal source', async () => {
+    for (const source of [String.raw`\frac{`, String.raw`\href{https://example.test}{x}`, 'x'.repeat(17000)]) {
+      const doc = await render(['```math', source, '```'].join('\n'))
+      expect(doc.querySelector('math, [href], [src]')).toBeNull()
+      expect(doc.querySelector('code')?.textContent).toBe(source + '\n')
+      expect(labels(doc)).toEqual([[2,'block']])
+    }
+  })
+  it('preserves multiline highlight spans, indented code and nested block line origins', async () => {
+    const doc = await render('> - one\n>   - two\n\n```js\n/* one\n  two */ const y = 1\n```\n\n    raw\n    next')
+    expect(labels(doc)).toEqual([[1,'source'],[2,'source'],[1,'snippet'],[2,'snippet'],[9,'source'],[10,'source']])
+    expect(doc.querySelector('code')?.textContent).toBe('/* one\n  two */ const y = 1\n')
+  })
+})

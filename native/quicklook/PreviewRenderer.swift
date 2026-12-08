@@ -12,9 +12,16 @@ enum PreviewRenderer {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    private static func page(_ body: String) -> String {
-        """
-        <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>body{font:16px -apple-system,system-ui;line-height:1.5;max-width:880px;margin:2em auto;padding:0 1em;color:CanvasText;background:Canvas;color-scheme:light dark}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(128,128,128,.12);padding:1em}p{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;max-width:100%;margin:1em 0}th,td{border:1px solid GrayText;padding:.3em .6em;overflow-wrap:anywhere}th{background:rgba(128,128,128,.12)}:not(pre)>code{background:rgba(128,128,128,.12);padding:.1em .2em}.markdown-link{text-decoration:underline;text-decoration-style:dotted}.notice{opacity:.75}</style></head><body>\(body)</body></html>
+    private static func page(_ body: String, numberedLines: Int = 0) -> String {
+        let attributes = numberedLines > 0 ? " data-ql-numbered style=\"--ql-digits:\(String(numberedLines).count)\"" : ""
+        return """
+        <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>body{font:16px -apple-system,system-ui;line-height:1.5;max-width:880px;margin:2em auto;padding:0 1em;color:CanvasText;background:Canvas;color-scheme:light dark}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(128,128,128,.12);padding:1em}p{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;max-width:100%;margin:1em 0}th,td{border:1px solid GrayText;padding:.3em .6em;overflow-wrap:anywhere}th{background:rgba(128,128,128,.12)}:not(pre)>code{background:rgba(128,128,128,.12);padding:.1em .2em}.markdown-link{text-decoration:underline;text-decoration-style:dotted}.notice{opacity:.75}
+        body[data-ql-numbered]{position:relative;padding-inline-start:calc(var(--ql-digits)*1ch + 2.4em)}
+        [data-ql-line]{position:absolute;left:.3em;width:calc(var(--ql-digits)*1ch + .5em);text-align:right;color:GrayText;font:normal 12px/1.8 ui-monospace,Menlo,monospace;-webkit-user-select:none;user-select:none}
+        [data-ql-line]::before{content:attr(data-ql-line)}
+        [data-ql-kind=block]::before{border-bottom:1px dashed currentColor}
+        body[data-ql-numbered] pre{tab-size:4}
+        math[display=block]{overflow-x:auto}</style></head><body\(attributes)>\(body)</body></html>
         """
     }
 
@@ -23,7 +30,7 @@ enum PreviewRenderer {
         return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(escape(text))</pre>")
     }
 
-    static func render(data: Data, extension ext: String, filename: String? = nil) -> String {
+    static func render(data: Data, extension ext: String, filename: String? = nil, lineNumbers: Bool = false) -> String {
         if data.count > limit {
             guard isMarkdown(ext) else { return page("<p>File exceeds the 1 MiB preview limit.</p>") }
             // Show an explicitly truncated literal prefix, never a partially
@@ -31,7 +38,8 @@ enum PreviewRenderer {
             let prefix = data.prefix(65_536)
             for trim in 0...3 {
                 if let text = String(data: prefix.dropLast(trim), encoding: .utf8) {
-                    return literal(text, notice: "File exceeds the 1 MiB preview limit. Only the beginning is shown as truncated source; open the file to read it all.")
+                    let notice = "File exceeds the 1 MiB preview limit. Only the beginning is shown as truncated source; open the file to read it all."
+                    return lineNumbers ? numberedSource(text, notice: notice) : literal(text, notice: notice)
                 }
             }
             return page("<p>File exceeds the 1 MiB preview limit. Only UTF-8 text is supported.</p>")
@@ -46,7 +54,7 @@ enum PreviewRenderer {
             return page(suffix == "jsonb" ? "<p>Binary JSONB is not supported.</p>" : "<p>Only UTF-8 text is supported.</p>")
         }
         guard let text = String(data: data, encoding: .utf8) else { return page("<p>Only UTF-8 text is supported.</p>") }
-        if isMarkdown(ext) { return markdown(text) }
+        if isMarkdown(ext) { return markdown(text, lineNumbers: lineNumbers) }
         switch filename {
         case "Dockerfile": return source(text, language: "dockerfile")
         case ".dockerignore", ".gitignore": return source(text, language: "ignore")
@@ -225,7 +233,24 @@ enum PreviewRenderer {
         return result.joined(separator: "\n")
     }
 
-    private static func markdown(_ text: String) -> String {
+    private static func marker(_ line: Int, kind: String = "source") -> String {
+        "<span aria-hidden=\"true\" data-ql-kind=\"\(kind)\" data-ql-line=\"\(line)\"></span>"
+    }
+
+    private static func numberedSource(_ text: String, notice: String) -> String {
+        let lines = normalizedLines(text)
+        let numbered = lines.prefix(4096).enumerated().map { marker($0.offset + 1) + escape($0.element) }
+        let extra = lines.count > 4096 ? "\n" + escape(lines.dropFirst(4096).joined(separator: "\n")) : ""
+        return page("<p class=\"notice\">\(escape(notice))</p><pre>\(numbered.joined(separator: "\n"))\(extra)</pre>", numberedLines: lines.count)
+    }
+
+    private static func markdown(_ text: String, lineNumbers: Bool) -> String {
+        let lines = normalizedLines(text)
+        if lineNumbers && lines.count > 4096 {
+            return numberedSource(text, notice: "Large Markdown preview. Showing source with line numbers for the first 4,096 lines.")
+        }
+        func label(_ line: Int, kind: String = "source") -> String { lineNumbers ? marker(line, kind: kind) : "" }
+        var codeStart = 0
         var body = "<p class=\"notice\">Basic Markdown preview. Tables, inline formatting and diagrams appear as source.</p>"
         var code: [String] = []
         var paragraph: [String] = []
@@ -234,12 +259,13 @@ enum PreviewRenderer {
         var fenceInfo = ""
         func codeBlock() -> String {
             let attribute = fenceInfo.isEmpty ? "" : " data-language=\"\(escape(fenceInfo))\""
-            return "<pre><code\(attribute)>\(escape(code.joined(separator: "\n")))</code></pre>"
+            let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + escape($0.element) }
+            return "<pre><code\(attribute)>\(rows.joined(separator: "\n"))</code></pre>"
         }
         func flushParagraph() {
-            if !paragraph.isEmpty { body += "<p>\(escape(paragraph.joined(separator: "\n")))</p>"; paragraph.removeAll() }
+            if !paragraph.isEmpty { body += "<p>\(paragraph.joined(separator: "\n"))</p>"; paragraph.removeAll() }
         }
-        for line in normalizedLines(text) {
+        for (index, line) in lines.enumerated() {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let marker = trimmed.first
             let run = marker.map { c in trimmed.prefix(while: { $0 == c }).count } ?? 0
@@ -251,17 +277,18 @@ enum PreviewRenderer {
                 flushParagraph()
                 fence = marker
                 fenceLength = run
+                codeStart = index + 2
                 fenceInfo = trimmed.dropFirst(run).split(whereSeparator: \.isWhitespace).first.map { String($0.prefix(64)).lowercased() } ?? ""
             } else if trimmed.isEmpty { flushParagraph() }
             else {
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 if hashes > 0 && hashes <= 6 && line.dropFirst(hashes).first == " " {
-                    flushParagraph(); body += "<h\(hashes)>\(escape(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
-                } else { paragraph.append(line) }
+                    flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(escape(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
+                } else { paragraph.append(label(index + 1) + escape(line)) }
             }
         }
         if fence != nil { body += codeBlock() }
         flushParagraph()
-        return page(body)
+        return page(body, numberedLines: lineNumbers ? lines.count : 0)
     }
 }

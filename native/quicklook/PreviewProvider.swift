@@ -10,7 +10,8 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
             throw CocoaError(.featureUnsupported)
         }
         let data = try SafeFileReader.read(url)
-        let fallback = PreviewRenderer.render(data: data, extension: url.pathExtension, filename: url.lastPathComponent)
+        let numbered = PreviewRenderer.isMarkdown(url.pathExtension) && FinderPreferences.lineNumbers()
+        let fallback = PreviewRenderer.render(data: data, extension: url.pathExtension, filename: url.lastPathComponent, lineNumbers: numbered)
         let markdown = PreviewRenderer.isMarkdown(url.pathExtension) && data.count <= PreviewRenderer.limit
             ? String(data: data, encoding: .utf8) : nil
         let html = await QuickLookWebRenderer.enrich(fallback, markdown: markdown) ?? fallback

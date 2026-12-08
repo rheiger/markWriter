@@ -3,6 +3,9 @@ import { instance } from '@viz-js/viz'
 import { validateDot, sanitizeDotSvg, checkedDotErrors } from './dotSafety'
 import { dbmlToDot } from './dbml'
 import { createQuickLookHighlighter, highlightedHtml, SQL_FALLBACK_NOTICE } from './codeHighlight'
+import { addFinderCodeLines } from './quickLookCodeLines'
+import { renderMathSource } from './mathEngine'
+import { MATH_LIMITS, mathBytes, validateMathOutput } from './mathSafety'
 import { renderQuickLookMarkdown } from './quickLookMarkdown'
 import { renderToString } from '@plantuml/core'
 import { checkPlantUmlSvg, validatePlantUml } from './plantUmlSafety'
@@ -17,6 +20,7 @@ const MERMAID_TOTAL_CHARS = 16 * 1024
 const MAX_SVG_BYTES = 512 * 1024
 const MAX_PNG_BYTES = 3 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+const FINDER_MATH_BYTES = 512
 
 function safeMermaid(source: string): string | null {
   if (!source.trim() || source.length > MERMAID_BLOCK_CHARS || /^\s*---(?:\s|$)/.test(source) || /%%\s*\{/i.test(source) || /(?:#0*60;|#x0*3c;|&(?:lt|#0*60|#x0*3c);)/i.test(source)) return null
@@ -100,21 +104,44 @@ export async function quickLookRender(html: string, markdown?: string | null): P
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   if (typeof markdown === 'string') {
     const fragment = parsed.createElement('template')
-    fragment.innerHTML = renderQuickLookMarkdown(markdown)
+    // Keep the native bounded source fallback for exceptionally large line counts.
+    if (parsed.body.hasAttribute('data-ql-numbered') && markdown.split(/\r\n?|\n/, 4097).length > 4096) return html
+    fragment.innerHTML = renderQuickLookMarkdown(markdown, parsed.body.hasAttribute('data-ql-numbered'))
     parsed.body.replaceChildren(fragment.content)
   }
   const highlight = createQuickLookHighlighter()
   const encoder = new TextEncoder()
   const contentLimit = MAX_OUTPUT_BYTES - encoder.encode(tokenCss).length - 128
   let outputBytes = encoder.encode(parsed.documentElement.outerHTML).length
-  let diagrams = 0, diagramChars = 0
+  let diagrams = 0, diagramChars = 0, mathBlocks = 0, mathInput = 0
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, htmlLabels: false, maxTextSize: MERMAID_BLOCK_CHARS, maxEdges: 160 })
   for (const pre of Array.from(parsed.querySelectorAll('pre'))) {
     const code = pre.querySelector(':scope > code')
     const target = code ?? pre
     const language = (target.getAttribute('data-language') ?? '').toLowerCase()
     const source = target.textContent ?? ''
-    if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
+    if (language === 'math' && typeof markdown === 'string') {
+      const bytes = mathBytes(source)
+      const notice = parsed.createElement('p')
+      notice.className = 'notice'
+      notice.textContent = 'Math preview unavailable. Showing the original equation.'
+      if (bytes > FINDER_MATH_BYTES || ++mathBlocks > MATH_LIMITS.documentBlocks || (mathInput += bytes) > MATH_LIMITS.documentInputBytes) {
+        if (bytes > FINDER_MATH_BYTES) notice.textContent = 'Equation exceeds the 512-byte Finder math limit. Showing the original equation.'
+        pre.before(notice)
+        continue
+      }
+      try {
+        // WebKit lays out native MathML offline using system fonts.
+        const safe = validateMathOutput(renderMathSource(source))
+        const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
+        if (!formula) continue
+        formula.setAttribute('display', 'block')
+        const delta = encoder.encode(formula.outerHTML).length - encoder.encode(pre.outerHTML).length
+        if (outputBytes + delta > contentLimit) continue
+        pre.replaceWith(formula)
+        outputBytes += delta
+      } catch { pre.before(notice) }
+    } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
       if (++diagrams > MERMAID_BLOCKS || (diagramChars += source.length) > MERMAID_TOTAL_CHARS || source.length > MERMAID_BLOCK_CHARS) continue
       try {
         let svg: string
@@ -162,6 +189,12 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         } else if (language === 'sql') noticeFallback()
       }
     }
+  }
+  for (const pre of parsed.querySelectorAll('pre[data-ql-start]')) {
+    if (pre.closest('details')) continue
+    const language = pre.querySelector('code')?.getAttribute('data-language') ?? ''
+    const fallback = ['mermaid', 'dot', 'graphviz', 'dbml', 'plantuml', 'math'].includes(language)
+    addFinderCodeLines(pre, fallback ? 'block' : pre.querySelector('[class^="hljs-"]') ? 'snippet' : 'source')
   }
   parsed.querySelectorAll('script, iframe, object, embed, link, base, form').forEach(node => node.remove())
   for (const node of Array.from(parsed.querySelectorAll('*'))) {
