@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
     func providePreview(for request: QLFilePreviewRequest) async throws -> QLPreviewReply {
         let url = request.fileURL
-        guard !PreviewRenderer.declinesExtension(url.pathExtension) else {
+        guard !PreviewRenderer.declinesExtension(url.pathExtension), try FinderFileRoute.accepts(url) else {
             throw CocoaError(.featureUnsupported)
         }
         let data = try SafeFileReader.read(url)

@@ -1,8 +1,17 @@
 import Foundation
+import UniformTypeIdentifiers
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fputs("FAIL: \(message)\n", stderr); exit(1) }
 }
+let previewDeclarations = [UTType.data.identifier, UTType.json.identifier]
+for name in FinderFileRoute.exactNames {
+    check(FinderFileRoute.accepts(.data, filename: name, declarations: previewDeclarations), "named generic file accepted")
+}
+check(!FinderFileRoute.accepts(.data, filename: "OtherFile", declarations: previewDeclarations), "other generic file declined")
+check(!FinderFileRoute.accepts(.png, filename: "Dockerfile", declarations: previewDeclarations), "image with an allowed name declined")
+check(!FinderFileRoute.accepts(.movie, filename: "example.mov", declarations: previewDeclarations), "media declined before reading")
+check(FinderFileRoute.accepts(.json, filename: "compact.json", declarations: previewDeclarations), "narrow declaration preserved")
 let markdown = PreviewRenderer.render(data: Data("# Title\n\n<script>alert(1)</script>\n\n```js\nx < y\n```".utf8), extension: "md")
 check(markdown.contains("<h1>Title</h1>"), "Markdown heading")
 check(markdown.contains("&lt;script&gt;"), "HTML escaped")

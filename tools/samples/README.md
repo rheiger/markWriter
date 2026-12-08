@@ -40,7 +40,10 @@ including the extensionless names and leading dots.
 On Apple silicon macOS, select a file in Finder and press Space. The table
 describes MarkWriter’s expected renderer behavior when Finder selects its
 provider. Syntax color depends on local WebKit enrichment. A competing provider
-may win, and the Finder Preview pane needs separate qualification. Controls
+may win. For files with no recognized type, MarkWriter checks exactly
+`Dockerfile`, `.gitignore` and `.dockerignore` before reading them. Finder uses
+one provider for the generic data type, so another selected provider can
+handle those three names. Controls
 cover pending routing, intentional declines and fallback behavior. Their
 presence in this archive does not imply installed provider coverage.
 

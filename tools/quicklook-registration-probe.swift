@@ -56,7 +56,9 @@ func run() throws {
                     "Expected the packaged Quick Look preview extension")
         try require(previewTypes.contains(UTType.xmlPropertyList.identifier),
                     "Expected the narrow Apple XML property-list declaration")
-        let excludedTypes = [UTType.item, .data, .text, .plainText, .script, .movie,
+        try require(previewTypes.contains(UTType.data.identifier),
+                    "Expected the exact-name fallback for otherwise untyped documents")
+        let excludedTypes = [UTType.item, .text, .plainText, .script, .movie,
                              .propertyList, .binaryPropertyList]
         try require(excludedTypes.allSatisfy { !previewTypes.contains($0.identifier) },
                     "Found an excluded type in the packaged preview declarations")
@@ -110,6 +112,7 @@ func run() throws {
         let editor = workspace.urlForApplication(toOpen: url)?.resolvingSymlinksInPath()
         let matchingPreviewTypes = previewTypes.filter { identifier in
             guard let type, let declared = UTType(identifier) else { return false }
+            if declared == .data { return type == .data && ["Dockerfile", ".gitignore", ".dockerignore"].contains(name) }
             return type.conforms(to: declared)
         }
         let current = FileObservation(

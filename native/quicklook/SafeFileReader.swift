@@ -1,5 +1,28 @@
 import Foundation
 import Darwin
+import UniformTypeIdentifiers
+
+enum FinderFileRoute {
+    static let exactNames: Set<String> = ["Dockerfile", ".gitignore", ".dockerignore"]
+
+    static func accepts(_ type: UTType?, filename: String, declarations: [String]) -> Bool {
+        guard let type else { return false }
+        if type == .data { return exactNames.contains(filename) }
+        // public.data is present solely to receive extensionless names. Its many
+        // subtypes are eligible only through a separately supported declaration.
+        return declarations.lazy.filter { $0 != UTType.data.identifier }.contains {
+            UTType($0).map { type.conforms(to: $0) } ?? false
+        }
+    }
+
+    static func accepts(_ url: URL) throws -> Bool {
+        let info = Bundle.main.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
+        let attributes = info?["NSExtensionAttributes"] as? [String: Any]
+        let supported = attributes?["QLSupportedContentTypes"] as? [String] ?? []
+        let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
+        return accepts(type, filename: url.lastPathComponent, declarations: supported)
+    }
+}
 
 enum SafeFileReader {
     static func read(_ url: URL) throws -> Data {
