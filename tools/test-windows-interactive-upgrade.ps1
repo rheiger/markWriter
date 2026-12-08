@@ -40,12 +40,18 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             if ($Action -in @('upgrade','repair') -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
                 throw "Upgrade offered the previous uninstall workflow: $names"
             }
-            $next = [InstallerButton]::GetDlgItem([IntPtr]$window.Current.NativeWindowHandle, 1)
+            # Standard dialogs use IDNO (7) for the safe downgrade decision.
+            $buttonId = if ($Action -eq 'decline downgrade') { 7 } else { 1 }
+            $next = [InstallerButton]::GetDlgItem([IntPtr]$window.Current.NativeWindowHandle, $buttonId)
             if (!$next -or ![InstallerButton]::IsWindowEnabled($next)) { continue }
             $button = $controls | Where-Object { $_.Current.NativeWindowHandle -eq $next.ToInt32() } | Select-Object -First 1
             if (!$button) { continue }
             $label = $button.Current.Name.Replace('&','').Trim()
-            if ($label -notin @('Next >','Next','Install','Finish','Uninstall','Close')) {
+            if ($Action -eq 'decline downgrade') {
+                if ($label -ne 'No' -or $names -notcontains "Replace MarkWriter 99.0.0 with the older version ${version}?") {
+                    throw "Missing downgrade confirmation and No button: $names"
+                }
+            } elseif ($label -notin @('Next >','Next','Install','Finish','Uninstall','Close')) {
                 throw "Unexpected $Action dialog '$($window.Current.Name)': $names"
             }
             $page = ($names -join '|')
@@ -67,11 +73,12 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             $receipt.pages.Add(@{ action = $Action; window = $window.Current.Name; button = $label; visibleText = $names })
             Write-Host "$Action wizard: $label"
             if (![InstallerButton]::PostMessageW($next, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw "Cannot invoke $label" }
-            if ($label -in @('Finish','Close')) { $finishClicked = $true }
+            if ($label -in @('Finish','Close','No')) { $finishClicked = $true }
             break
         }
         if (!$visible -and $finishClicked -and $process.HasExited) {
-            if ($process.ExitCode -ne 0) { throw "$Action exited with $($process.ExitCode)" }
+            $expectedExit = if ($Action -eq 'decline downgrade') { 1 } else { 0 }
+            if ($process.ExitCode -ne $expectedExit) { throw "$Action exited with $($process.ExitCode)" }
             return
         }
     }
@@ -123,6 +130,15 @@ try {
     if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
         throw 'Repair did not restore the missing uninstaller and preserve user data.'
     }
+    # Exercise the default-safe downgrade decision with a disposable ARP value.
+    Set-ItemProperty -LiteralPath $arp -Name DisplayVersion -Value '99.0.0'
+    try {
+        Invoke-InstallWizard $installer 'decline downgrade'
+        if ((Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne '99.0.0' -or
+            (Get-FileHash $binary).Hash -ne (Get-FileHash $built).Hash -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+            throw 'Declining a downgrade changed the installation or profile.'
+        }
+    } finally { Set-ItemProperty -LiteralPath $arp -Name DisplayVersion -Value $version }
     Invoke-InstallWizard ($registered.UninstallString.Trim('"')) 'uninstall'
     $marker = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\markwriter\MarkWriter' -Name ProtectedInstall -ErrorAction SilentlyContinue
     if ($marker -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
