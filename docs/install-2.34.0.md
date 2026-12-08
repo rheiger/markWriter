@@ -1,0 +1,143 @@
+# Install, upgrade and roll back MarkWriter 2.34.0
+
+These installation instructions apply to the MarkWriter 2.34.0 GitHub Release packages. Download the package for your system from that release. Before installing, compare your package's SHA-256 digest with the corresponding entry in `SHA256SUMS`. Keep the previous installer and back up your MarkWriter profile before upgrading.
+
+Before rolling back, save any drafts you want to keep and quit MarkWriter. Keep
+a separate copy of your Markdown files and the entire current profile, including
+the preferences, workspace and `document-backups` directory. If you are using an
+isolated profile, copy the entire directory named by `MARKWRITER_PROFILE_DIR`.
+Keep that copy untouched during the downgrade.
+
+Both versions support explicit Save backups, workspace recovery and the
+**Detect language in unlabeled code fences** setting. The setting controls
+guesses for unlabeled fences. **View → Syntax highlighting** controls
+highlighting as a whole. After restoring v2.33.3, confirm the version in
+**About MarkWriter**, open a known saved document, review any recovered draft
+and check the detection setting before making further edits. Quit v2.33.3
+before reinstalling v2.34.0. Review any external-change warnings on documents
+changed during the downgrade.
+
+## Download the sample documents
+
+Choose **Help → Download Sample Files…**. MarkWriter proposes the `MarkWriter Samples` subfolder of the system Downloads folder. Choose a different destination if needed. The app downloads `MarkWriter-2.34.0-samples.zip` from the matching GitHub release and verifies the ZIP before saving. A cancelled or failed transfer leaves any previously saved sample pack in place. The User Guide remains available offline.
+
+Compare the saved ZIP with `SHA256SUMS`, extract it to a writable folder, and start with the archive’s `README.md` for filenames, expected output, and platform coverage. Open copies of any samples you want to edit.
+
+**Settings → Show line numbers by default** controls the default for each profile. New and older profiles without the setting start with line numbers on. **View → Line Numbers** overrides it for the current window across tabs and views until you close that window. The default applies to Source, the raw pane of Split, WYSIWYG and standalone Preview. Highlighted snippets in WYSIWYG and standalone Preview start at 1.
+
+On rollback, v2.33.3 reads the saved default in the profile. Keep the full profile backup described above.
+
+## Restore an earlier saved version
+
+In Settings, set **Backup generations** to a whole number from 0 through 10.
+The default is 0. Changing to 0 keeps the existing generations. A lower positive
+limit takes effect the next time a modified Save rotates a history.
+
+MarkWriter keeps backups in a per-user data directory.
+
+| Platform | Backup directory |
+|---|---|
+| Apple silicon macOS | `~/Library/Application Support/com.markwriter.app/document-backups` |
+| Windows | `%LOCALAPPDATA%\com.markwriter.app\document-backups` |
+| Ubuntu | `${XDG_DATA_HOME:-$HOME/.local/share}/com.markwriter.app/document-backups` |
+| Isolated profile | `document-backups` inside `MARKWRITER_PROFILE_DIR` |
+
+1. Preserve unsaved edits with **Save As** and a fresh file name. The tab
+   adopts that new path and the original stays in place. If the tab shows an
+   external-change notice, use its **Save a Copy** button to keep the original
+   tab open. Keep a separate copy of the original if you intend to replace it.
+2. Find the `history.json` whose `path` matches the document's full canonical path.
+   Each history lives in a separate subfolder. Its generations run from newest
+   to oldest. The first entry is the file that the most recent eligible Save
+   replaced.
+3. Copy the selected generation's file to a fresh path outside the managed backup
+   directory. Compare its SHA-256 with the recorded value. Use
+   `shasum -a 256` on macOS, `sha256sum` on Ubuntu or
+   `Get-FileHash -Algorithm SHA256` in PowerShell. Open the verified copy and check
+   the contents. If a file is missing or its digest differs, keep the current
+   original, the history folder and the other generations.
+4. To deliberately replace the original, finish reviewing and close any tab
+   that owns its path. Open the verified restored copy and use **Save As** to
+   select the original, confirming replacement. Alternatively, quit MarkWriter
+   and use your file manager to replace the original with a copy of the verified
+   generation. Open the original path and check the restored contents. If you
+   replace the file externally with its tab still open, use the
+   external-change notice's **Save a Copy** button to preserve any dirty
+   draft. Then use **Reload from Disk** to accept the restored file.
+
+A recovery warning can appear after an interrupted Save. If a pending
+transaction cannot be resolved because the original changed, keep the history
+folder, the original and any unsaved draft. In `pending.json`, look for
+`preimage.file` and verify its bytes against `preimage.sha256`. If that file
+is absent, `staged_preimage` identifies the temporary file that may still
+contain those bytes. Copy the verified file to a fresh path before proceeding.
+You can continue a draft using
+**Save As** to a fresh path while reviewing the affected history. If you need
+to resume rotation at the original path after securing those copies, quit
+MarkWriter and move the entire affected history subfolder to a fresh archive
+path outside `document-backups`. The next eligible Save begins a new history.
+Keep the archive with its manifest and pending record for manual recovery.
+You can still restore verified Markdown bytes from a copied profile. Because
+MarkWriter checks file identities before it prunes a generation, a copied or
+recreated history may need to be archived before rotating at that path again.
+
+History follows the saved path. Moving or renaming the original outside
+MarkWriter leaves the previous history under its old path. Back up the data
+directory independently if you need generations to survive a failure of the
+disk or profile. Crash recovery covers process interruption on qualified local filesystems.
+A committed Save can reach disk before the workspace records its new saved
+baseline. On restart, an older dirty checkpoint whose original has changed
+can open as a separate recovery tab. Review the recovered draft alongside
+the saved original before choosing which to keep. An interruption before the
+backup transaction is recorded can leave staging files in place. MarkWriter
+only cleans staging that it can identify as belonging to a recorded Save.
+
+An external writer can still change a destination between the final check and
+atomic replacement. On Windows the application flushes file data and relies
+on the filesystem for rename durability. Windows directory metadata and
+device-level power loss are outside qualification. Network shares and cloud
+placeholders also fall outside qualification.
+
+## Read the licenses offline
+
+The main installers include the complete MarkWriter MIT license and the
+third-party notices as plain-text files.
+
+| Platform | MarkWriter MIT license | Third-party notices |
+|---|---|---|
+| macOS | `MarkWriter.app/Contents/Resources/LICENSE.txt` | `MarkWriter.app/Contents/Resources/THIRD_PARTY_NOTICES.txt` |
+| Windows | `%ProgramFiles%\MarkWriter\LICENSE.txt` | `%ProgramFiles%\MarkWriter\THIRD_PARTY_NOTICES.txt` |
+| Ubuntu | `/usr/share/doc/mark-writer/copyright` | `/usr/share/doc/mark-writer/THIRD_PARTY_NOTICES.txt` |
+
+On macOS, open **Show Package Contents** in Finder on the app in the mounted
+DMG or the installed copy. On Windows, open the installation folder if you
+used a location other than the default shown above.
+
+## macOS on Apple silicon
+
+Mount `MarkWriter-2.34.0-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
+
+Gatekeeper may block the first launch of the downloaded app because the ad-hoc seal
+carries no Apple developer identity or notarization. After verifying the download,
+see [Apple's guidance on opening apps from unidentified developers](https://support.apple.com/en-us/102445).
+
+Quit the selected app and close its Finder previews before removing or restoring it. Keep the [previous verified DMG](https://github.com/rheiger/markWriter/releases/tag/v2.33.3) and a profile backup for rollback. See the [macOS upgrade and rollback procedure](https://github.com/rheiger/markWriter/blob/v2.7.5/docs/install-2.7.5.md#macos-on-apple-silicon) for the exact-path workflow and Finder registration checks.
+
+## Windows x64
+
+Close MarkWriter and the Explorer Preview pane. Run the verified Windows x64 installer and approve elevation. The standard machine-wide installation uses `%ProgramFiles%\MarkWriter`.
+
+### Manual rollback to the previous machine-wide installation
+
+1. Close MarkWriter and the File Explorer Preview pane. Open **Settings → Apps → Installed apps → MarkWriter → Uninstall**. Leave the application data deletion option unchecked. If the uninstaller reports that the preview DLL is still in use, sign out and back in before retrying.
+2. If unrelated files remain in `%ProgramFiles%\MarkWriter`, move them to a safe location before reinstalling. Keep the originals of your Markdown files and your profile in place.
+3. Download the [previous Windows x64 installer](https://github.com/rheiger/markWriter/releases/tag/v2.33.3), verify it against that release's `SHA256SUMS`, and run it. Launch MarkWriter from Start and confirm its version in **About MarkWriter**. Open a known saved document and check that any recovery draft is available.
+4. In File Explorer, choose **Open with → MarkWriter** or check the Preview pane if you use the bundled preview. Windows chooses the effective editor and preview provider from your existing associations.
+
+The Windows installer, editor and Explorer preview DLL are unsigned. Check the installer against the release’s `SHA256SUMS`.
+
+## Ubuntu 26.04 x64
+
+Close any running MarkWriter before replacing the editor package. Install with `sudo apt install ./MarkWriter-2.34.0-ubuntu-26.04-x64.deb`. In GNOME Files, right-click a Markdown file (`.md`, `.markdown` or `.mkd`), select **Open With…**, and choose **MarkWriter**. Enable **Always use for this file type** only if you want to change the default Markdown editor. Manage the optional Sushi and Dolphin preview providers separately and remove or disable them before replacing their files during rollback. See the [Ubuntu preview setup](https://github.com/rheiger/markWriter/blob/v2.7.5/docs/install-2.7.5.md#ubuntu-2604-x64) for enablement and removal commands. To remove the editor, close it and run `sudo apt remove mark-writer`. For rollback, keep the profile backup and reinstall the [previous verified DEB](https://github.com/rheiger/markWriter/releases/tag/v2.33.3) with `sudo apt install --allow-downgrades ./MarkWriter-2.33.3-ubuntu-26.04-x64.deb`. Open a saved document from the editor and verify your recovery drafts.
+
+MarkWriter can check for stable updates at startup and every 24 hours while it is running. Automatic checks can be turned off in Settings. Choose **Skip This Release** to suppress automatic notices for that version, or **Remind Me Later** to defer the next notice for 24 hours. To check manually, use **MarkWriter → Check for Updates…** on macOS or **Help → Check for Updates…** on Windows and Ubuntu. When a matching installer is available, the download opens in your default browser for manual installation.
