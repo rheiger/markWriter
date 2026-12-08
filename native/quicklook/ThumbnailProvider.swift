@@ -1,9 +1,12 @@
 import AppKit
 import QuickLookThumbnailing
 import WebKit
+import os
 
 @objc(ThumbnailProvider)
 final class ThumbnailProvider: QLThumbnailProvider {
+    private static let log = Logger(subsystem: "com.markwriter.app.quicklook", category: "thumbnail")
+
     override func provideThumbnail(for request: QLFileThumbnailRequest,
                                    _ handler: @escaping (QLThumbnailReply?, Error?) -> Void) {
         Task {
@@ -12,13 +15,18 @@ final class ThumbnailProvider: QLThumbnailProvider {
                 guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
                     throw CocoaError(.coderInvalidValue)
                 }
+                Self.log.info("Thumbnail requested width=\(Int(size.width), privacy: .public) height=\(Int(size.height), privacy: .public)")
                 let html = try await FinderDocument.html(for: request.fileURL)
                 let bitmap = try await ThumbnailSnapshot().render(html: html, size: size, scale: request.scale)
+                Self.log.info("Thumbnail complete bitmapWidth=\(bitmap.width, privacy: .public) bitmapHeight=\(bitmap.height, privacy: .public)")
                 handler(QLThumbnailReply(contextSize: size, drawing: { context in
                     context.draw(bitmap, in: CGRect(origin: .zero, size: size))
                     return true
                 }), nil)
-            } catch { handler(nil, error) }
+            } catch {
+                Self.log.error("Thumbnail result unavailable")
+                handler(nil, error)
+            }
         }
     }
 }

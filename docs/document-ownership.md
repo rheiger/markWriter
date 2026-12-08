@@ -57,9 +57,12 @@ single versioned JSON file under Application Support. The Finder extension
 uses the ordinary user profile. An isolated editor profile and a window's
 temporary override apply to that editor session only. A missing, invalid,
 unsupported or oversized preference record gives Finder the default of on.
-Restoring an earlier version 1 file takes effect on the next provider request.
+Restoring an earlier version 1 file takes effect on the next provider request. Finder can reuse a cached thumbnail independently
+of the application.
 
-Finder returns static HTML with source-numbered Markdown blocks, local row
+Finder Space receives static HTML. Finder’s thumbnail provider draws the same
+HTML into a bounded, nonpersistent WebKit bitmap for the Preview pane. Both
+surfaces use source-numbered Markdown blocks, local row
 numbers for highlighted snippets, and gaps for rendered diagrams and math.
 Long lines wrap under their content. Unknown fences keep source numbers,
 and failed visualizations retain readable source with dashed gutter labels.
