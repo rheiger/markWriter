@@ -37,7 +37,7 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             $visible = $true
             $controls = @($window.FindAll($tree::Descendants, $condition) | Where-Object { !$_.Current.IsOffscreen })
             $names = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique)
-            if ($Action -in @('upgrade','repair') -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
+            if ($Action -in @('upgrade','repair','recover stranded uninstaller') -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
                 throw "Upgrade offered the previous uninstall workflow: $names"
             }
             # Standard dialogs use IDNO (7) for the safe downgrade decision.
@@ -85,8 +85,12 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
     throw "Timed out in the $Action wizard. Last observed page: $lastPage"
 }
 
-$baseline = node --input-type=module -e "import { rollbackBaseline as b } from './tools/release-policy.mjs'; console.log(JSON.stringify({ version: b.version, ...b.packages['windows-x64'] }))" | ConvertFrom-Json
-if ($LASTEXITCODE -or !$baseline.packageSha256) { throw 'Cannot read the pinned rollback baseline.' }
+# Regression baseline: the public release whose interactive uninstaller stranded its image.
+$baseline = @{
+    version = '2.33.3'
+    packageSha256 = '98108a102e91dafd38f2824dfeb3aefac705980174c2ba600df3d3a25076fddd'
+    executableSha256 = 'cf68be313a4e80e85733acb9877241d8da5a860d79cd45dbf61bb43b9508346b'
+}
 $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
 if ([version]$version -le [version]$baseline.version) { throw 'Interactive acceptance requires an upgrade.' }
 $installer = (Get-Item "src-tauri/target/release/bundle/nsis/MarkWriter_${version}_x64-setup.exe").FullName
@@ -113,6 +117,10 @@ try {
     $seed = Start-Process $previous -ArgumentList '/S' -Wait -PassThru
     if ($seed.ExitCode -ne 0 -or (Get-FileHash $binary).Hash -ne $baseline.executableSha256 -or
         (Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne $baseline.version) { throw 'Previous machine package not installed.' }
+    $releasedUninstaller = Join-Path $env:RUNNER_TEMP 'MarkWriter-2.33.3-uninstaller.bin'
+    Copy-Item -LiteralPath $uninstaller -Destination $releasedUninstaller
+    $releasedHash = (Get-FileHash $releasedUninstaller).Hash
+    if ($releasedHash -ne '67ce46541dd8bb8e7043e66e1272e181f1581a7b2f3eceb4f4e69d3f6ce4ce4d') { throw "Unexpected v2.33.3 uninstall.exe digest: $releasedHash" }
     New-Item -ItemType Directory -Force $profile | Out-Null
     Set-Content -LiteralPath $sentinel -Value 'Preserve this user profile' -NoNewline
     $userHash = (Get-FileHash $sentinel).Hash
@@ -144,6 +152,36 @@ try {
     if ($marker -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
         throw 'Final uninstall must remove its own image, installed directory and uninstall registration and preserve the profile.'
     }
+    # Model a prior uninstall with neither Programs and Features registration
+    # nor an ownership marker. Unknown and mixed contents must stay untouched.
+    New-Item -ItemType Directory $dir | Out-Null
+    Copy-Item -LiteralPath $releasedUninstaller -Destination $uninstaller
+    $unowned = Join-Path $dir 'unrelated.txt'
+    Set-Content -LiteralPath $unowned -Value 'Retain this unrelated file' -NoNewline
+    $unownedHash = (Get-FileHash $unowned).Hash
+    $refused = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+    if (!$refused.ExitCode -or (Get-FileHash $unowned).Hash -ne $unownedHash -or
+        (Get-FileHash $uninstaller).Hash -ne $releasedHash -or (Test-Path $binary)) {
+        throw 'Unmarked folder with mixed contents must be preserved intact.'
+    }
+    Remove-Item -LiteralPath $unowned
+    $changed = [IO.File]::ReadAllBytes($releasedUninstaller)
+    $changed[100] = $changed[100] -bxor 1
+    [IO.File]::WriteAllBytes($uninstaller, $changed)
+    $unknownHash = (Get-FileHash $uninstaller).Hash
+    $refused = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+    if (!$refused.ExitCode -or (Get-FileHash $uninstaller).Hash -ne $unknownHash -or (Test-Path $binary)) {
+        throw 'An unrecognized uninstaller must remain untouched.'
+    }
+    Copy-Item -LiteralPath $releasedUninstaller -Destination $uninstaller -Force
+    Invoke-InstallWizard $installer 'recover stranded uninstaller'
+    if ((Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne $version -or
+        (Get-FileHash $binary).Hash -ne (Get-FileHash $built).Hash -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+        throw 'Setup did not recover the original stranded v2.33.3 uninstaller and preserve the profile.'
+    }
+    $removed = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+    if ($removed.ExitCode -or (Test-Path $dir) -or (Test-Path $arp)) { throw 'Recovered installation did not uninstall cleanly.' }
+    $receipt.stranded = @{ releasedUninstallerSha256 = $releasedHash; mixedFilesPreserved = $true; unknownDigestPreserved = $true }
     $receipt.passed = $true
 } catch {
     $receipt.error = $_.ToString()

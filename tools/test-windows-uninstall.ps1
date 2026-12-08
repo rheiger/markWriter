@@ -80,6 +80,7 @@ try {
         os = $wizard.os
         previous = $wizard.previous
         candidate = $wizard.candidate
+        stranded = $wizard.stranded
         pages = @($wizard.pages | Select-Object action, window, button)
         passed = $true
     }
