@@ -1,3 +1,5 @@
+import { FINDER_NUMBERED_LINES } from './quickLookMarkdown'
+
 // Insert empty gutter anchors into highlighted or plain code without altering its
 // text. A token span may cross newlines; retain that span and its color.
 export function addFinderCodeLines(pre: Element, kind: 'source' | 'snippet' | 'block') {
@@ -7,13 +9,14 @@ export function addFinderCodeLines(pre: Element, kind: 'source' | 'snippet' | 'b
   const walk = doc.createTreeWalker(code, NodeFilter.SHOW_TEXT)
   const nodes: Text[] = []
   for (let node = walk.nextNode(); node; node = walk.nextNode()) nodes.push(node as Text)
-  let line = kind === 'snippet' ? 1 : Number(pre.getAttribute('data-ql-start'))
+  let sourceLine = Number(pre.getAttribute('data-ql-start'))
+  let line = kind === 'snippet' ? 1 : sourceLine
   let atStart = true
   for (const node of nodes) {
     const value = node.data
     const fragment = doc.createDocumentFragment()
     for (let start = 0; start < value.length;) {
-      if (atStart) {
+      if (atStart && sourceLine++ <= FINDER_NUMBERED_LINES) {
         const marker = doc.createElement('span')
         marker.setAttribute('aria-hidden', 'true')
         marker.dataset.qlKind = kind

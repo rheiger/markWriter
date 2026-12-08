@@ -17,7 +17,8 @@ enum PreviewRenderer {
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><style>body{font:16px -apple-system,system-ui;line-height:1.5;max-width:880px;margin:2em auto;padding:0 1em;color:CanvasText;background:Canvas;color-scheme:light dark}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(128,128,128,.12);padding:1em}p{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;max-width:100%;margin:1em 0}th,td{border:1px solid GrayText;padding:.3em .6em;overflow-wrap:anywhere}th{background:rgba(128,128,128,.12)}:not(pre)>code{background:rgba(128,128,128,.12);padding:.1em .2em}.markdown-link{text-decoration:underline;text-decoration-style:dotted}.notice{opacity:.75}
         body[data-ql-numbered]{position:relative;padding-inline-start:calc(var(--ql-digits)*1ch + 2.4em)}
-        [data-ql-line]{position:absolute;left:.3em;width:calc(var(--ql-digits)*1ch + .5em);text-align:right;color:GrayText;font:normal 12px/1.8 ui-monospace,Menlo,monospace;-webkit-user-select:none;user-select:none}
+        [data-ql-line],.ql-line-end{position:absolute;left:.3em;width:calc(var(--ql-digits)*1ch + .5em);text-align:right;color:GrayText;font:normal 12px/1.8 ui-monospace,Menlo,monospace;-webkit-user-select:none;user-select:none}
+         .ql-line-end{height:1.8em;background:Canvas;pointer-events:none}
         [data-ql-line]::before{content:attr(data-ql-line)}
         [data-ql-kind=block]::before{border-bottom:1px dashed currentColor}
         body[data-ql-numbered] pre{tab-size:4}

@@ -62,3 +62,22 @@ describe('static Finder Markdown with the editor closed', () => {
     expect(doc.querySelector('code')?.textContent).toBe('/* one\n  two */ const y = 1\n')
   })
 })
+
+it('retains ordinary soft-break whitespace and anchors the following first grapheme in tight lists', async () => {
+  const source = '- a first row\n  **🧑🏽‍💻 continues** on this line'
+  const on = (await render(source)).querySelector('li')!
+  const off = (await render(source, false)).querySelector('li')!
+  expect(on.textContent).toBe(off.textContent)
+  expect(on.querySelector('br')).toBeNull()
+  expect(on.querySelector('.ql-soft-start')?.previousSibling?.textContent).toBe('🧑🏽‍💻')
+  expect(on.querySelector('.ql-line-end')).not.toBeNull()
+})
+
+it.each([true, false])('bounds line anchors while keeping rich content beyond 4,096 source lines (enabled %s)', async enabled => {
+  const source = '# Early\n' + '\n'.repeat(4095) + '# Final\n\n**Still formatted**'
+  const doc = await render(source, enabled)
+  expect([...doc.querySelectorAll('h1')].map(h => h.textContent)).toEqual(['Early', 'Final'])
+  expect(doc.querySelector('strong')?.textContent).toBe('Still formatted')
+  expect(labels(doc)).toEqual(enabled ? [[1, 'source']] : [])
+  expect(doc.body.textContent?.includes('first 4,096')).toBe(enabled)
+})

@@ -6,7 +6,7 @@ import { createQuickLookHighlighter, highlightedHtml, SQL_FALLBACK_NOTICE } from
 import { addFinderCodeLines } from './quickLookCodeLines'
 import { renderMathSource } from './mathEngine'
 import { MATH_LIMITS, mathBytes, validateMathOutput } from './mathSafety'
-import { renderQuickLookMarkdown } from './quickLookMarkdown'
+import { renderQuickLookMarkdown, anchorFinderSoftBreaks, FINDER_NUMBERED_LINES } from './quickLookMarkdown'
 import { renderToString } from '@plantuml/core'
 import { checkPlantUmlSvg, validatePlantUml } from './plantUmlSafety'
 import { sanitizePlantUmlSvg } from './plantumlSvg'
@@ -114,10 +114,16 @@ export async function quickLookRender(html: string, markdown?: string | null): P
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   if (typeof markdown === 'string') {
     const fragment = parsed.createElement('template')
-    // Keep the native bounded source fallback for exceptionally large line counts.
-    if (parsed.body.hasAttribute('data-ql-numbered') && markdown.split(/\r\n?|\n/, 4097).length > 4096) return html
-    fragment.innerHTML = renderQuickLookMarkdown(markdown, parsed.body.hasAttribute('data-ql-numbered'))
+    const numbered = parsed.body.hasAttribute('data-ql-numbered')
+    fragment.innerHTML = renderQuickLookMarkdown(markdown, numbered)
     parsed.body.replaceChildren(fragment.content)
+    if (numbered) anchorFinderSoftBreaks(parsed)
+    if (numbered && markdown.split(/\r\n?|\n/, FINDER_NUMBERED_LINES + 1).length > FINDER_NUMBERED_LINES) {
+      const notice = parsed.createElement('p')
+      notice.className = 'notice'
+      notice.textContent = 'Showing line numbers for the first 4,096 source lines.'
+      parsed.body.prepend(notice)
+    }
   }
   const highlight = createQuickLookHighlighter()
   const encoder = new TextEncoder()
