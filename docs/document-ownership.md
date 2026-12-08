@@ -63,5 +63,6 @@ Finder returns static HTML with source-numbered Markdown blocks, local row
 numbers for highlighted snippets, and gaps for rendered diagrams and math.
 Long lines wrap under their content. Unknown fences keep source numbers,
 and failed visualizations retain readable source with dashed gutter labels.
-Finder renders explicit math fences up to 512 UTF-8 bytes as native MathML.
-Longer equations remain visible as source in the limited Finder pane.
+Finder renders explicit math fences as native MathML within the editor’s math
+budgets. An equation whose typeset width exceeds the 800-point Finder preview
+remains readable as wrapped source.

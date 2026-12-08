@@ -20,7 +20,17 @@ const MERMAID_TOTAL_CHARS = 16 * 1024
 const MAX_SVG_BYTES = 512 * 1024
 const MAX_PNG_BYTES = 3 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-const FINDER_MATH_BYTES = 512
+// PreviewProvider requests an 800-point static HTML reply. MathML cannot wrap
+// every expression. Measure its natural width in the isolated WebKit layout.
+const FINDER_REPLY_WIDTH = 800
+function fitsFinderPreview(formula: Element) {
+  const measure = document.createElement('div')
+  measure.style.cssText = 'position:absolute;visibility:hidden;width:max-content;font-size:16px'
+  measure.append(formula)
+  document.body.append(measure)
+  try { return measure.getBoundingClientRect().width <= FINDER_REPLY_WIDTH }
+  finally { measure.remove() }
+}
 
 function safeMermaid(source: string): string | null {
   if (!source.trim() || source.length > MERMAID_BLOCK_CHARS || /^\s*---(?:\s|$)/.test(source) || /%%\s*\{/i.test(source) || /(?:#0*60;|#x0*3c;|&(?:lt|#0*60|#x0*3c);)/i.test(source)) return null
@@ -125,8 +135,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
       const notice = parsed.createElement('p')
       notice.className = 'notice'
       notice.textContent = 'Math preview unavailable. Showing the original equation.'
-      if (bytes > FINDER_MATH_BYTES || ++mathBlocks > MATH_LIMITS.documentBlocks || (mathInput += bytes) > MATH_LIMITS.documentInputBytes) {
-        if (bytes > FINDER_MATH_BYTES) notice.textContent = 'Equation exceeds the 512-byte Finder math limit. Showing the original equation.'
+      if (++mathBlocks > MATH_LIMITS.documentBlocks || (mathInput += bytes) > MATH_LIMITS.documentInputBytes) {
         pre.before(notice)
         continue
       }
@@ -136,6 +145,11 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
         if (!formula) continue
         formula.setAttribute('display', 'block')
+        if (!fitsFinderPreview(formula)) {
+          notice.textContent = 'Equation is wider than the Finder preview. Showing the original equation.'
+          pre.before(notice)
+          continue
+        }
         const delta = encoder.encode(formula.outerHTML).length - encoder.encode(pre.outerHTML).length
         if (outputBytes + delta > contentLimit) continue
         pre.replaceWith(formula)
