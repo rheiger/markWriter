@@ -154,20 +154,21 @@ def registration_status(app, slot):
     """Inspect only MarkWriter registrations, rejecting a registered staging slot."""
     selected = []
     others = set()
-    for name in removal.registration_paths():
-        record = Path(name)
-        if record == slot / removal.EXT:
-            raise removal.Refusal('The staging bundle must stay unregistered')
-        try:
-            if record.samefile(slot / removal.EXT):
+    for path, records in removal.registered_providers(app, slot):
+        for name in records:
+            record = Path(name)
+            if record == slot / path:
                 raise removal.Refusal('The staging bundle must stay unregistered')
-            if record.samefile(app / removal.EXT):
-                selected.append(record)
-                continue
-        except FileNotFoundError:
-            # Leave stale, unrelated records alone.
-            pass
-        others.add(record)
+            try:
+                if (slot / path).exists() and record.samefile(slot / path):
+                    raise removal.Refusal('The staging bundle must stay unregistered')
+                if (app / path).exists() and record.samefile(app / path):
+                    selected.append(record)
+                    continue
+            except FileNotFoundError:
+                # Leave stale, unrelated records alone.
+                pass
+            others.add(record)
     return selected, others
 
 
@@ -235,7 +236,7 @@ def run_locked(app, slot, old, new, *, apply, rollback):
     removal.register(app, *installed)
     verify_pair(app, slot, old, new, proofs)
     selected, remaining = registration_status(app, slot)
-    if not selected or not others.issubset(remaining):
+    if not all(any(record.samefile(app / path) for record in selected) for path in removal.provider_paths(app)) or not others.issubset(remaining):
         raise removal.Refusal('Could not confirm selected and competing extension registrations')
     print(f'Verified version {desired} at {app}. Transaction journal and both bundles retained.')
     print('PlugInKit reports the selected path. Verify the active provider and version in Finder.')

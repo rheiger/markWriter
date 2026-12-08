@@ -27,10 +27,13 @@ OLD, NEW = '2.13.3', '2.14.3'
 
 def bundle(path, version, *, native=False):
     build = version.replace('.', '')
-    for target, executable, bundle_id, package_type in (
+    targets = [
         (path / removal.EXT, 'QuickLookPrototype', 'com.markwriter.app.quicklook', 'XPC!'),
-        (path, 'markwriter', 'com.markwriter.app', 'APPL'),
-    ):
+    ]
+    if tuple(map(int, version.split('.')[:2])) >= (2, 34):
+        targets.append((path / removal.THUMB, 'MarkWriterThumbnail', 'com.markwriter.app.thumbnail', 'XPC!'))
+    targets.append((path, 'markwriter', 'com.markwriter.app', 'APPL'))
+    for target, executable, bundle_id, package_type in targets:
         contents = target / 'Contents'
         binary = contents / 'MacOS' / executable
         binary.parent.mkdir(parents=True)
@@ -47,7 +50,7 @@ def bundle(path, version, *, native=False):
         }
         if package_type == 'XPC!':
             metadata['NSExtension'] = {
-                'NSExtensionPointIdentifier': 'com.apple.quicklook.preview',
+                'NSExtensionPointIdentifier': 'com.apple.quicklook.thumbnail' if target == path / removal.THUMB else 'com.apple.quicklook.preview',
             }
         (contents / 'Info.plist').write_bytes(plistlib.dumps(metadata))
         if native:
@@ -145,6 +148,34 @@ class TransactionTest(Trial):
         self.run_tool(apply=True, rollback=True)
         self.assert_pair(OLD, NEW)
         self.assertEqual(self.mock_exchange_paths.call_count, 2)
+
+    def test_upgrade_and_rollback_across_thumbnail_introduction(self):
+        new = '2.34.0'
+        shutil.rmtree(self.slot)
+        bundle(self.slot, new)
+        self.mock_registration_paths.side_effect = lambda identifier='com.markwriter.app.quicklook': sorted(
+            path for path in self.registrations if Path(path).name ==
+            (removal.THUMB.name if identifier == 'com.markwriter.app.thumbnail' else removal.EXT.name))
+        update.run(self.app, OLD, new, apply=True)
+        self.assertIn(str(self.app / removal.THUMB), self.registrations)
+        self.assertIn(str(self.app / removal.EXT), self.registrations)
+        update.run(self.app, OLD, new, apply=True, rollback=True)
+        self.assertNotIn(str(self.app / removal.THUMB), self.registrations)
+        self.assertIn(str(self.app / removal.EXT), self.registrations)
+        self.assertIn(str(self.other / removal.EXT), self.registrations)
+        self.assertEqual(version(self.app), OLD)
+
+    def test_thumbnail_seal_and_identity_are_part_of_verified_removal(self):
+        path = self.root / 'current.app'
+        bundle(path, '2.34.0')
+        removal.verify(path, '2.34.0')
+        proof = removal.identity(path)
+        binary = path / removal.THUMB / 'Contents/MacOS/MarkWriterThumbnail'
+        binary.write_text('changed thumbnail')
+        self.assertNotEqual(removal.identity(path), proof)
+        shutil.rmtree(path / removal.THUMB)
+        with self.assertRaises(removal.Refusal):
+            removal.verify(path, '2.34.0')
 
     def test_interrupted_install_resumes_without_swapping_back(self):
         def crash_after_swap(*args):
