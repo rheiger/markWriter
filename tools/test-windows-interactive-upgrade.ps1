@@ -1,0 +1,130 @@
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Windows installer UI acceptance requires a disposable hosted Windows desktop.'
+}
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class InstallerButton {
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr button);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}
+'@
+
+function Invoke-InstallWizard([string]$File, [string]$Action) {
+    $process = Start-Process -FilePath $File -PassThru
+    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+    $dialog = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+    $tree = [System.Windows.Automation.TreeScope]
+    $condition = [System.Windows.Automation.Condition]::TrueCondition
+    $finishClicked = $false
+    $lastPage = ''
+    $deadline = [DateTime]::UtcNow.AddMinutes(2)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        $visible = $false
+        foreach ($window in $desktop.FindAll($tree::Children, $dialog)) {
+            $windowId = $window.Current.ProcessId
+            if ($windowId -ne $process.Id) {
+                # NSIS launches its ordinary uninstaller UI from a temporary copy.
+                $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$windowId"
+                if (!$owner -or $owner.ParentProcessId -ne $process.Id) { continue }
+            }
+            $visible = $true
+            $controls = @($window.FindAll($tree::Descendants, $condition) | Where-Object { !$_.Current.IsOffscreen })
+            $names = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique)
+            if ($Action -eq 'upgrade' -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
+                throw "Upgrade offered the previous uninstall workflow: $names"
+            }
+            $next = [InstallerButton]::GetDlgItem([IntPtr]$window.Current.NativeWindowHandle, 1)
+            if (!$next -or ![InstallerButton]::IsWindowEnabled($next)) { continue }
+            $button = $controls | Where-Object { $_.Current.NativeWindowHandle -eq $next.ToInt32() } | Select-Object -First 1
+            if (!$button) { continue }
+            $label = $button.Current.Name.Replace('&','').Trim()
+            if ($label -notin @('Next >','Next','Install','Finish','Uninstall','Close')) {
+                throw "Unexpected $Action dialog '$($window.Current.Name)': $names"
+            }
+            $page = ($names -join '|')
+            if ($page -eq $lastPage) { continue }
+            $lastPage = $page
+            if ($label -eq 'Finish') {
+                $launch = $controls | Where-Object { $_.Current.Name.Replace('&','') -match '^Run MarkWriter' } | Select-Object -First 1
+                if (!$launch) { throw "Cannot identify launch checkbox on the finish page: $names" }
+                $toggle = $launch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+                if ($toggle.Current.ToggleState -eq 'On') { $toggle.Toggle() }
+                if ($toggle.Current.ToggleState -ne 'Off') { throw 'Could not leave MarkWriter closed.' }
+            }
+            if ($Action -eq 'uninstall' -and $label -eq 'Uninstall') {
+                $deleteData = $controls | Where-Object { $_.Current.Name -match 'delete.*data' } | Select-Object -First 1
+                if (!$deleteData -or $deleteData.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off') {
+                    throw "Uninstall did not default to preserving user data: $names"
+                }
+            }
+            $receipt.pages.Add(@{ action = $Action; window = $window.Current.Name; button = $label; visibleText = $names })
+            Write-Host "$Action wizard: $label"
+            if (![InstallerButton]::PostMessageW($next, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw "Cannot invoke $label" }
+            if ($label -in @('Finish','Close')) { $finishClicked = $true }
+            break
+        }
+        if (!$visible -and $finishClicked -and $process.HasExited) {
+            if ($process.ExitCode -ne 0) { throw "$Action exited with $($process.ExitCode)" }
+            return
+        }
+    }
+    throw "Timed out in the $Action wizard. Last observed page: $lastPage"
+}
+
+$baseline = node --input-type=module -e "import { rollbackBaseline as b } from './tools/release-policy.mjs'; console.log(JSON.stringify({ version: b.version, ...b.packages['windows-x64'] }))" | ConvertFrom-Json
+if ($LASTEXITCODE -or !$baseline.packageSha256) { throw 'Cannot read the pinned rollback baseline.' }
+$version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+if ([version]$version -le [version]$baseline.version) { throw 'Interactive acceptance requires an upgrade.' }
+$installer = (Get-Item "src-tauri/target/release/bundle/nsis/MarkWriter_${version}_x64-setup.exe").FullName
+$dir = Join-Path $env:ProgramFiles 'MarkWriter'
+$binary = Join-Path $dir 'markwriter.exe'
+$uninstaller = Join-Path $dir 'uninstall.exe'
+$arp = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MarkWriter'
+if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp)) { throw 'Expected a fresh disposable desktop.' }
+$asset = "MarkWriter-$($baseline.version)-windows-x64.exe"
+$previous = Join-Path $env:RUNNER_TEMP $asset
+$profile = Join-Path $env:LOCALAPPDATA 'com.markwriter.app'
+$sentinel = Join-Path $profile "pi-upgrade-$([guid]::NewGuid()).txt"
+$receipt = [ordered]@{
+    passed = $false
+    source = $env:GITHUB_SHA
+    os = [Environment]::OSVersion.VersionString
+    previous = $baseline
+    candidate = @{ version = $version; assetSha256 = (Get-FileHash $installer).Hash }
+    pages = [Collections.Generic.List[object]]::new()
+}
+try {
+    Invoke-WebRequest "https://github.com/rheiger/markWriter/releases/download/v$($baseline.version)/$asset" -OutFile $previous -MaximumRetryCount 3
+    if ((Get-FileHash $previous).Hash -ne $baseline.packageSha256) { throw 'Previous installer hash mismatch.' }
+    $seed = Start-Process $previous -ArgumentList '/S' -Wait -PassThru
+    if ($seed.ExitCode -ne 0 -or (Get-FileHash $binary).Hash -ne $baseline.executableSha256 -or
+        (Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne $baseline.version) { throw 'Previous machine package not installed.' }
+    New-Item -ItemType Directory -Force $profile | Out-Null
+    Set-Content -LiteralPath $sentinel -Value 'Preserve this user profile' -NoNewline
+    $userHash = (Get-FileHash $sentinel).Hash
+    Invoke-InstallWizard $installer 'upgrade'
+    $registered = Get-ItemProperty -LiteralPath $arp
+    $built = 'src-tauri/target/release/markwriter.exe'
+    if ($registered.DisplayVersion -ne $version -or $registered.UninstallString -ne ('"' + $uninstaller + '"') -or
+        !(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or (Get-FileHash $binary).Hash -ne (Get-FileHash $built).Hash -or
+        (Get-FileHash "$dir/MarkWriterPreview.dll").Hash -ne (Get-FileHash 'src-tauri/windows/MarkWriterPreview.dll').Hash -or
+        (Get-FileHash $sentinel).Hash -ne $userHash) { throw 'Upgrade did not install the exact expected package and preserve user data.' }
+    Invoke-InstallWizard ($registered.UninstallString.Trim('"')) 'uninstall'
+    if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+        throw 'Final uninstall must remove its own image, installed directory and uninstall registration and preserve the profile.'
+    }
+    $receipt.passed = $true
+} catch {
+    $receipt.error = $_.ToString()
+    throw
+} finally {
+    $receipt | ConvertTo-Json -Depth 8 | Set-Content 'package-acceptance-results/windows-interactive-upgrade.json'
+    if (Test-Path -LiteralPath $sentinel) { Remove-Item -LiteralPath $sentinel }
+}
