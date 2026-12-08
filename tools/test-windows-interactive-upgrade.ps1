@@ -37,7 +37,7 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             $visible = $true
             $controls = @($window.FindAll($tree::Descendants, $condition) | Where-Object { !$_.Current.IsOffscreen })
             $names = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique)
-            if ($Action -eq 'upgrade' -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
+            if ($Action -in @('upgrade','repair') -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
                 throw "Upgrade offered the previous uninstall workflow: $names"
             }
             $next = [InstallerButton]::GetDlgItem([IntPtr]$window.Current.NativeWindowHandle, 1)
@@ -116,8 +116,16 @@ try {
         !(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or (Get-FileHash $binary).Hash -ne (Get-FileHash $built).Hash -or
         (Get-FileHash "$dir/MarkWriterPreview.dll").Hash -ne (Get-FileHash 'src-tauri/windows/MarkWriterPreview.dll').Hash -or
         (Get-FileHash $sentinel).Hash -ne $userHash) { throw 'Upgrade did not install the exact expected package and preserve user data.' }
+    # A previous failed cleanup may have left the app registered without its
+    # uninstaller. Repair must restore it without a browse or uninstall prompt.
+    Move-Item -LiteralPath $uninstaller -Destination (Join-Path $env:RUNNER_TEMP 'prior-MarkWriter-uninstaller.exe')
+    Invoke-InstallWizard $installer 'repair'
+    if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+        throw 'Repair did not restore the missing uninstaller and preserve user data.'
+    }
     Invoke-InstallWizard ($registered.UninstallString.Trim('"')) 'uninstall'
-    if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+    $marker = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\markwriter\MarkWriter' -Name ProtectedInstall -ErrorAction SilentlyContinue
+    if ($marker -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
         throw 'Final uninstall must remove its own image, installed directory and uninstall registration and preserve the profile.'
     }
     $receipt.passed = $true

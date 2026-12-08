@@ -147,6 +147,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  !insertmacro MW_RemoveValue "${MW_MACHINE_LOCATION}" "ProtectedInstall" "$INSTDIR"
   !insertmacro MW_RemoveExtension ".md"
   !insertmacro MW_RemoveExtension ".markdown"
   !insertmacro MW_RemoveValue "${MW_REGISTERED_APPS}" "MarkWriter" "${MW_CAPABILITIES}"
