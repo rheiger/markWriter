@@ -58,7 +58,7 @@
     "name": "binary.jsonb",
     "usage": "control",
     "hex": "0100",
-    "finder": "No declared JSONB type",
+    "finder": "JSONB document",
     "expected": "Binary-signature control reports a binary JSONB limitation when routed.",
     "fragments": [
       "Binary JSONB is not supported"
@@ -139,7 +139,7 @@
     "name": "example.bash",
     "usage": "sample",
     "text": "#!/bin/bash\nprintf hello\n",
-    "finder": "Bash conforms to public.shell-script on tested hosts",
+    "finder": "public.bash-script",
     "expected": "Escaped source eligible for Bash syntax colors.",
     "fragments": [
       "data-language=\"bash\"",
@@ -241,7 +241,7 @@
     "name": "example.jsonb",
     "usage": "control",
     "text": "{\"key\":true}\n",
-    "finder": "No declared JSONB type",
+    "finder": "JSONB document",
     "expected": "JSON text in a .jsonb file is eligible for JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -263,7 +263,7 @@
     "name": "example.lock",
     "usage": "control",
     "text": "unrecognized lock content\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "Unsupported type notice and readable literal source.",
     "fragments": [
       "Unsupported file type",
@@ -316,8 +316,8 @@
     "name": "example.mdown",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Host-dependent",
-    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "finder": "Markdown alias",
+    "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
     ]
@@ -348,8 +348,8 @@
     "name": "example.mkd",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Host-dependent",
-    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "finder": "Markdown alias",
+    "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
     ]
@@ -419,8 +419,8 @@
     "name": "example.rs",
     "usage": "control",
     "text": "fn main() { println!(\"Café\"); }\n",
-    "finder": "No Rust declaration",
-    "expected": "Rust routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "finder": "Rust source fallback",
+    "expected": "Readable literal Rust source.",
     "fragments": [
       "Unsupported file type",
       "fn main()"
@@ -441,7 +441,7 @@
     "name": "example.spec",
     "usage": "control",
     "text": "Name: fixture\nVersion: 1\n",
-    "finder": "No RPM spec registration",
+    "finder": "RPM spec file",
     "expected": "Unsupported type notice and readable literal source.",
     "fragments": [
       "Unsupported file type",
@@ -548,7 +548,7 @@
     "name": "flake.lock",
     "usage": "control",
     "text": "{\"version\":7,\"root\":\"root\",\"nodes\":{\"root\":{}}}\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "A recognized flake.lock requests JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -644,7 +644,7 @@
     "usage": "sample",
     "source": "tools/fixtures/technical-writing-2.5.md",
     "finder": "Markdown",
-    "expected": "App Preview adds math, Mermaid, DOT and JavaScript colors. Finder has separate Markdown enrichment. math is app coverage.",
+    "expected": "Offline Markdown preview with math, a JavaScript fence, Mermaid and DOT. Wide expressions retain their original notation.",
     "fragments": [
       "<h1>",
       "data-language=\"math\"",
@@ -657,7 +657,7 @@
     "name": "uv.lock",
     "usage": "control",
     "text": "version = 1\nrevision = 1\n[[package]]\nname = \"fixture\"\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "A recognized uv.lock requests TOML colors when routed.",
     "fragments": [
       "data-language=\"toml\"",
