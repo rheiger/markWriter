@@ -26,6 +26,7 @@ func propertyList(_ url: URL) throws -> [String: Any] {
     return try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] ?? [:]
 }
 
+let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
 let tomlPreviewTypes: Set<String> = ["public.toml", "com.markwriter.toml-source"]
 
 let expectedScriptTypes = [
@@ -60,6 +61,12 @@ func run() throws {
         try require(excludedTypes.allSatisfy { !previewTypes.contains($0.identifier) },
                     "Found an excluded type in the packaged preview declarations")
         let hostPlist = try propertyList(app.appendingPathComponent("Contents/Info.plist"))
+        let editors = hostPlist["CFBundleDocumentTypes"] as? [[String: Any]]
+        let markdown = editors?.first { ($0["LSItemContentTypes"] as? [String]) == ["net.daringfireball.markdown"] }
+        try require(markdown?["CFBundleTypeRole"] as? String == "Editor" &&
+                    markdown?["LSHandlerRank"] as? String == "Default" &&
+                    Set(markdown?["CFBundleTypeExtensions"] as? [String] ?? []) == markdownExtensions,
+                    "Expected the default-rank Markdown editor and its supported suffixes")
         let imports = hostPlist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
         try require(tomlPreviewTypes.isSubset(of: previewTypes),
                     "Expected both the existing and fallback TOML preview types")
@@ -116,9 +123,8 @@ func run() throws {
         )
         results[name] = current
 
-        // The app already has an alternate Markdown editor role. Test source
-        // formats independently of that longstanding document association.
-        if let prior = baseline[name], !["md", "markdown"].contains(ext.lowercased()) {
+        // A Markdown editor registration must preserve editors for other formats.
+        if let prior = baseline[name], !markdownExtensions.contains(ext.lowercased()) {
             if let original = prior.defaultApplication, current.defaultApplication != original {
                 violations.append("Existing default application changed for \(name)")
             }

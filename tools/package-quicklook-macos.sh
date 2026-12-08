@@ -35,9 +35,13 @@ case "$1" in
     fi
     # Import only the filename tags supported by the preview dispatcher.
     # This does not add editor document types to the host.
-    for type in JSONLines TOML PowerShell BatchFile; do
+    for type in Markdown JSONLines TOML PowerShell BatchFile; do
       plutil -insert UTImportedTypeDeclarations.0 -xml "$(cat "$root/native/quicklook/${type}Type.plist")" "$app_plist"
     done
+    # The pinned bundler emits legacy filename extensions. Launch Services
+    # resolves modern Markdown documents by their content type.
+    test "$(plutil -extract CFBundleDocumentTypes.0.CFBundleTypeName raw "$app_plist")" = 'Markdown document'
+    plutil -replace CFBundleDocumentTypes.0.LSItemContentTypes -json '["net.daringfireball.markdown"]' "$app_plist"
     plutil -lint "$app_plist"
     "$root/native/quicklook/build-experiment.sh" "$stage/extension-build"
     mkdir -p "$app/Contents/PlugIns"

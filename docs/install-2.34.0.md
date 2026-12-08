@@ -117,6 +117,8 @@ used a location other than the default shown above.
 
 Mount `MarkWriter-2.34.0-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
 
+MarkWriter registers as a default-rank editor for `.md`, `.markdown`, `.mdown` and `.mkd`. To choose it for an account with another Markdown editor, select a Markdown file in Finder, choose **File → Get Info → Open with → MarkWriter**, click **Change All…** and confirm. Double-click another Markdown file to verify. [Apple’s Finder instructions](https://support.apple.com/guide/mac-help/mh35597/mac)
+
 Gatekeeper may block the first launch of the downloaded app because the ad-hoc seal
 carries no Apple developer identity or notarization. After verifying the download,
 see [Apple's guidance on opening apps from unidentified developers](https://support.apple.com/en-us/102445).
