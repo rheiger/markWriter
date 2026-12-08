@@ -21,20 +21,18 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
         [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
     $tree = [System.Windows.Automation.TreeScope]
     $condition = [System.Windows.Automation.Condition]::TrueCondition
-    $finishClicked = $false
     $lastPage = ''
     $deadline = [DateTime]::UtcNow.AddMinutes(2)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 300
-        $visible = $false
         foreach ($window in $desktop.FindAll($tree::Children, $dialog)) {
+            if ($window.Current.IsOffscreen) { continue }
             $windowId = $window.Current.ProcessId
             if ($windowId -ne $process.Id) {
                 # NSIS launches its ordinary uninstaller UI from a temporary copy.
                 $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$windowId"
                 if (!$owner -or $owner.ParentProcessId -ne $process.Id) { continue }
             }
-            $visible = $true
             $controls = @($window.FindAll($tree::Descendants, $condition) | Where-Object { !$_.Current.IsOffscreen })
             $names = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique)
             if ($Action -in @('upgrade','repair','recover stranded uninstaller') -and ($names -match 'Uninstall before installing|Unable to uninstall|Do not uninstall|Choose the maintenance')) {
@@ -72,14 +70,20 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             }
             $receipt.pages.Add(@{ action = $Action; window = $window.Current.Name; button = $label; visibleText = $names })
             Write-Host "$Action wizard: $label"
-            if (![InstallerButton]::PostMessageW($next, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw "Cannot invoke $label" }
-            if ($label -in @('Finish','Close','No')) { $finishClicked = $true }
+            # Dispatch the observed button's BN_CLICKED command. The finish
+            # page moves focus to a checkbox when choosing to leave the app closed.
+            $wizard = Get-Process -Id $windowId -ErrorAction Stop
+            $ownerWindow = [IntPtr]$window.Current.NativeWindowHandle
+            if (![InstallerButton]::PostMessageW($ownerWindow, 0x0111, [IntPtr]$buttonId, $next)) { throw "Cannot invoke $label" }
+            if ($label -in @('Finish','Close','No')) {
+                # Wait on the process that owns the wizard. For uninstall this
+                # is NSIS's temporary child, independently of its launcher.
+                if (!$wizard.WaitForExit(15000)) { throw "$Action window owner $windowId still running after $label." }
+                $expectedExit = if ($Action -eq 'decline downgrade') { 1 } else { 0 }
+                if ($wizard.ExitCode -ne $expectedExit) { throw "$Action exited with $($wizard.ExitCode)" }
+                return
+            }
             break
-        }
-        if (!$visible -and $finishClicked -and $process.HasExited) {
-            $expectedExit = if ($Action -eq 'decline downgrade') { 1 } else { 0 }
-            if ($process.ExitCode -ne $expectedExit) { throw "$Action exited with $($process.ExitCode)" }
-            return
         }
     }
     throw "Timed out in the $Action wizard. Last observed page: $lastPage"
