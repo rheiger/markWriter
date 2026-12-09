@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>UTTypeIdentifier</key>
+		<string>com.markwriter.markdown-alias</string>
+		<key>UTTypeDescription</key>
+		<string>Markdown document</string>
+		<key>UTTypeConformsTo</key>
+		<array>
+			<string>net.daringfireball.markdown</string>
+			<string>public.plain-text</string>
+		</array>
+		<key>UTTypeTagSpecification</key>
+		<dict>
+			<key>public.filename-extension</key>
+			<array>
+				<string>mdown</string>
+				<string>mkd</string>
+			</array>
+		</dict>
+	</dict>
+	<dict>
+		<key>UTTypeIdentifier</key>
+		<string>com.markwriter.jsonb</string>
+		<key>UTTypeDescription</key>
+		<string>JSONB document</string>
+		<key>UTTypeConformsTo</key>
+		<array>
+			<string>public.data</string>
+		</array>
+		<key>UTTypeTagSpecification</key>
+		<dict>
+			<key>public.filename-extension</key>
+			<array>
+				<string>jsonb</string>
+			</array>
+		</dict>
+	</dict>
+	<dict>
+		<key>UTTypeIdentifier</key>
+		<string>com.markwriter.lock-file</string>
+		<key>UTTypeDescription</key>
+		<string>Dependency lock file</string>
+		<key>UTTypeConformsTo</key>
+		<array>
+			<string>public.data</string>
+		</array>
+		<key>UTTypeTagSpecification</key>
+		<dict>
+			<key>public.filename-extension</key>
+			<array>
+				<string>lock</string>
+			</array>
+		</dict>
+	</dict>
+	<dict>
+		<key>UTTypeIdentifier</key>
+		<string>com.markwriter.rpm-spec</string>
+		<key>UTTypeDescription</key>
+		<string>RPM spec file</string>
+		<key>UTTypeConformsTo</key>
+		<array>
+			<string>public.plain-text</string>
+		</array>
+		<key>UTTypeTagSpecification</key>
+		<dict>
+			<key>public.filename-extension</key>
+			<array>
+				<string>spec</string>
+			</array>
+		</dict>
+	</dict>
+	<dict>
+		<key>UTTypeIdentifier</key>
+		<string>com.markwriter.rust-source</string>
+		<key>UTTypeDescription</key>
+		<string>Rust source</string>
+		<key>UTTypeConformsTo</key>
+		<array>
+			<string>public.source-code</string>
+		</array>
+		<key>UTTypeTagSpecification</key>
+		<dict>
+			<key>public.filename-extension</key>
+			<array>
+				<string>rs</string>
+			</array>
+		</dict>
+	</dict>
+</array>
+</plist>

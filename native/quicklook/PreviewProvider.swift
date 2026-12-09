@@ -9,8 +9,7 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
 
     func providePreview(for request: QLFilePreviewRequest) async throws -> QLPreviewReply {
         let url = request.fileURL
-        guard !PreviewRenderer.declinesExtension(url.pathExtension) else { throw CocoaError(.featureUnsupported) }
-        let data = try SafeFileReader.read(url)
+        guard let data = try FinderFileRoute.previewData(url) else { return QLPreviewReply(fileURL: url) }
         let isMarkdown = PreviewRenderer.isMarkdown(url.pathExtension)
         let fallback = PreviewRenderer.render(data: data, extension: url.pathExtension, filename: url.lastPathComponent,
                                              lineNumbers: isMarkdown && FinderPreferences.lineNumbers())

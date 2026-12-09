@@ -8,7 +8,8 @@ pub fn is_markdown_path(path: &Path) -> bool {
     path.is_absolute()
         && path.extension().and_then(|value| value.to_str()).is_some_and(|extension| {
             extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
-                || (cfg!(target_os = "linux") && extension.eq_ignore_ascii_case("mkd"))
+                || (cfg!(any(target_os = "macos", target_os = "linux")) && extension.eq_ignore_ascii_case("mkd"))
+                || (cfg!(target_os = "macos") && extension.eq_ignore_ascii_case("mdown"))
         })
 }
 
@@ -112,6 +113,14 @@ impl OpenQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_aliases_match_the_platform_document_types() {
+        let directory = std::env::temp_dir();
+        assert_eq!(is_markdown_path(&directory.join("Document.MDOWN")), cfg!(target_os = "macos"));
+        assert_eq!(is_markdown_path(&directory.join("Document.MKD")), cfg!(any(target_os = "macos", target_os = "linux")));
+        assert!(!is_markdown_path(&directory.join("video.ts")));
+    }
 
     #[test]
     fn windows_argv_preserves_a_quoted_unicode_path_as_one_argument() {

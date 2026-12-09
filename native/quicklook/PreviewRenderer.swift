@@ -108,7 +108,7 @@ enum PreviewRenderer {
         case "h": return source(text, language: "c")
         case "cpp": return source(text, language: "cpp")
         case "js", "mjs": return source(text, language: "javascript")
-        case "tsx": return source(text, language: "typescript")
+        case "ts", "tsx": return source(text, language: "typescript")
         case "css": return source(text, language: "css")
         case "sh", "bash": return source(text, language: "bash")
         case "ps1": return source(text, language: "powershell")
@@ -126,7 +126,7 @@ enum PreviewRenderer {
     static func declinesExtension(_ ext: String) -> Bool {
         // Installed apps may give these suffixes a UTType this extension handles.
         // Other providers may also map script modules or alternate script suffixes.
-        ["cfg", "config", "ts", "psm1", "psd1", "cmd"].contains(ext.lowercased())
+        ["cfg", "config", "psm1", "psd1", "cmd"].contains(ext.lowercased())
     }
 
     static func isMarkdown(_ ext: String) -> Bool {
