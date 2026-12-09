@@ -30,7 +30,7 @@ final class QuickLookWebRenderer: NSObject, WKNavigationDelegate {
         self.markdown = markdown
     }
 
-    static func enrich(_ html: String, markdown: String? = nil, scriptURL: URL? = Bundle(for: PreviewProvider.self).url(forResource: "quicklook-render", withExtension: "js")) async -> String? {
+    static func enrich(_ html: String, markdown: String? = nil, scriptURL: URL? = Bundle(for: QuickLookWebRenderer.self).url(forResource: "quicklook-render", withExtension: "js")) async -> String? {
         guard html.utf8.count <= 1_500_000 else { log.notice("Fallback: document exceeds enrichment limit"); return nil }
         guard markdown != nil || html.contains("data-language=") else { return nil }
         guard let scriptURL else { log.error("Fallback: renderer resource unavailable"); return nil }

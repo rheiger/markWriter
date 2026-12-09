@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { releasePolicy, draftReleaseArgs } from './release-policy.mjs'
 
-test('the 2.33.3 candidate requires new publication authorization', () => {
-  assert.equal(releasePolicy.version, '2.33.3')
-  assert.equal(releasePolicy.publicationAuthorized, false)
-  assert.throws(() => draftReleaseArgs('2.33.3', ['SHA256SUMS']), /separate reviewed release instruction/)
-  assert.throws(() => draftReleaseArgs('2.32.3', ['SHA256SUMS']), /reviewed release version/)
-  assert.throws(() => draftReleaseArgs('2.33.3', ['../SHA256SUMS']), /Flat release asset names/)
+test('the 2.34.0 candidate can stage only its authorized release as a draft', () => {
+  assert.equal(releasePolicy.version, '2.34.0')
+  assert.equal(releasePolicy.publicationAuthorized, true)
+  assert.ok(draftReleaseArgs('2.34.0', ['SHA256SUMS']).includes('--draft'))
+  assert.throws(() => draftReleaseArgs('2.33.3', ['SHA256SUMS']), /reviewed release version/)
+  assert.throws(() => draftReleaseArgs('2.34.0', ['../SHA256SUMS']), /Flat release asset names/)
 })

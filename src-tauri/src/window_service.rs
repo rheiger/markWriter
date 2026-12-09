@@ -44,7 +44,7 @@ pub fn build_windows(app: &AppHandle) -> tauri::Result<()> {
         .map(|(label, window)| (label.clone(), window.saved.geometry))
         .collect();
     let service = app.state::<WindowService>();
-    *service.0.lock().unwrap() = state;
+    service.0.lock().unwrap().install_startup_state(state);
     for (label, geometry) in labels {
         if let Err(error) = build_window(app, &label, geometry) {
             if label == MAIN {

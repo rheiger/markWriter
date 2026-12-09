@@ -117,11 +117,11 @@ export async function exerciseProfileRollback({
     assert.equal(await readFile(saved, 'utf8'), expectedDisk)
     assert.equal((await config()).detectUnlabeledCodeFences, false)
     assert.equal((await config()).defaultLineNumbers, false)
-    await expectLineNumbers(dirty)
+    await expectLineNumbers(false)
     await record({ documentId: active.id, recoveredSha256: sha256(active.content), rollbackPreservedDetectionOff: true })
     await openSettings(false)
     if (dirty) {
-      assert.equal(await lineNumbersSetting(), null, 'v2.32.3 does not expose the newer setting')
+      assert.equal(await lineNumbersSetting(), false, 'the published baseline reads the candidate opt-out')
       await run(`const label = [...document.querySelectorAll('dialog[open] label')]
         .find(item => item.textContent.startsWith('Source text size'));
         const select = label?.querySelector('select');
@@ -133,7 +133,7 @@ export async function exerciseProfileRollback({
         return preferences.fontSize === knownFontSize && preferences.detectUnlabeledCodeFences === false &&
           preferences.defaultLineNumbers === false
       }, 'released app saves the known preference and preserves both opt-outs')
-      await expectLineNumbers(true)
+      await expectLineNumbers(false)
       await record({ baselinePreservedLineNumbersDefault: true })
       await menu('File', 'Save')
       await wait(async () => (await readFile(saved, 'utf8')) === recoveredMarkdown, 'native Save writes exact recovered bytes')

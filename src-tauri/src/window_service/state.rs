@@ -260,6 +260,15 @@ fn valid_secondary_label(label: &str) -> bool {
 }
 
 impl Windows {
+    pub(super) fn install_startup_state(&mut self, mut restored: Self) {
+        // macOS can send Opened before Ready runs setup. Both states initially
+        // target MAIN. Move its live request queue alongside the restored workspace.
+        let initial = self.windows.get_mut(MAIN).expect("initial main window");
+        let main = restored.windows.get_mut(MAIN).expect("restored main window");
+        main.os_open = std::mem::take(&mut initial.os_open);
+        *self = restored;
+    }
+
     pub(super) fn restore(value: Value) -> Result<Self, String> {
         let mut restored = Self::default();
         let main = SavedWindow {

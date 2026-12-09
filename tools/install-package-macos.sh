@@ -87,6 +87,10 @@ xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,
 "$package_work/quicklook-plantuml-probe" "$quicklook_script" native/quicklook/tests/fixtures/components \
   >package-acceptance-results/quicklook-plantuml-package.json
 
+xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderPDF,QuickLookWebRenderer}.swift \
+  tools/quicklook-gutter-package-probe.swift -o "$package_work/quicklook-gutter-probe"
+"$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" >package-acceptance-results/quicklook-gutters.json
+
 package_icon=$(plutil -extract CFBundleIconFile raw "$package_app/Contents/Info.plist")
 test "$package_icon" = icon.icns
 cmp src-tauri/icons/icon.icns "$package_app/Contents/Resources/$package_icon"
@@ -192,5 +196,7 @@ tools/test-finder-package.sh "$package_app" "$package_dmg" package-acceptance-re
 kill "$package_pid"
 wait "$package_pid" 2>/dev/null || true
 trap - EXIT
+xcrun swiftc -parse-as-library tools/qualify-macos-cold-open.swift -o "$package_work/cold-open"
+"$package_work/cold-open" "$package_app" "$package_work/cold-open-profiles" "$package_dmg" >package-acceptance-results/cold-open.json || acceptance_status=1
 tools/test-macos-app-export.sh "$package_app" "$package_dmg" package-acceptance-results/editor-export || acceptance_status=1
 exit "$acceptance_status"

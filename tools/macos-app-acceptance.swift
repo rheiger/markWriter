@@ -991,6 +991,18 @@ private final class MacOSAppDriver {
         )
     }
 
+    #if HOSTED_ARCHIVE_PREVIEW
+    func verifyArchivePreview(containing marker: String) throws {
+        try selectView("Preview")
+        _ = try wait("read-only Preview renders " + marker) {
+            let view = self.observedView(self.elements)
+            guard view.mode == "Preview", let preview = view.preview else { return nil as Bool? }
+            return MacOSAppAX.elements(preview).flatMap(MacOSAppAX.text)
+                .contains(where: { $0.contains(marker) }) ? true : nil
+        }
+    }
+    #endif
+
     func verifyView(_ mode: String, diagram: [String], rejected: Bool) throws {
         _ = try wait("\(mode) accessibly exposes \(diagram.joined(separator: ", "))") {
             let elements = self.elements
@@ -1413,6 +1425,37 @@ func runMacOSAppAcceptance(app: URL, package: URL, results: URL, fixtures: URL,
             let evidence = try MacOSSampleHelpReceipt(passed: true, version: version, source: source,
                 fixtureSha256: macOSAppHash(expected), archiveSha256: macOSAppHash(Data(contentsOf: archive)))
             try writeMacOSAppJSON(evidence, to: results.appendingPathComponent("sample-help.json"))
+        }
+        #endif
+        #if HOSTED_ARCHIVE_PREVIEW
+        try step("sample-markdown-previews", ["Opened each extracted Markdown file in offline read-only Preview and checked its text and original bytes"],
+                 ["sample-markdown-previews.json"]) {
+            driver?.stop()
+            let directory = results.deletingLastPathComponent().appendingPathComponent("sample-pack")
+            let extensions = ["md", "markdown", "mdown", "mkd"]
+            let inputs = try fs.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { extensions.contains($0.pathExtension.lowercased()) }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            try macOSAppRequire(!inputs.isEmpty, "The staged ZIP must contain Markdown")
+            let scratch = work.appendingPathComponent("archive-previews", isDirectory: true)
+            try fs.createDirectory(at: scratch, withIntermediateDirectories: false)
+            let running = MacOSAppDriver(app: app, work: scratch, results: results, pointerMenus: pointerMenus)
+            driver = running
+            try running.launch(executable, logFilename: "sample-markdown-previews.log", denyOutboundIP: true)
+            var observations: [[String: String]] = []
+            for file in inputs {
+                let before = try Data(contentsOf: file)
+                guard let first = String(data: before, encoding: .utf8)?.split(whereSeparator: \.isNewline).first else {
+                    throw MacOSAppAcceptanceError("Missing sample text in " + file.lastPathComponent)
+                }
+                let marker = first.hasPrefix("# ") ? String(first.dropFirst(2)) : String(first)
+                try running.open(file)
+                try running.verifyArchivePreview(containing: marker)
+                try running.closeTab(file.lastPathComponent)
+                try macOSAppRequire(Data(contentsOf: file) == before, "Preview changed " + file.lastPathComponent)
+                observations.append(["filename": file.lastPathComponent, "renderedText": marker, "sha256": macOSAppHash(before)])
+            }
+            try writeMacOSAppJSON(observations, to: results.appendingPathComponent("sample-markdown-previews.json"))
         }
         #endif
         #if HOSTED_NATIVE_SAMPLE_ACCEPTANCE
@@ -1865,11 +1908,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3", "2.30.2", "2.31.9", "2.32.3"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2", "2.31.9", "2.32.3", "2.33.3"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
     let baselineSupportsDetection = baselineVersion != "2.28.3"
-    let saveDuringRollback = ["2.30.2", "2.31.9", "2.32.3"].contains(baselineVersion)
+    let saveDuringRollback = ["2.30.2", "2.31.9", "2.32.3", "2.33.3"].contains(baselineVersion)
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -2016,7 +2059,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try older.verifyMixedFenceView("Split", containing: editedTitle)
     try verifyWorkspace(older, profile: trial, phase: "baseline-opened", draft: edited)
     #if HOSTED_PREVIEW_GUTTERS
-    try older.expectLineNumbersMenu(checked: true)
+    try older.expectLineNumbersMenu(checked: baselineVersion != "2.33.3")
     try macOSAppRequire(config(trial)[lineNumbersKey] as? Bool == false, "The rollback profile must keep the saved default")
     #endif
     if baselineSupportsDetection {

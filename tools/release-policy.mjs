@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict'
 
-// PI 2.33 requires its own explicit release authorization.
-export const releasePolicy = Object.freeze({ version: '2.33.3', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.33.3.md' })
+// The maintainer authorized this stable release after installed qualification.
+export const releasePolicy = Object.freeze({ version: '2.34.0', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.34.0.md' })
 
 export const rollbackBaseline = Object.freeze({
-  version: '2.32.3',
-  source: '3f18d659db56f95f1a5f85cb3357e7c2f2e9e1aa',
+  version: '2.33.3',
+  source: 'c0d8cf4de07f73499a0258b4580c0606197100ce',
   packages: {
     'macos-arm64': {
-      packageSha256: 'ea6e14fdec99a8f3ebcc115092e90dbe6b95b17cca0b31a314a9b00976d62e15',
-      executableSha256: '6fef4e7308affb399ad838f7f2dbd674b5715c9599be1a8a23fd8d270a3ca21c',
+      packageSha256: 'e3e9853eacf5ca35b06c9141f0ce544693bb96bc7dd587e031e00cc802025bca',
+      executableSha256: '2259097226dd3d0e7800d18d662456d67b5fa92425ccebb2856ccacd80e23318',
     },
     'windows-x64': {
-      packageSha256: '426810bbf1fec1fcf2c92dc5486efd9a69e4908a2ce0f18497c3637f34be660a',
-      executableSha256: 'b31e5ec332ffd5d4e1a9fb30cb853e7a1dee7f142772f9e09720d7da2c3b1fbf',
+      packageSha256: '98108a102e91dafd38f2824dfeb3aefac705980174c2ba600df3d3a25076fddd',
+      executableSha256: 'cf68be313a4e80e85733acb9877241d8da5a860d79cd45dbf61bb43b9508346b',
     },
     'ubuntu-26.04-x64': {
-      packageSha256: '1f64ef6ee0371856d712d231f375d0a698d5ef91ab5d6f894002c5ace0a0b8c1',
-      executableSha256: 'ed089e6ad81f432f9503226b13de3e47fe3df346b8ed9d371fdb76553ce0758a',
+      packageSha256: 'dd99995acc018e8aedadceb2a87db0f0657c6469b71a81c1e534cfa92fdc97ce',
+      executableSha256: '974a4da026aaeac5a9dd85cc4060dfd7ecd00bf7e48514a5a1fa37fd52d71b80',
     },
   },
 })
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[23]\./.test(version)
+  return /^2\.3[234]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {

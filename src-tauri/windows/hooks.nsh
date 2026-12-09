@@ -45,6 +45,86 @@
   ${EndIf}
 !macroend
 
+; Recover the sole file left by the published v2.33.3 uninstaller when its
+; machine ownership records are gone. Lock the original directory against
+; replacement and delete only through the same exclusive file handle we hash.
+Function Retire233Orphan
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR", i 0x80, i 1, p 0, i 3, i 0x02200000, p 0) p.r9'
+  ${If} $9 == -1
+    Return
+  ${EndIf}
+  ; FileAttributeTagInfo: reject a reparse-point directory.
+  System::Call 'kernel32::GetFileInformationByHandleEx(p r9, i 9, *l .r1, i 8) i.r2'
+  IntOp $1 $1 & 0x400
+  ${If} $2 == 0
+  ${OrIf} $1 != 0
+    Goto close_directory
+  ${EndIf}
+  StrCpy $5 0
+  ClearErrors
+  FindFirst $3 $4 "$INSTDIR\*"
+  ${If} ${Errors}
+    Goto close_directory
+  ${EndIf}
+  ${DoWhile} $4 != ""
+    ${If} $4 == "uninstall.exe"
+      StrCpy $5 1
+    ${ElseIf} $4 != "."
+    ${AndIf} $4 != ".."
+      FindClose $3
+      Goto close_directory
+    ${EndIf}
+    FindNext $3 $4
+  ${Loop}
+  FindClose $3
+  ${If} $5 != 1
+    Goto close_directory
+  ${EndIf}
+
+  ; GENERIC_READ | DELETE, no sharing, OPEN_EXISTING, OPEN_REPARSE_POINT.
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\uninstall.exe", i 0x80010000, i 0, p 0, i 3, i 0x200000, p 0) p.r0'
+  ${If} $0 == -1
+    Goto close_directory
+  ${EndIf}
+  System::Call 'kernel32::GetFileInformationByHandleEx(p r0, i 9, *l .r1, i 8) i.r2'
+  IntOp $1 $1 & 0x410
+  ${If} $2 == 0
+  ${OrIf} $1 != 0
+    Goto close_file
+  ${EndIf}
+  System::Call 'kernel32::GetFileSizeEx(p r0, *l .r1) i.r2'
+  ${If} $2 == 0
+  ${OrIf} $1 != 80070
+    Goto close_file
+  ${EndIf}
+  System::Alloc 80070
+  Pop $3
+  System::Alloc 32
+  Pop $4
+  ${If} $3 != 0
+  ${AndIf} $4 != 0
+    System::Call 'kernel32::ReadFile(p r0, p r3, i 80070, *i .r1, p 0) i.r2'
+    ${If} $2 != 0
+    ${AndIf} $1 == 80070
+      System::Call 'crypt32::CryptHashCertificate2(w "SHA256", i 0, p 0, p r3, i 80070, p r4, *i 32) i.r2'
+      ${If} $2 != 0
+        System::Call 'crypt32::CryptBinaryToStringW(p r4, i 32, i 0x4000000c, w .r1, *i 65) i.r2'
+        ${If} $2 != 0
+        ${AndIf} $1 == "67ce46541dd8bb8e7043e66e1272e181f1581a7b2f3eceb4f4e69d3f6ce4ce4d"
+          ; FileDispositionInfo marks only the verified file for removal on close.
+          System::Call 'kernel32::SetFileInformationByHandle(p r0, i 4, *i 1, i 1) i.r2'
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  System::Free $4
+  System::Free $3
+  close_file:
+    System::Call 'kernel32::CloseHandle(p r0)'
+  close_directory:
+    System::Call 'kernel32::CloseHandle(p r9)'
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro MW_RequireClosed
   ${If} $INSTDIR != "$PROGRAMFILES64\MarkWriter"
@@ -64,7 +144,12 @@
     ClearErrors
     RMDir "$INSTDIR"
     ${If} ${Errors}
-      !insertmacro MW_Fail "The Program Files\MarkWriter folder contains files. Move the existing installation aside before retrying."
+      Call Retire233Orphan
+      ClearErrors
+      RMDir "$INSTDIR"
+      ${If} ${Errors}
+        !insertmacro MW_Fail "The Program Files\MarkWriter folder contains files. Move the existing installation aside before retrying."
+      ${EndIf}
     ${EndIf}
     ClearErrors
     SetOutPath "$INSTDIR"
@@ -147,6 +232,11 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Older setup programs can run this uninstaller in place with _?=. They
+  ; wait for it to exit, then replace the remaining locked image themselves.
+  ${IfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+    !insertmacro MW_RemoveValue "${MW_MACHINE_LOCATION}" "ProtectedInstall" "$INSTDIR"
+  ${EndIf}
   !insertmacro MW_RemoveExtension ".md"
   !insertmacro MW_RemoveExtension ".markdown"
   !insertmacro MW_RemoveValue "${MW_REGISTERED_APPS}" "MarkWriter" "${MW_CAPABILITIES}"

@@ -5,7 +5,7 @@ import CoreGraphics
 import Foundation
 
 guard CommandLine.arguments.count == 2,
-      ["vertical", "horizontal"].contains(CommandLine.arguments[1]),
+      ["vertical", "horizontal", "bottom"].contains(CommandLine.arguments[1]),
       let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { exit(1) }
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
@@ -27,6 +27,15 @@ let center = CGPoint(x: origin.x + dimensions.width * 0.55, y: origin.y + dimens
 for type in [CGEventType.leftMouseDown, .leftMouseUp] {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: center, mouseButton: .left) else { exit(1) }
     event.post(tap: .cghidEventTap)
+}
+if CommandLine.arguments[1] == "bottom" {
+    // The PDF viewer scales pages to fit the window. End reaches the last page
+    // independently of the display scale or the initial number of visible rows.
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 119, keyDown: down) else { exit(1) }
+        event.postToPid(finder.processIdentifier)
+    }
+    exit(0)
 }
 let vertical = CommandLine.arguments[1] == "vertical"
 for _ in 0..<30 {

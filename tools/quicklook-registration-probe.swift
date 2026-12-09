@@ -26,6 +26,7 @@ func propertyList(_ url: URL) throws -> [String: Any] {
     return try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] ?? [:]
 }
 
+let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
 let tomlPreviewTypes: Set<String> = ["public.toml", "com.markwriter.toml-source"]
 
 let expectedScriptTypes = [
@@ -55,11 +56,20 @@ func run() throws {
                     "Expected the packaged Quick Look preview extension")
         try require(previewTypes.contains(UTType.xmlPropertyList.identifier),
                     "Expected the narrow Apple XML property-list declaration")
-        let excludedTypes = [UTType.item, .data, .text, .plainText, .script, .movie,
+        try require(previewTypes.contains(UTType.data.identifier),
+                    "Expected the exact-name fallback for otherwise untyped documents")
+        try require(previewTypes.contains("public.mpeg-2-transport-stream"), "Missing shared .ts preview type")
+        let excludedTypes = [UTType.item, .text, .plainText, .script, .movie,
                              .propertyList, .binaryPropertyList]
         try require(excludedTypes.allSatisfy { !previewTypes.contains($0.identifier) },
                     "Found an excluded type in the packaged preview declarations")
         let hostPlist = try propertyList(app.appendingPathComponent("Contents/Info.plist"))
+        let editors = hostPlist["CFBundleDocumentTypes"] as? [[String: Any]]
+        let markdown = editors?.first { ($0["LSItemContentTypes"] as? [String]) == ["net.daringfireball.markdown", "com.markwriter.markdown-alias"] }
+        try require(markdown?["CFBundleTypeRole"] as? String == "Editor" &&
+                    markdown?["LSHandlerRank"] as? String == "Default" &&
+                    Set(markdown?["CFBundleTypeExtensions"] as? [String] ?? []) == markdownExtensions,
+                    "Expected the default-rank Markdown editor and its supported suffixes")
         let imports = hostPlist["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
         try require(tomlPreviewTypes.isSubset(of: previewTypes),
                     "Expected both the existing and fallback TOML preview types")
@@ -103,6 +113,7 @@ func run() throws {
         let editor = workspace.urlForApplication(toOpen: url)?.resolvingSymlinksInPath()
         let matchingPreviewTypes = previewTypes.filter { identifier in
             guard let type, let declared = UTType(identifier) else { return false }
+            if declared == .data { return type == .data && ["Dockerfile", ".gitignore", ".dockerignore"].contains(name) }
             return type.conforms(to: declared)
         }
         let current = FileObservation(
@@ -116,9 +127,8 @@ func run() throws {
         )
         results[name] = current
 
-        // The app already has an alternate Markdown editor role. Test source
-        // formats independently of that longstanding document association.
-        if let prior = baseline[name], !["md", "markdown"].contains(ext.lowercased()) {
+        // A Markdown editor registration must preserve editors for other formats.
+        if let prior = baseline[name], !markdownExtensions.contains(ext.lowercased()) {
             if let original = prior.defaultApplication, current.defaultApplication != original {
                 violations.append("Existing default application changed for \(name)")
             }
@@ -132,6 +142,10 @@ func run() throws {
            prior.extensionTypes.allSatisfy({ $0.hasPrefix("dyn.") || $0 == expected }),
            !matchingPreviewTypes.contains(expected) {
             violations.append("\(name) resolves to \(current.contentType ?? "no content type"); expected \(expected)")
+        }
+        if markdownExtensions.contains(ext.lowercased()), baseline[name] != nil,
+           !matchingPreviewTypes.contains(where: { ["net.daringfireball.markdown", "com.markwriter.markdown-alias"].contains($0) }) {
+            violations.append("No Markdown preview type for \(name): \(current.contentType ?? "unknown")")
         }
         if name == "example.toml", baseline[name] != nil, tomlPreviewTypes.isDisjoint(with: matchingPreviewTypes) {
             violations.append("example.toml resolves to \(current.contentType ?? "no content type"); expected a TOML preview type")

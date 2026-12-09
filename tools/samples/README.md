@@ -40,9 +40,13 @@ including the extensionless names and leading dots.
 On Apple silicon macOS, select a file in Finder and press Space. The table
 describes MarkWriter’s expected renderer behavior when Finder selects its
 provider. Syntax color depends on local WebKit enrichment. A competing provider
-may win, and the Finder Preview pane needs separate qualification. Controls
-cover pending routing, intentional declines and fallback behavior. Their
-presence in this archive does not imply installed provider coverage.
+may win. For files with no recognized type, MarkWriter checks exactly
+`Dockerfile`, `.gitignore` and `.dockerignore` before reading them. Finder uses
+one provider for the generic data type, so another selected provider can
+handle those three names. The shared `.ts` suffix displays bounded UTF-8
+TypeScript as highlighted source and opens real MPEG transport streams in
+Finder’s native movie player. The binary fixtures exercise readable fallback
+messages or the system’s native preview.
 
 On Windows x64, the installer supplies a basic Markdown preview for
 `*.md` and `*.markdown` in Explorer. On Ubuntu 26.04 x64 the optional Sushi

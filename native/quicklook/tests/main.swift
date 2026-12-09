@@ -1,8 +1,17 @@
 import Foundation
+import UniformTypeIdentifiers
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fputs("FAIL: \(message)\n", stderr); exit(1) }
 }
+let previewDeclarations = [UTType.data.identifier, UTType.json.identifier]
+for name in FinderFileRoute.exactNames {
+    check(FinderFileRoute.accepts(.data, filename: name, declarations: previewDeclarations), "named generic file accepted")
+}
+check(!FinderFileRoute.accepts(.data, filename: "OtherFile", declarations: previewDeclarations), "other generic file declined")
+check(!FinderFileRoute.accepts(.png, filename: "Dockerfile", declarations: previewDeclarations), "image with an allowed name declined")
+check(!FinderFileRoute.accepts(.movie, filename: "example.mov", declarations: previewDeclarations), "media declined before reading")
+check(FinderFileRoute.accepts(.json, filename: "compact.json", declarations: previewDeclarations), "narrow declaration preserved")
 let markdown = PreviewRenderer.render(data: Data("# Title\n\n<script>alert(1)</script>\n\n```js\nx < y\n```".utf8), extension: "md")
 check(markdown.contains("<h1>Title</h1>"), "Markdown heading")
 check(markdown.contains("&lt;script&gt;"), "HTML escaped")
@@ -167,7 +176,18 @@ for (ext, language, source) in [
     check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: ext).contains("1 MiB"),
         "\(ext) oversized input notice")
 }
-check(PreviewRenderer.declinesExtension("TS"), "transport stream suffix is declined even when Finder routes it to MarkWriter")
+let transportSubtype = UTType(filenameExtension: "markwriter-test-transport-subtype", conformingTo: .mpeg2TransportStream)!
+check(transportSubtype != .mpeg2TransportStream && FinderFileRoute.usesNativeMediaFallback(transportSubtype),
+      "a distinct conforming transport type uses the same native movie handoff")
+check(!FinderFileRoute.usesNativeMediaFallback(.plainText), "ordinary text does not use the transport route")
+check(!PreviewRenderer.declinesExtension("TS") && FinderFileRoute.isTransportSource(Data("export const π: number = 3.14;".utf8)), "UTF-8 TypeScript source")
+check(!FinderFileRoute.isTransportSource(Data([0, 65, 66])) && !FinderFileRoute.isTransportSource(Data([255, 254])), "binary payload gets the native player")
+for (offset, stride) in [(0, 188), (4, 192), (0, 204)] {
+    var packets = Data(repeating: 65, count: 3 * stride)
+    for index in 0..<3 { packets[offset + index * stride] = 0x47 }
+    check(!FinderFileRoute.isTransportSource(packets), "transport framing wins even when all bytes are printable")
+}
+check(!FinderFileRoute.isTransportSource(Data(repeating: 65, count: PreviewRenderer.limit + 1)), "oversized transport input stays with Finder")
 check(!PreviewRenderer.declinesExtension("tsx") && !PreviewRenderer.declinesExtension("mjs"), "accepted script suffixes are not declined")
 check(["PSM1", "psd1", "cmd"].allSatisfy(PreviewRenderer.declinesExtension), "shared UTIs leave other script suffixes to the existing provider")
 check(!PreviewRenderer.declinesExtension("ps1") && !PreviewRenderer.declinesExtension("bat"), "requested script suffixes are not declined")
@@ -268,3 +288,28 @@ check(overLimitMixedPreview.contains("truncated source") &&
       overLimitMixedPreview.contains("Editor gutter sample") &&
       !overLimitMixedPreview.contains("data-language="),
       "oversized shared Markdown remains an explicitly truncated source preview")
+
+let prefs = testDir.appendingPathComponent("preferences.json")
+check(FinderPreferences.lineNumbers(at: prefs), "new profile defaults on")
+for (record, wanted) in [
+    (#"{"version":1,"config":{"defaultLineNumbers":false}}"#, false),
+    (#"{"version":1,"config":{"defaultLineNumbers":true}}"#, true),
+    (#"{"version":1,"config":{"theme":"dark"}}"#, true),
+    (#"{"version":1,"config":{"defaultLineNumbers":"false"}}"#, true),
+    (#"{"version":1,"config":{"defaultLineNumbers":0}}"#, true),
+    (#"{"version":2,"config":{"defaultLineNumbers":false}}"#, true),
+    ("invalid", true)
+] {
+    let original = Data(record.utf8)
+    try original.write(to: prefs, options: .atomic)
+    check(FinderPreferences.lineNumbers(at: prefs) == wanted, "app-closed preference and rollback")
+    let after = try Data(contentsOf: prefs)
+    check(after == original, "preference remains unchanged")
+}
+for eol in ["\n", "\r\n"] {
+    let source = ["# Heading", "", "```mermaid", "flowchart LR", "```", "", "After"].joined(separator: eol)
+    let numbered = PreviewRenderer.render(data: Data(source.utf8), extension: "md", lineNumbers: true)
+    for row in [1, 4, 7] { check(numbered.contains("data-ql-line=\"\(row)\""), "native fallback source row \(row)") }
+    let off = PreviewRenderer.render(data: Data(source.utf8), extension: "md", lineNumbers: false)
+    check(!off.contains("data-ql-line=\""), "no native fallback labels for disabled preference")
+}

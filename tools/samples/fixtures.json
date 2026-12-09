@@ -3,7 +3,7 @@
     "name": ".dockerignore",
     "usage": "control",
     "text": "**/tmp\n",
-    "finder": "Exact-name renderer. Finder routing pending",
+    "finder": "Exact filename on public.data when Finder selects MarkWriter",
     "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"ignore\"",
@@ -14,7 +14,7 @@
     "name": ".gitignore",
     "usage": "control",
     "text": "**/tmp\n",
-    "finder": "Exact-name renderer. Finder routing pending",
+    "finder": "Exact filename on public.data when Finder selects MarkWriter",
     "expected": "Escaped ignore-file source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"ignore\"",
@@ -25,7 +25,7 @@
     "name": "Dockerfile",
     "usage": "control",
     "text": "FROM scratch\n",
-    "finder": "Exact-name renderer. Finder routing pending",
+    "finder": "Exact filename on public.data when Finder selects MarkWriter",
     "expected": "Escaped Dockerfile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"dockerfile\"",
@@ -36,7 +36,7 @@
     "name": "GNUmakefile",
     "usage": "control",
     "text": "all:\n\t@true\n",
-    "finder": "Exact-name renderer. Finder routing pending",
+    "finder": "public.make-source",
     "expected": "Escaped Makefile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"makefile\"",
@@ -47,7 +47,7 @@
     "name": "Makefile",
     "usage": "control",
     "text": "all:\n\t@true\n",
-    "finder": "Exact-name renderer. Finder routing pending",
+    "finder": "public.make-source",
     "expected": "Escaped Makefile source eligible for syntax colors when routed.",
     "fragments": [
       "data-language=\"makefile\"",
@@ -58,7 +58,7 @@
     "name": "binary.jsonb",
     "usage": "control",
     "hex": "0100",
-    "finder": "No declared JSONB type",
+    "finder": "JSONB document",
     "expected": "Binary-signature control reports a binary JSONB limitation when routed.",
     "fragments": [
       "Binary JSONB is not supported"
@@ -139,7 +139,7 @@
     "name": "example.bash",
     "usage": "sample",
     "text": "#!/bin/bash\nprintf hello\n",
-    "finder": "Bash conforms to public.shell-script on tested hosts",
+    "finder": "public.bash-script",
     "expected": "Escaped source eligible for Bash syntax colors.",
     "fragments": [
       "data-language=\"bash\"",
@@ -241,7 +241,7 @@
     "name": "example.jsonb",
     "usage": "control",
     "text": "{\"key\":true}\n",
-    "finder": "No declared JSONB type",
+    "finder": "JSONB document",
     "expected": "JSON text in a .jsonb file is eligible for JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -263,7 +263,7 @@
     "name": "example.lock",
     "usage": "control",
     "text": "unrecognized lock content\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "Unsupported type notice and readable literal source.",
     "fragments": [
       "Unsupported file type",
@@ -274,8 +274,8 @@
     "name": "example.m",
     "usage": "control",
     "text": "@interface Marker\n- (void)show:(id)sender;\n@end\n",
-    "finder": "No Objective-C source declaration",
-    "expected": "Objective-C routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "finder": "System Objective-C source preview",
+    "expected": "Finder displays the Objective-C source using the existing provider.",
     "fragments": [
       "Unsupported file type",
       "@interface Marker"
@@ -316,8 +316,8 @@
     "name": "example.mdown",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Host-dependent",
-    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "finder": "Markdown alias",
+    "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
     ]
@@ -348,8 +348,8 @@
     "name": "example.mkd",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Host-dependent",
-    "expected": "Markdown fallback renders a heading when routed. Finder routing is pending.",
+    "finder": "Markdown alias",
+    "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
     ]
@@ -358,8 +358,8 @@
     "name": "example.mm",
     "usage": "control",
     "text": "constexpr int count = 2;\n@interface Marker\n- (void)show:(id)sender;\n@end\n",
-    "finder": "No Objective-C++ source declaration",
-    "expected": "Objective-C++ routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "finder": "System Objective-C++ source preview",
+    "expected": "Finder displays the Objective-C++ source using the existing provider.",
     "fragments": [
       "Unsupported file type",
       "constexpr int count"
@@ -419,8 +419,8 @@
     "name": "example.rs",
     "usage": "control",
     "text": "fn main() { println!(\"Café\"); }\n",
-    "finder": "No Rust declaration",
-    "expected": "Rust routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "finder": "Rust source fallback",
+    "expected": "Readable literal Rust source.",
     "fragments": [
       "Unsupported file type",
       "fn main()"
@@ -441,7 +441,7 @@
     "name": "example.spec",
     "usage": "control",
     "text": "Name: fixture\nVersion: 1\n",
-    "finder": "No RPM spec registration",
+    "finder": "RPM spec file",
     "expected": "Unsupported type notice and readable literal source.",
     "fragments": [
       "Unsupported file type",
@@ -463,8 +463,8 @@
     "name": "example.swift",
     "usage": "control",
     "text": "struct Fixture { let title = \"Café\" }\n",
-    "finder": "No Swift source declaration",
-    "expected": "Swift routing control. Literal unsupported-type fallback when forced to the renderer.",
+    "finder": "System Swift source preview",
+    "expected": "Finder displays the Swift source using the existing provider.",
     "fragments": [
       "Unsupported file type",
       "struct Fixture"
@@ -483,11 +483,14 @@
   },
   {
     "name": "example.ts",
-    "usage": "control",
+    "usage": "sample",
     "text": "const value: boolean = true;\n",
     "finder": "MPEG transport stream association preserved",
-    "expected": "TypeScript routing control. MarkWriter declines .ts before reading.",
-    "decline": true
+    "expected": "Textual TypeScript shows syntax colors. Genuine transport streams use the native movie preview.",
+    "fragments": [
+      "data-language=\"typescript\"",
+      "const value: boolean"
+    ]
   },
   {
     "name": "example.tsx",
@@ -548,7 +551,7 @@
     "name": "flake.lock",
     "usage": "control",
     "text": "{\"version\":7,\"root\":\"root\",\"nodes\":{\"root\":{}}}\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "A recognized flake.lock requests JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -644,7 +647,7 @@
     "usage": "sample",
     "source": "tools/fixtures/technical-writing-2.5.md",
     "finder": "Markdown",
-    "expected": "App Preview adds math, Mermaid, DOT and JavaScript colors. Finder has separate Markdown enrichment. math is app coverage.",
+    "expected": "Offline Markdown preview with math, a JavaScript fence, Mermaid and DOT. Wide expressions retain their original notation.",
     "fragments": [
       "<h1>",
       "data-language=\"math\"",
@@ -657,7 +660,7 @@
     "name": "uv.lock",
     "usage": "control",
     "text": "version = 1\nrevision = 1\n[[package]]\nname = \"fixture\"\n",
-    "finder": "No generic lock-file registration",
+    "finder": "Dependency lock file",
     "expected": "A recognized uv.lock requests TOML colors when routed.",
     "fragments": [
       "data-language=\"toml\"",

@@ -20,7 +20,7 @@ rm -rf "$assets"
 trap - EXIT
 cp "$src/Info.plist" "$1/MarkWriterQuickLook.appex/Contents/Info.plist"
 xcrun swiftc -target arm64-apple-macos12.0 -parse-as-library -application-extension -Xlinker -no_adhoc_codesign \
-  -Xlinker -e -Xlinker _NSExtensionMain "$src/PreviewRenderer.swift" "$src/SimpleXMLFormatter.swift" "$src/JSONFormatter.swift" "$src/SafeFileReader.swift" "$src/PreviewProvider.swift" "$src/QuickLookWebRenderer.swift" \
+  -Xlinker -e -Xlinker _NSExtensionMain "$src/PreviewRenderer.swift" "$src/SimpleXMLFormatter.swift" "$src/JSONFormatter.swift" "$src/SafeFileReader.swift" "$src/PreviewProvider.swift" "$src/QuickLookWebRenderer.swift" "$src/FinderPDF.swift" \
   -o "$1/MarkWriterQuickLook.appex/Contents/MacOS/QuickLookPrototype"
 plutil -lint "$1/MarkWriterQuickLook.appex/Contents/Info.plist"
 printf '%s\n' "Unsigned Quick Look bundle: $1/MarkWriterQuickLook.appex"

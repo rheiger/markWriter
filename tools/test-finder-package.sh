@@ -140,15 +140,25 @@ APPLESCRIPT
     else
       direction=vertical
       [[ "$name" == representative ]] && direction=horizontal
+      [[ "$name" == oversized ]] && direction=bottom
       "$work/scroll" "$direction"
       sleep 1
       /usr/sbin/screencapture -x -l "$window_id" "$results/$name-scrolled.png"
       "$work/ocr" "$results/$name-scrolled.png" > "$results/$name-scrolled-ocr.txt"
-      if [[ "$name" == oversized ]]; then assert_visible 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"; fi
+      if [[ "$name" == oversized ]]; then
+        # Some Finder versions handle the wheel while the End key leaves focus on the toolbar.
+        if ! /usr/bin/grep -Fiq -- 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"; then
+          "$work/scroll" vertical
+          sleep 1
+          /usr/sbin/screencapture -x -l "$window_id" "$results/$name-scrolled.png"
+          "$work/ocr" "$results/$name-scrolled.png" > "$results/$name-scrolled-ocr.txt"
+        fi
+        assert_visible 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"
+      fi
     fi
   else
-    # OCR supplements the accessibility and screenshot evidence.
-    "$work/ocr" "$results/$name.png" > "$results/$name-ocr.txt" 2>&1 || true
+    # In a PDF, verify rendered node labels above the caption independently of the source appendix.
+    "$work/ocr" "$results/$name.png" > "$results/$name-ocr.txt"
   fi
   step='close Finder Quick Look and correlate the exact packaged renderer request'
   close_preview
