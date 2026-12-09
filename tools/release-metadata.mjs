@@ -345,6 +345,7 @@ if(args.includes('--collect')){
    },
   }
   if (/^2\.34\./.test(version)) {
+   acceptance.hostedMacOS.coldOpen = await verifyReceipt('cold-open.json', {packageSha256, executableSha256: binaryInspection.sha256})
    const path = 'editor-export/sample-markdown-previews.json'
    const receipt = await readFile(join(root, 'package-acceptance-results', path))
    const expected = (await readSampleEntries())
