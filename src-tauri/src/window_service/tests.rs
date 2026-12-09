@@ -434,3 +434,36 @@ fn save_as_authorization_is_one_use_and_belongs_to_its_preparing_tab() {
     let previous = history.with_file_name(manifest["generations"][0]["file"].as_str().unwrap());
     assert_eq!(std::fs::read_to_string(previous).unwrap(), "external bytes");
 }
+
+#[test]
+fn startup_restore_preserves_pending_finder_paths_and_errors() {
+    let mut launching = Windows::default();
+    let folder = tempfile::tempdir().unwrap();
+    let first = folder.path().join("one.md");
+    let second = folder.path().join("two.markdown");
+    let queue = &launching.record(MAIN).unwrap().os_open;
+    queue.enqueue([first.clone(), second.clone()]).unwrap();
+    queue.reject_batch("Invalid file URL").unwrap();
+
+    let mut saved = workspace(vec![draft("existing", "unsaved text")]);
+    saved["windows"] = json!([{
+        "label": SECOND,
+        "workspace": workspace(vec![draft("other", "another draft")])
+    }]);
+    launching.install_startup_state(Windows::restore(saved).unwrap());
+    let target = launching.target().unwrap();
+    let main = launching.record(&target).unwrap();
+    let secondary = launching.record(SECOND).unwrap();
+    assert_eq!(
+        main.saved.workspace.as_ref().unwrap()["documents"][0]["content"],
+        "unsaved text"
+    );
+    assert_eq!(
+        secondary.saved.workspace.as_ref().unwrap()["documents"][0]["content"],
+        "another draft"
+    );
+    let batch = main.os_open.drain().unwrap();
+    assert_eq!(batch.paths, [first.to_string_lossy(), second.to_string_lossy()]);
+    assert_eq!(batch.errors, ["Invalid file URL"]);
+    assert!(main.os_open.drain().unwrap().paths.is_empty());
+}
