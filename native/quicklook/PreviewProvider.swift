@@ -6,10 +6,7 @@ import UniformTypeIdentifiers
 final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
     func providePreview(for request: QLFilePreviewRequest) async throws -> QLPreviewReply {
         let url = request.fileURL
-        guard !PreviewRenderer.declinesExtension(url.pathExtension), try FinderFileRoute.accepts(url) else {
-            throw CocoaError(.featureUnsupported)
-        }
-        let data = try SafeFileReader.read(url)
+        guard let data = try FinderFileRoute.previewData(url) else { return QLPreviewReply(fileURL: url) }
         let fallback = PreviewRenderer.render(data: data, extension: url.pathExtension, filename: url.lastPathComponent)
         let markdown = PreviewRenderer.isMarkdown(url.pathExtension) && data.count <= PreviewRenderer.limit
             ? String(data: data, encoding: .utf8) : nil

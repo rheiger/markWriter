@@ -15,12 +15,35 @@ enum FinderFileRoute {
         }
     }
 
-    static func accepts(_ url: URL) throws -> Bool {
+    // A binary transport stream and TypeScript source can have the same suffix and
+    // system type. Let Finder open genuine media with its native interactive player.
+    static func isTransportSource(_ bytes: Data) -> Bool {
+        guard bytes.count <= PreviewRenderer.limit,
+              !bytes.contains(where: { $0 < 32 && ![9, 10, 13].contains($0) || $0 == 127 }),
+              String(data: bytes, encoding: .utf8) != nil else { return false }
+        // MPEG-TS, M2TS and broadcast packets use fixed sync-byte spacing.
+        for (offset, stride) in [(0, 188), (4, 192), (0, 204)] where bytes.count > offset + 2 * stride {
+            if (0..<3).allSatisfy({ bytes[offset + $0 * stride] == 0x47 }) { return false }
+        }
+        return true
+    }
+
+    // nil tells Quick Look to present the original media URL. Reject unrelated
+    // generic entries before opening their contents.
+    static func previewData(_ url: URL) throws -> Data? {
         let info = Bundle.main.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
         let attributes = info?["NSExtensionAttributes"] as? [String: Any]
         let supported = attributes?["QLSupportedContentTypes"] as? [String] ?? []
-        let type = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
-        return accepts(type, filename: url.lastPathComponent, declarations: supported)
+        let metadata = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
+        guard let type = metadata.contentType, accepts(type, filename: url.lastPathComponent, declarations: supported),
+              !PreviewRenderer.declinesExtension(url.pathExtension) else { throw CocoaError(.featureUnsupported) }
+        let isTransport = type.identifier == "public.mpeg-2-transport-stream"
+        if isTransport && (url.pathExtension.lowercased() != "ts" || (metadata.fileSize ?? 0) > PreviewRenderer.limit) {
+            return nil
+        }
+        let bytes = try SafeFileReader.read(url)
+        if isTransport && !isTransportSource(bytes) { return nil }
+        return bytes
     }
 }
 

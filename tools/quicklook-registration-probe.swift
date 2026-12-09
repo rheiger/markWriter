@@ -58,6 +58,7 @@ func run() throws {
                     "Expected the narrow Apple XML property-list declaration")
         try require(previewTypes.contains(UTType.data.identifier),
                     "Expected the exact-name fallback for otherwise untyped documents")
+        try require(previewTypes.contains("public.mpeg-2-transport-stream"), "Missing shared .ts preview type")
         let excludedTypes = [UTType.item, .text, .plainText, .script, .movie,
                              .propertyList, .binaryPropertyList]
         try require(excludedTypes.allSatisfy { !previewTypes.contains($0.identifier) },

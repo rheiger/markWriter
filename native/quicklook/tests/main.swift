@@ -176,7 +176,14 @@ for (ext, language, source) in [
     check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: ext).contains("1 MiB"),
         "\(ext) oversized input notice")
 }
-check(PreviewRenderer.declinesExtension("TS"), "transport stream suffix is declined even when Finder routes it to MarkWriter")
+check(!PreviewRenderer.declinesExtension("TS") && FinderFileRoute.isTransportSource(Data("export const π: number = 3.14;".utf8)), "UTF-8 TypeScript source")
+check(!FinderFileRoute.isTransportSource(Data([0, 65, 66])) && !FinderFileRoute.isTransportSource(Data([255, 254])), "binary payload gets the native player")
+for (offset, stride) in [(0, 188), (4, 192), (0, 204)] {
+    var packets = Data(repeating: 65, count: 3 * stride)
+    for index in 0..<3 { packets[offset + index * stride] = 0x47 }
+    check(!FinderFileRoute.isTransportSource(packets), "transport framing wins even when all bytes are printable")
+}
+check(!FinderFileRoute.isTransportSource(Data(repeating: 65, count: PreviewRenderer.limit + 1)), "oversized transport input stays with Finder")
 check(!PreviewRenderer.declinesExtension("tsx") && !PreviewRenderer.declinesExtension("mjs"), "accepted script suffixes are not declined")
 check(["PSM1", "psd1", "cmd"].allSatisfy(PreviewRenderer.declinesExtension), "shared UTIs leave other script suffixes to the existing provider")
 check(!PreviewRenderer.declinesExtension("ps1") && !PreviewRenderer.declinesExtension("bat"), "requested script suffixes are not declined")

@@ -483,11 +483,14 @@
   },
   {
     "name": "example.ts",
-    "usage": "control",
+    "usage": "sample",
     "text": "const value: boolean = true;\n",
     "finder": "MPEG transport stream association preserved",
-    "expected": "TypeScript routing control. MarkWriter declines .ts before reading.",
-    "decline": true
+    "expected": "Textual TypeScript shows syntax colors. Genuine transport streams use the native movie preview.",
+    "fragments": [
+      "data-language=\"typescript\"",
+      "const value: boolean"
+    ]
   },
   {
     "name": "example.tsx",
