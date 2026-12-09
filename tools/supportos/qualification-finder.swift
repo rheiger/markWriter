@@ -190,15 +190,36 @@ private func verifyFinderPDF(_ document: [String: Any], fixture: FinderFixture) 
     try supportOSRequire(body.filter(captions.contains) == fixture.images, "Finder PDF diagram captions differ from the expected order")
     // The rejected fences in these fixtures are all PlantUML. Only consider the
     // document body. Successfully rendered diagrams also have source in the appendix.
-    let visible = body.filter { !$0.allSatisfy(\.isNumber) }.joined(separator: "\n")
+    let visible = body.joined(separator: "\n")
     let re = try NSRegularExpression(pattern: #"(?ms)^@startuml$.*?^@enduml$"#)
     let blocks = re.matches(in: visible, range: NSRange(visible.startIndex..., in: visible)).compactMap {
         Range($0.range, in: visible).map { String(visible[$0]) }
     }
     let expected = Array(fixture.fences().suffix(fixture.fallbackCount))
-    func unwrapped(_ value: String) -> String { value.replacingOccurrences(of: "\n", with: "") }
-    try supportOSRequire(blocks.map(unwrapped) == expected.map(unwrapped), "Finder PDF selectable fallback differs from source")
-    return blocks.map { supportOSHex(SHA256.hash(data: Data($0.utf8))) }
+    try supportOSRequire(blocks.count == expected.count, "Finder PDF fallback fence count differs")
+    return try zip(blocks, expected).map { block, source in
+        // Every original line must end on a visual line boundary. PDFKit may
+        // add breaks inside an original line. Empty and numeric-only lines are content.
+        let visual = block.components(separatedBy: "\n")
+        let original = source.hasSuffix("\n") ? String(source.dropLast()) : source
+        var index = 0
+        var reconstructed: [String] = []
+        for line in original.components(separatedBy: "\n") {
+            try supportOSRequire(index < visual.count, "Finder PDF is missing a source line")
+            var value = visual[index]
+            index += 1
+            while !value.isEmpty && value != line && line.hasPrefix(value) && index < visual.count {
+                try supportOSRequire(!visual[index].isEmpty, "Finder PDF inserted a blank source line")
+                value += visual[index]
+                index += 1
+            }
+            try supportOSRequire(value == line, "Finder PDF changed a source line or its boundary")
+            reconstructed.append(value)
+        }
+        try supportOSRequire(index == visual.count, "Finder PDF has extra source lines")
+        let text = reconstructed.joined(separator: "\n") + (source.hasSuffix("\n") ? "\n" : "")
+        return supportOSHex(SHA256.hash(data: Data(text.utf8)))
+    }
 }
 
 private func verifyFinderPDFDiagram(_ screenshot: URL, fixture: FinderFixture) throws {
