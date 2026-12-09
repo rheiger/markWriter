@@ -15,6 +15,10 @@ enum FinderFileRoute {
         }
     }
 
+    static func usesNativeMediaFallback(_ type: UTType) -> Bool {
+        type.conforms(to: .mpeg2TransportStream)
+    }
+
     // A binary transport stream and TypeScript source can have the same suffix and
     // system type. Let Finder open genuine media with its native interactive player.
     static func isTransportSource(_ bytes: Data) -> Bool {
@@ -37,7 +41,7 @@ enum FinderFileRoute {
         let metadata = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
         guard let type = metadata.contentType, accepts(type, filename: url.lastPathComponent, declarations: supported),
               !PreviewRenderer.declinesExtension(url.pathExtension) else { throw CocoaError(.featureUnsupported) }
-        let isTransport = type.identifier == "public.mpeg-2-transport-stream"
+        let isTransport = usesNativeMediaFallback(type)
         if isTransport && (url.pathExtension.lowercased() != "ts" || (metadata.fileSize ?? 0) > PreviewRenderer.limit) {
             return nil
         }

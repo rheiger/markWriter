@@ -176,6 +176,10 @@ for (ext, language, source) in [
     check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: ext).contains("1 MiB"),
         "\(ext) oversized input notice")
 }
+let transportSubtype = UTType(filenameExtension: "markwriter-test-transport-subtype", conformingTo: .mpeg2TransportStream)!
+check(transportSubtype != .mpeg2TransportStream && FinderFileRoute.usesNativeMediaFallback(transportSubtype),
+      "a distinct conforming transport type uses the same native movie handoff")
+check(!FinderFileRoute.usesNativeMediaFallback(.plainText), "ordinary text does not use the transport route")
 check(!PreviewRenderer.declinesExtension("TS") && FinderFileRoute.isTransportSource(Data("export const π: number = 3.14;".utf8)), "UTF-8 TypeScript source")
 check(!FinderFileRoute.isTransportSource(Data([0, 65, 66])) && !FinderFileRoute.isTransportSource(Data([255, 254])), "binary payload gets the native player")
 for (offset, stride) in [(0, 188), (4, 192), (0, 204)] {
