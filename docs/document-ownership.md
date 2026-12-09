@@ -65,8 +65,9 @@ numbers for highlighted snippets, and gaps for rendered diagrams and math.
 Long lines wrap under their content. Unknown fences keep source numbers,
 and failed visualizations retain readable source with dashed gutter labels.
 Finder renders explicit math fences as native MathML within the editor’s math
-budgets. An equation whose typeset width exceeds the 800-point Finder preview
-remains readable as wrapped source. The PDF adds diagram source in an appendix.
-Its pages are at most 540 by 700 points. Output is limited to 128 pages,
+budgets. Finder measures each equation against the available width on its
+540-point PDF page, including the gutter and nested block insets. A wider
+equation appears as wrapped source. The PDF adds diagram source in an appendix.
+Its pages are at most 700 points tall. Output is limited to 128 pages,
 16 MiB and a six-second conversion deadline. If conversion exceeds a bound,
 the provider returns the readable offline HTML preview.
