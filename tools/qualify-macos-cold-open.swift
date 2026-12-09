@@ -38,20 +38,29 @@ struct ColdOpen {
             let workspace = profile.appendingPathComponent("workspace.json")
             let deadline = ProcessInfo.processInfo.systemUptime + 30
             var opened = false
+            var observation = "The isolated profile has no readable active document."
             repeat {
                 if let data = try? Data(contentsOf: workspace),
                    let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let id = value["activeId"] as? String, let documents = value["documents"] as? [[String: Any]],
-                   let selected = documents.first(where: { ($0["id"] as? String) == id }),
-                   selected["path"] as? String == file.path, selected["content"] as? String == text,
-                   selected["savedContent"] as? String == text, selected["isDirty"] as? Bool == false {
-                    opened = true
-                    break
+                   let selected = documents.first(where: { ($0["id"] as? String) == id }) {
+                    let stored = selected["path"] as? String
+                    let contentMatches = selected["content"] as? String == text
+                    let savedMatches = selected["savedContent"] as? String == text
+                    let clean = selected["isDirty"] as? Bool == false
+                    // Foundation and Rust can spell the same macOS temporary path
+                    // /var/folders/... and /private/var/folders/... respectively.
+                    let selectedURL = stored.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
+                    observation = "activePath=\(stored ?? "<untitled>"), expected=\(file.path), content=\(contentMatches), saved=\(savedMatches), clean=\(clean)"
+                    if selectedURL?.path == file.resolvingSymlinksInPath().path && contentMatches && savedMatches && clean {
+                        opened = true
+                        break
+                    }
                 }
                 try await Task.sleep(nanoseconds: 100_000_000)
             } while !running.isTerminated && ProcessInfo.processInfo.systemUptime < deadline
             guard opened, try Data(contentsOf: file) == original else {
-                throw OpenFailure("Cold launch did not activate the original clean ." + ext + " document")
+                throw OpenFailure("Cold launch did not activate the original clean ." + ext + " document. " + observation)
             }
             _ = running.terminate()
             let quitDeadline = ProcessInfo.processInfo.systemUptime + 12
