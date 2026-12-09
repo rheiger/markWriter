@@ -64,5 +64,6 @@ test('accepts a PDF line wrap inside a fallback URL and rejects changed source c
   blocks[1] = blocks[1].replace('offline-sentinel', 'offline-\nsentinel')
   assert.equal(verify(['1', '4', 'Unsupported components\nretain source', ...blocks]).visibleFallbackCount, 3)
   assert.throws(() => verify(blocks.map(value => value.replace('offline-', 'off-line-'))), /Complete selectable/)
+  assert.throws(() => verify(blocks.map(value => value.replace('component Gateway\nGateway', 'component GatewayGateway'))), /Complete selectable/)
   assert.throws(() => verify(blocks.reverse()), /Complete selectable/)
 })

@@ -36,13 +36,24 @@ function verifyPdf(pages, source, fences, expectedImageCount, ocr) {
     }
   }
   const blocks = [...text.join('\n').matchAll(/^@startuml\n[\s\S]*?^@enduml$/gm)].map(match => match[0])
-  // PDFKit inserts line breaks when a long source line wraps, including inside URLs.
-  // Preserve spaces and every non-newline character. The original bytes are hashed separately.
-  const unwrapped = value => value.replace(/\r?\n/g, '')
-  assert.deepEqual(blocks.map(unwrapped), fences.map(unwrapped), 'Complete selectable PlantUML source in Finder PDF')
-  const fallback = blocks.slice(expectedImageCount)
-  return { format: 'pdf', pages: pages.length, diagramCaptions: captions, visibleFallbackCount: fallback.length,
-    selectableTextSha256: blocks.map(value => sha256(unwrapped(value))) }
+  // PDFKit inserts additional line breaks when a source line wraps, even inside a URL.
+  // Reassemble each original line. A missing original line break must still fail.
+  assert.equal(blocks.length, fences.length, 'Complete selectable PlantUML fence count')
+  const reconstructed = blocks.map((block, index) => {
+    const visual = block.split('\n')
+    const expected = fences[index].replace(/\n$/, '').split('\n')
+    let next = 0
+    const lines = expected.map(sourceLine => {
+      let line = visual[next++]
+      while (line !== sourceLine && sourceLine.startsWith(line) && next < visual.length) line += visual[next++]
+      assert.equal(line, sourceLine, 'Complete selectable PlantUML source line in Finder PDF')
+      return line
+    })
+    assert.equal(next, visual.length, 'Complete selectable PlantUML source ends at the fence boundary')
+    return lines.join('\n')
+  })
+  return { format: 'pdf', pages: pages.length, diagramCaptions: captions, visibleFallbackCount: blocks.length - expectedImageCount,
+    selectableTextSha256: reconstructed.map(sha256) }
 }
 
 export function verifyPlantUmlFinder(tree, filename, source, expectedImageCount, expectedFallbackCount, ocr = '') {
