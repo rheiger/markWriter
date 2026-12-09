@@ -8,6 +8,8 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class InstallerButton {
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetExitCodeProcess(
+        Microsoft.Win32.SafeHandles.SafeProcessHandle process, out uint exitCode);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr button);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
@@ -72,7 +74,10 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
             Write-Host "$Action wizard: $label"
             # Dispatch the observed button's BN_CLICKED command. The finish
             # page moves focus to a checkbox when choosing to leave the app closed.
-            $wizard = Get-Process -Id $windowId -ErrorAction Stop
+            # Keep an OS handle before posting the terminal command. Looking up an
+            # exited process by PID can yield an empty PowerShell ExitCode.
+            $wizard = [Diagnostics.Process]::GetProcessById($windowId)
+            $wizardHandle = $wizard.SafeHandle
             $ownerWindow = [IntPtr]$window.Current.NativeWindowHandle
             if (![InstallerButton]::PostMessageW($ownerWindow, 0x0111, [IntPtr]$buttonId, $next)) { throw "Cannot invoke $label" }
             if ($label -in @('Finish','Close','No')) {
@@ -80,9 +85,13 @@ function Invoke-InstallWizard([string]$File, [string]$Action) {
                 # is NSIS's temporary child, independently of its launcher.
                 if (!$wizard.WaitForExit(15000)) { throw "$Action window owner $windowId still running after $label." }
                 $expectedExit = if ($Action -eq 'decline downgrade') { 1 } else { 0 }
-                if ($wizard.ExitCode -ne $expectedExit) { throw "$Action exited with $($wizard.ExitCode)" }
+                [uint32]$code = 0
+                if (![InstallerButton]::GetExitCodeProcess($wizardHandle, [ref]$code)) { throw "Cannot read $Action process exit code." }
+                if ($code -ne $expectedExit) { throw "$Action exited with $code, expected $expectedExit." }
+                $wizard.Dispose()
                 return
             }
+            $wizard.Dispose()
             break
         }
     }
