@@ -31,6 +31,16 @@ struct FinderGutterPackageProbe {
                     "four offline MathML blocks and a readable wide equation")
         try require(page.contains("Mermaid diagram") && page.contains("DOT diagram"), "both technical-writing diagrams")
 
+        // Fits the 800-point HTML reply but crosses the actual numbered PDF content width.
+        let mediumFormula = #"\text{"# + String(repeating: "m", count: 44) + "}"
+        let medium = try await render(["```math", mediumFormula, "```"].joined(separator: "\n"))
+        try require(medium.contains("<math ") && medium.contains("data-ql-equation-source"),
+                    "intermediate equation fits the HTML reply")
+        let narrowData = try await FinderPDF().render(medium)
+        let narrowText = PDFDocument(data: narrowData)?.string ?? ""
+        try require(narrowText.contains("Equation is wider") && narrowText.replacingOccurrences(of: "\n", with: "").contains(mediumFormula)
+                    && narrowText.components(separatedBy: .newlines).contains("2"), "wrapped intermediate equation and source gutter on PDF")
+
         func verifyPDF(_ numbered: Bool) async throws -> Int {
             let html = try await render(source, numbered: numbered)
             let data = try await FinderPDF().render(html)

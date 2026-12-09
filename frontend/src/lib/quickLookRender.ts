@@ -20,8 +20,8 @@ const MERMAID_TOTAL_CHARS = 16 * 1024
 const MAX_SVG_BYTES = 512 * 1024
 const MAX_PNG_BYTES = 3 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-// PreviewProvider requests an 800-point static HTML reply. MathML cannot wrap
-// every expression. Measure its natural width in the isolated WebKit layout.
+// The static HTML fallback is 800 points wide. FinderPDF also measures at the
+// actual location in its narrower page, including gutter, list and table insets.
 const FINDER_REPLY_WIDTH = 800
 function fitsFinderPreview(formula: Element) {
   const measure = document.createElement('div')
@@ -156,9 +156,16 @@ export async function quickLookRender(html: string, markdown?: string | null): P
           pre.before(notice)
           continue
         }
-        const delta = encoder.encode(formula.outerHTML).length - encoder.encode(pre.outerHTML).length
+        // Preserve this escaped block for the narrower paginated reply. Template
+        // contents stay inert and absent from the static HTML accessibility tree.
+        const original = parsed.createElement('template')
+        original.setAttribute('data-ql-equation-source', '')
+        const block = pre.cloneNode(true) as HTMLElement
+        addFinderCodeLines(block, 'block')
+        original.content.append(block)
+        const delta = encoder.encode(formula.outerHTML + original.outerHTML).length - encoder.encode(pre.outerHTML).length
         if (outputBytes + delta > contentLimit) continue
-        pre.replaceWith(formula)
+        pre.replaceWith(formula, original)
         outputBytes += delta
       } catch { pre.before(notice) }
     } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {

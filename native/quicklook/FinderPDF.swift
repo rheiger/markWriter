@@ -92,8 +92,26 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           body { margin:0; padding-top:14px; padding-bottom:18px; overflow-wrap:anywhere; background:white; color:#171717 }
           [data-ql-line] { color:#555 }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
-          table { max-width:100%; table-layout:fixed } .ql-line-end { background:white }`;
+          table { width:100%; max-width:100%; table-layout:fixed } .ql-line-end { background:white }`;
         document.head.append(css);
+        for (const template of document.querySelectorAll('template[data-ql-equation-source]')) {
+          const math=template.previousElementSibling, original=template.content.firstElementChild;
+          if (!math?.matches('math') || !original?.matches('pre')) continue;
+          const measure=document.createElement('div');
+          math.before(measure);
+          const available=measure.getBoundingClientRect().width;
+          measure.style.width='max-content';
+          measure.append(math);
+          if (measure.getBoundingClientRect().width > available) {
+            const notice=document.createElement('p');
+            notice.className='notice';
+            notice.textContent='Equation is wider than the Finder preview. Showing the original equation.';
+            measure.replaceWith(notice, original);
+          } else {
+            measure.replaceWith(math);
+          }
+          template.remove();
+        }
         const appendix = document.createElement('section');
         let count = 0;
         for (const details of [...document.querySelectorAll('details')]) {
@@ -109,6 +127,13 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           appendix.prepend(title); document.body.append(appendix);
         }
         await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+        // A printable PDF has no horizontal scrolling. Fall back to the full
+        // HTML view if arbitrary input still exceeds the physical page.
+        for (const element of document.querySelectorAll('table, img, math, pre')) {
+          const bounds=element.getBoundingClientRect();
+          if (bounds.width && (bounds.left < -1 || bounds.right > innerWidth + 1))
+            throw Error('PDF content exceeds the page width');
+        }
         // Avoid cutting text rows, formulae and diagrams at page boundaries.
         const intervals = [];
         const collect = rect => {

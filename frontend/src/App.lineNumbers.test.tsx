@@ -34,7 +34,8 @@ beforeEach(() => {
   })
 })
 
-it.each([true, false])('uses the saved default %s until a window overrides it', async saved => {
+// Each case drives four complete editor views and mounts a second window.
+it.each([true, false])('uses the saved default %s until a window overrides it', { timeout: 15_000 }, async saved => {
   const lf = doc('lf', 'LF fixture', gutterSource)
   const crlf = doc('crlf', 'CRLF fixture', gutterSource.replace(/\n$/, '').replaceAll('\n', '\r\n'))
   const state = useAppStore.getState
