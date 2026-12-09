@@ -10,6 +10,7 @@ import { verifyMathAssets } from './math-assets.mjs'
 import { releasePolicy, rollbackBaseline, draftReleaseArgs, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
+import { readSampleEntries } from './samples/fixtures.mjs'
 import { includesBackupQualification } from './backup-acceptance.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
 const root=resolve(import.meta.dirname,'..'), assets=join(root,'release-assets'), args=process.argv.slice(2)
@@ -341,6 +342,16 @@ if(args.includes('--collect')){
     ...await verifyReceipt('editor-export/result.json',{packageSha256,executableSha256:binaryInspection.sha256,exportSha256}),
     html:{path:'editor-export/export.html',sha256:exportSha256},
    },
+  }
+  if (/^2\.34\./.test(version)) {
+   const path = 'editor-export/sample-markdown-previews.json'
+   const receipt = await readFile(join(root, 'package-acceptance-results', path))
+   const expected = (await readSampleEntries())
+    .filter(({ name }) => /\.(md|markdown|mdown|mkd)$/i.test(name))
+    .map(({ name, data }) => [name, sha(data)])
+   const observed = JSON.parse(receipt).map(({ filename, sha256 }) => [filename, sha256])
+   assert.deepEqual(observed.sort(), expected.sort(), 'Each distributed Markdown sample opened in offline native Preview')
+   acceptance.hostedMacOS.sampleMarkdownPreviews = { path, sha256: sha(receipt), files: observed.length }
   }
   const details=await readFile(join(root,'package-acceptance-results/signature.txt'),'utf8')
   const quickLookDetails=await readFile(join(root,'package-acceptance-results/quicklook-signature.txt'),'utf8')
