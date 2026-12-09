@@ -147,8 +147,8 @@ APPLESCRIPT
       if [[ "$name" == oversized ]]; then assert_visible 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"; fi
     fi
   else
-    # OCR supplements the accessibility and screenshot evidence.
-    "$work/ocr" "$results/$name.png" > "$results/$name-ocr.txt" 2>&1 || true
+    # In a PDF, verify rendered node labels above the caption independently of the source appendix.
+    "$work/ocr" "$results/$name.png" > "$results/$name-ocr.txt"
   fi
   step='close Finder Quick Look and correlate the exact packaged renderer request'
   close_preview
