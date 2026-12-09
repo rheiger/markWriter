@@ -71,7 +71,21 @@ try {
         throw 'Uninstall left the registered MarkWriter ProgID.'
     }
     $report = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json -AsHashtable
+    $wizard = Get-Content -Raw -LiteralPath 'package-acceptance-results/windows-interactive-upgrade.json' | ConvertFrom-Json
+    if (!$wizard.passed -or $wizard.source -ne $env:GITHUB_SHA -or $wizard.candidate.assetSha256 -ne $report.assetSha256) {
+        throw 'Interactive upgrade evidence does not match this Windows installer.'
+    }
+    $report.interactiveUpgrade = @{
+        source = $wizard.source
+        os = $wizard.os
+        previous = $wizard.previous
+        candidate = $wizard.candidate
+        stranded = $wizard.stranded
+        pages = @($wizard.pages | Select-Object action, window, button)
+        passed = $true
+    }
     $report.cases += @(
+        'normal installer wizard upgraded the public machine install, repaired a missing uninstaller, and removed itself through the registered uninstall command',
         'machine setup migrated verified public 2.7.3 per-user binaries and registration',
         'setup preserved unknown file, profile data, and competing per-user provider',
         'uninstall refused while the bundled DLL was locked',
