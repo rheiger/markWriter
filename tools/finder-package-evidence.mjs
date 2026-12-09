@@ -30,7 +30,7 @@ function verifyPdf(pages, source, fences, expectedImageCount, ocr) {
     const lines = ocr.split(/\r?\n/)
     const caption = lines.findIndex(line => /^\s*PlantUML diagram\s*$/i.test(line))
     assert.ok(caption >= 0, 'Finder screenshot includes the diagram caption')
-    const graphic = lines.slice(0, caption).join(' ').match(/[A-Za-z]+/g) ?? []
+    const graphic = lines.slice(0, caption).map(line => line.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, ''))
     for (const [, label] of source.matchAll(/^component (\w+)$/gm)) {
       assert.ok(graphic.includes(label), 'Missing rendered component in Finder screenshot: ' + label)
     }

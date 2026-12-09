@@ -54,6 +54,7 @@ test('requires diagram labels above the PDF caption and complete selectable sour
   const screen = 'Reverse dependency\nService\nReturns\nGateway\nPlantUML diagram\nDiagram source'
   assert.equal(verify(pages, screen).pages, 2)
   assert.throws(() => verify(pages, 'PlantUML diagram\ncomponent Gateway\ncomponent Service'), /rendered component/)
+  assert.throws(() => verify(pages, 'component Gateway\ncomponent Service\nService --> Gateway: Returns\nPlantUML diagram'), /rendered component/)
   assert.throws(() => verify(pages.slice(0, 1), screen), /Complete selectable/)
 })
 
