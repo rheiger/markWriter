@@ -234,7 +234,7 @@ private func verifyFinderPDFDiagram(_ screenshot: URL, fixture: FinderFixture) t
     guard let caption = lines.firstIndex(where: { $0.caseInsensitiveCompare("PlantUML diagram") == .orderedSame }) else {
         throw SupportOSError("Finder screenshot does not show the expected diagram caption")
     }
-    let labels = Set(lines[..<caption].flatMap { $0.split(whereSeparator: { !$0.isLetter }) }.map(String.init))
+    let labels = Set(lines[..<caption].map { $0.trimmingCharacters(in: CharacterSet.letters.inverted) })
     let components = source.components(separatedBy: .newlines)
         .filter { $0.hasPrefix("component ") }.map { String($0.dropFirst("component ".count)) }
     try supportOSRequire(!components.isEmpty && components.allSatisfy(labels.contains), "Finder screenshot lacks rendered component labels")
