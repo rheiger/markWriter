@@ -3,7 +3,10 @@ import { instance } from '@viz-js/viz'
 import { validateDot, sanitizeDotSvg, checkedDotErrors } from './dotSafety'
 import { dbmlToDot } from './dbml'
 import { createQuickLookHighlighter, highlightedHtml, SQL_FALLBACK_NOTICE } from './codeHighlight'
-import { renderQuickLookMarkdown } from './quickLookMarkdown'
+import { addFinderCodeLines } from './quickLookCodeLines'
+import { renderMathSource } from './mathEngine'
+import { MATH_LIMITS, mathBytes, validateMathOutput } from './mathSafety'
+import { renderQuickLookMarkdown, anchorFinderSoftBreaks, FINDER_NUMBERED_LINES } from './quickLookMarkdown'
 import { renderToString } from '@plantuml/core'
 import { checkPlantUmlSvg, validatePlantUml } from './plantUmlSafety'
 import { sanitizePlantUmlSvg } from './plantumlSvg'
@@ -17,6 +20,17 @@ const MERMAID_TOTAL_CHARS = 16 * 1024
 const MAX_SVG_BYTES = 512 * 1024
 const MAX_PNG_BYTES = 3 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+// The static HTML fallback is 800 points wide. FinderPDF also measures at the
+// actual location in its narrower page, including gutter, list and table insets.
+const FINDER_REPLY_WIDTH = 800
+function fitsFinderPreview(formula: Element) {
+  const measure = document.createElement('div')
+  measure.style.cssText = 'position:absolute;visibility:hidden;width:max-content;font-size:16px'
+  measure.append(formula)
+  document.body.append(measure)
+  try { return measure.getBoundingClientRect().width <= FINDER_REPLY_WIDTH }
+  finally { measure.remove() }
+}
 
 function safeMermaid(source: string): string | null {
   if (!source.trim() || source.length > MERMAID_BLOCK_CHARS || /^\s*---(?:\s|$)/.test(source) || /%%\s*\{/i.test(source) || /(?:#0*60;|#x0*3c;|&(?:lt|#0*60|#x0*3c);)/i.test(source)) return null
@@ -100,21 +114,61 @@ export async function quickLookRender(html: string, markdown?: string | null): P
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   if (typeof markdown === 'string') {
     const fragment = parsed.createElement('template')
-    fragment.innerHTML = renderQuickLookMarkdown(markdown)
+    const numbered = parsed.body.hasAttribute('data-ql-numbered')
+    fragment.innerHTML = renderQuickLookMarkdown(markdown, numbered)
     parsed.body.replaceChildren(fragment.content)
+    if (numbered) anchorFinderSoftBreaks(parsed)
+    if (numbered && markdown.split(/\r\n?|\n/, FINDER_NUMBERED_LINES + 1).length > FINDER_NUMBERED_LINES) {
+      const notice = parsed.createElement('p')
+      notice.className = 'notice'
+      notice.textContent = 'Showing line numbers for the first 4,096 source lines.'
+      parsed.body.prepend(notice)
+    }
   }
   const highlight = createQuickLookHighlighter()
   const encoder = new TextEncoder()
   const contentLimit = MAX_OUTPUT_BYTES - encoder.encode(tokenCss).length - 128
   let outputBytes = encoder.encode(parsed.documentElement.outerHTML).length
-  let diagrams = 0, diagramChars = 0
+  let diagrams = 0, diagramChars = 0, mathBlocks = 0, mathInput = 0
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, htmlLabels: false, maxTextSize: MERMAID_BLOCK_CHARS, maxEdges: 160 })
   for (const pre of Array.from(parsed.querySelectorAll('pre'))) {
     const code = pre.querySelector(':scope > code')
     const target = code ?? pre
     const language = (target.getAttribute('data-language') ?? '').toLowerCase()
     const source = target.textContent ?? ''
-    if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
+    if (language === 'math' && typeof markdown === 'string') {
+      const bytes = mathBytes(source)
+      const notice = parsed.createElement('p')
+      notice.className = 'notice'
+      notice.textContent = 'Math preview unavailable. Showing the original equation.'
+      if (++mathBlocks > MATH_LIMITS.documentBlocks || (mathInput += bytes) > MATH_LIMITS.documentInputBytes) {
+        pre.before(notice)
+        continue
+      }
+      try {
+        // WebKit lays out native MathML offline using system fonts.
+        const safe = validateMathOutput(renderMathSource(source))
+        const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
+        if (!formula) continue
+        formula.setAttribute('display', 'block')
+        if (!fitsFinderPreview(formula)) {
+          notice.textContent = 'Equation is wider than the Finder preview. Showing the original equation.'
+          pre.before(notice)
+          continue
+        }
+        // Preserve this escaped block for the narrower paginated reply. Template
+        // contents stay inert and absent from the static HTML accessibility tree.
+        const original = parsed.createElement('template')
+        original.setAttribute('data-ql-equation-source', '')
+        const block = pre.cloneNode(true) as HTMLElement
+        addFinderCodeLines(block, 'block')
+        original.content.append(block)
+        const delta = encoder.encode(formula.outerHTML + original.outerHTML).length - encoder.encode(pre.outerHTML).length
+        if (outputBytes + delta > contentLimit) continue
+        pre.replaceWith(formula, original)
+        outputBytes += delta
+      } catch { pre.before(notice) }
+    } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
       if (++diagrams > MERMAID_BLOCKS || (diagramChars += source.length) > MERMAID_TOTAL_CHARS || source.length > MERMAID_BLOCK_CHARS) continue
       try {
         let svg: string
@@ -162,6 +216,12 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         } else if (language === 'sql') noticeFallback()
       }
     }
+  }
+  for (const pre of parsed.querySelectorAll('pre[data-ql-start]')) {
+    if (pre.closest('details')) continue
+    const language = pre.querySelector('code')?.getAttribute('data-language') ?? ''
+    const fallback = ['mermaid', 'dot', 'graphviz', 'dbml', 'plantuml', 'math'].includes(language)
+    addFinderCodeLines(pre, fallback ? 'block' : pre.querySelector('[class^="hljs-"]') ? 'snippet' : 'source')
   }
   parsed.querySelectorAll('script, iframe, object, embed, link, base, form').forEach(node => node.remove())
   for (const node of Array.from(parsed.querySelectorAll('*'))) {

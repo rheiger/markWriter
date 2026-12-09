@@ -6,6 +6,9 @@
   <true/>
   <key>com.apple.security.files.user-selected.read-only</key>
   <true/>
+  <!-- One versioned Application Support JSON file owned by the unsandboxed editor. -->
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+  <array><string>/Library/Application Support/com.markwriter.app/preferences.json</string></array>
   <!-- WebKit needs this to start inside the Finder extension sandbox.
        The preview view installs its offline policy before loading content. -->
   <key>com.apple.security.network.client</key>

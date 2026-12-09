@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs'
+import { describe, it, expect, vi } from 'vitest'
+import { quickLookRender } from './quickLookRender'
+import mermaid from 'mermaid'
+
+vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } }))
+
+const gutters = readFileSync('../tools/fixtures/editor-gutters/source.md', 'utf8')
+const technical = readFileSync('../tools/fixtures/technical-writing-2.5.md', 'utf8')
+const render = async (source: string, enabled = true) => new DOMParser().parseFromString(
+  await quickLookRender(`<html><body${enabled ? ' data-ql-numbered' : ''}></body></html>`, source), 'text/html')
+const labels = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-ql-line]')].map(
+  element => [Number(element.dataset.qlLine), element.dataset.qlKind])
+
+describe('static Finder Markdown with the editor closed', () => {
+  it.each([['\n', true], ['\n', false], ['\r\n', true], ['\r\n', false]] as const)(
+    'numbers the canonical fixture with eol %j, terminal newline %s', async (eol, final) => {
+      vi.mocked(mermaid.render).mockImplementation(async (_id, text) => {
+        if (text.includes('--> [')) throw Error('invalid')
+        return { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>', diagramType: 'flowchart' }
+      })
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {}, drawImage() {} } as unknown as CanvasRenderingContext2D)
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA')
+      vi.stubGlobal('Image', class { onload?: () => void; set src(_value: string) { queueMicrotask(() => this.onload?.()) } })
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:local', revokeObjectURL() {} })
+      try {
+        const doc = await render((final ? gutters : gutters.trimEnd()).replaceAll('\n', eol))
+        expect(labels(doc)).toEqual([
+          [1,'source'], [3,'source'], [4,'source'], [6,'source'], [7,'source'], [1,'snippet'], [2,'snippet'],
+          [19,'source'], [26,'source'], [30,'block'], [31,'block'], [34,'source'],
+        ])
+        expect(doc.querySelectorAll('img, math')).toHaveLength(2)
+        expect(doc.querySelector('code[data-language=tsx]')?.textContent).toContain('Café 🧭')
+        expect(labels(doc.querySelector('details')!)).toEqual([])
+      } finally { vi.restoreAllMocks(); vi.unstubAllGlobals() }
+    })
+  it('renders four sample equations offline and retains the long equation with numbering disabled', async () => {
+    // JSDOM has no typesetting. The direct WebKit probe exercises actual geometry.
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, this.querySelectorAll('msub').length > 64 ? 4000 : 240, 24)
+    })
+    const doc = await render(technical, false).finally(() => measure.mockRestore())
+    expect(doc.querySelectorAll('math[display=block]')).toHaveLength(4)
+    expect(doc.querySelector('pre code[data-language=math]')?.textContent).toContain(String.raw`\sum_{i=1}`)
+    expect(doc.body.textContent).toContain('wider than the Finder preview')
+    expect(doc.querySelector('mfrac')).not.toBeNull()
+    expect(doc.querySelectorAll('mtable').length).toBeGreaterThanOrEqual(2)
+    expect(doc.body.textContent).toContain('Ordinary dollars $5 and $$x$$ remain literal.')
+    expect(labels(doc)).toEqual([])
+  })
+  it('retains malformed, external and oversized math as numbered literal source', async () => {
+    for (const source of [String.raw`\frac{`, String.raw`\href{https://example.test}{x}`, 'x'.repeat(17000)]) {
+      const doc = await render(['```math', source, '```'].join('\n'))
+      expect(doc.querySelector('math, [href], [src]')).toBeNull()
+      expect(doc.querySelector('code')?.textContent).toBe(source + '\n')
+      expect(labels(doc)).toEqual([[2,'block']])
+    }
+  })
+  it('preserves multiline highlight spans, indented code and nested block line origins', async () => {
+    const doc = await render('> - one\n>   - two\n\n```js\n/* one\n  two */ const y = 1\n```\n\n    raw\n    next')
+    expect(labels(doc)).toEqual([[1,'source'],[2,'source'],[1,'snippet'],[2,'snippet'],[9,'source'],[10,'source']])
+    expect(doc.querySelector('code')?.textContent).toBe('/* one\n  two */ const y = 1\n')
+  })
+})
+
+it('retains ordinary soft-break whitespace and anchors the following first grapheme in tight lists', async () => {
+  const source = '- a first row\n  **🧑🏽‍💻 continues** on this line'
+  const on = (await render(source)).querySelector('li')!
+  const off = (await render(source, false)).querySelector('li')!
+  expect(on.textContent).toBe(off.textContent)
+  expect(on.querySelector('br')).toBeNull()
+  expect(on.querySelector('.ql-soft-start')?.previousSibling?.textContent).toBe('🧑🏽‍💻')
+  expect(on.querySelector('.ql-line-end')).not.toBeNull()
+})
+
+it.each([true, false])('bounds line anchors while keeping rich content beyond 4,096 source lines (enabled %s)', async enabled => {
+  const source = '# Early\n' + '\n'.repeat(4095) + '# Final\n\n**Still formatted**'
+  const doc = await render(source, enabled)
+  expect([...doc.querySelectorAll('h1')].map(h => h.textContent)).toEqual(['Early', 'Final'])
+  expect(doc.querySelector('strong')?.textContent).toBe('Still formatted')
+  expect(labels(doc)).toEqual(enabled ? [[1, 'source']] : [])
+  expect(doc.body.textContent?.includes('first 4,096')).toBe(enabled)
+})

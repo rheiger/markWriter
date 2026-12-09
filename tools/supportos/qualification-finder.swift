@@ -5,6 +5,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import ScreenCaptureKit
+import Vision
 
 private let finderFM = FileManager.default
 private let providerPattern = try! NSRegularExpression(
@@ -174,6 +175,71 @@ private func finderNodes(_ root: [String: Any], visibleOnly: Bool = false) -> [[
     return [root] + (root["children"] as? [[String: Any]] ?? []).flatMap { finderNodes($0, visibleOnly: visibleOnly) }
 }
 
+// PDFKit exposes a native page tree. Gutter numbers are separate text runs and
+// a wrapped URL may be split between two runs in the same source line.
+private func verifyFinderPDF(_ document: [String: Any], fixture: FinderFixture) throws -> [String] {
+    let pages = finderNodes(document).filter { $0[kAXRoleAttribute] as? String == "AXPage" }
+    try supportOSRequire(!pages.isEmpty, "Finder PDF has no accessible pages")
+    let lines = pages.flatMap { page in
+        finderNodes(page).filter { $0[kAXRoleAttribute] as? String == kAXStaticTextRole }
+            .compactMap { $0[kAXValueAttribute] as? String }
+            .flatMap { $0.components(separatedBy: .newlines) }
+    }
+    let body = lines.prefix { $0 != "Diagram source" }
+    let captions: Set<String> = ["PlantUML diagram", "Mermaid diagram", "DOT diagram", "DBML diagram"]
+    try supportOSRequire(body.filter(captions.contains) == fixture.images, "Finder PDF diagram captions differ from the expected order")
+    // The rejected fences in these fixtures are all PlantUML. Only consider the
+    // document body. Successfully rendered diagrams also have source in the appendix.
+    let visible = body.joined(separator: "\n")
+    let re = try NSRegularExpression(pattern: #"(?ms)^@startuml$.*?^@enduml$"#)
+    let blocks = re.matches(in: visible, range: NSRange(visible.startIndex..., in: visible)).compactMap {
+        Range($0.range, in: visible).map { String(visible[$0]) }
+    }
+    let expected = Array(fixture.fences().suffix(fixture.fallbackCount))
+    try supportOSRequire(blocks.count == expected.count, "Finder PDF fallback fence count differs")
+    return try zip(blocks, expected).map { block, source in
+        // Every original line must end on a visual line boundary. PDFKit may
+        // add breaks inside an original line. Empty and numeric-only lines are content.
+        let visual = block.components(separatedBy: "\n")
+        let original = source.hasSuffix("\n") ? String(source.dropLast()) : source
+        var index = 0
+        var reconstructed: [String] = []
+        for line in original.components(separatedBy: "\n") {
+            try supportOSRequire(index < visual.count, "Finder PDF is missing a source line")
+            var value = visual[index]
+            index += 1
+            while !value.isEmpty && value != line && line.hasPrefix(value) && index < visual.count {
+                try supportOSRequire(!visual[index].isEmpty, "Finder PDF inserted a blank source line")
+                value += visual[index]
+                index += 1
+            }
+            try supportOSRequire(value == line, "Finder PDF changed a source line or its boundary")
+            reconstructed.append(value)
+        }
+        try supportOSRequire(index == visual.count, "Finder PDF has extra source lines")
+        let text = reconstructed.joined(separator: "\n") + (source.hasSuffix("\n") ? "\n" : "")
+        return supportOSHex(SHA256.hash(data: Data(text.utf8)))
+    }
+}
+
+private func verifyFinderPDFDiagram(_ screenshot: URL, fixture: FinderFixture) throws {
+    guard fixture.images.first == "PlantUML diagram", let source = fixture.fences().first else { return }
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    try VNImageRequestHandler(url: screenshot).perform([request])
+    let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    // The source appendix follows the caption. Match the graph's component
+    // labels above it so that source text or the caption alone cannot pass.
+    guard let caption = lines.firstIndex(where: { $0.caseInsensitiveCompare("PlantUML diagram") == .orderedSame }) else {
+        throw SupportOSError("Finder screenshot does not show the expected diagram caption")
+    }
+    let labels = Set(lines[..<caption].flatMap { $0.split(whereSeparator: { !$0.isLetter }) }.map(String.init))
+    let components = source.components(separatedBy: .newlines)
+        .filter { $0.hasPrefix("component ") }.map { String($0.dropFirst("component ".count)) }
+    try supportOSRequire(!components.isEmpty && components.allSatisfy(labels.contains), "Finder screenshot lacks rendered component labels")
+}
+
 private func verifyFinderTree(_ root: [String: Any], filename: String, fixture: FinderFixture) throws -> [String] {
     try supportOSRequire(root[kAXRoleAttribute] as? String == kAXWindowRole, "Expected the Finder Quick Look window")
     let rootChildren = root["children"] as? [[String: Any]] ?? []
@@ -182,6 +248,11 @@ private func verifyFinderTree(_ root: [String: Any], filename: String, fixture: 
         ($0[kAXValueAttribute] as? String ?? $0[kAXTitleAttribute] as? String) == filename
     }
     try supportOSRequire(captions.count == 1, "Finder Quick Look does not uniquely identify the selected fresh fixture")
+    let documents = finderNodes(root).filter { $0[kAXSubroleAttribute] as? String == "AXSharedDocumentContainer" }
+    if let document = documents.first {
+        try supportOSRequire(documents.count == 1, "Expected one Finder PDF document")
+        return try verifyFinderPDF(document, fixture: fixture)
+    }
     let webAreas = finderNodes(root).filter { $0[kAXRoleAttribute] as? String == "AXWebArea" }
     try supportOSRequire(webAreas.count == 1, "Expected one Finder Quick Look web area")
     let nodes = finderNodes(webAreas[0], visibleOnly: true)
@@ -568,9 +639,11 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
     let reverse = try read("reverse")
     let fallback = try read("fallback")
     let mixed = try read("mixed")
-    let lines = String(repeating: String(repeating: " ", count: 140) + "\n", count: 41)
-    let padded = component.replacingOccurrences(of: "@enduml", with: lines + "@enduml")
-    let aggregate = Array(repeating: padded, count: 3).joined(separator: "\n")
+    // The first two diagrams fill the aggregate budget. Keep the rejected
+    // third fence free of invisible padding so PDFKit can prove its complete text.
+    let padding = String(repeating: " ", count: 8192 - component.utf8.count)
+    let padded = component.replacingOccurrences(of: "@enduml", with: padding + "@enduml")
+    let aggregate = [padded, padded, component].joined(separator: "\n")
     let diagram = "PlantUML diagram"
     let cases = [
         FinderFixture(name: "closed-cold", markdown: component, images: [diagram], fallbackCount: 0),
@@ -805,6 +878,8 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     try await finderScreenshot(window: preview, pid: finder.processIdentifier,
         filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"),
         capture: capture, claimed: claimed)
+    let pdf = tree.map { finderNodes($0).contains { $0[kAXSubroleAttribute] as? String == "AXSharedDocumentContainer" } } == true
+    if pdf { try verifyFinderPDFDiagram(directory.appendingPathComponent("preview.png"), fixture: fixture) }
     try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, sourceWindow: window,
                            verifiedWindow: preview,
                            evidence: directory.appendingPathComponent("close.json"))
@@ -829,11 +904,12 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
         "finderAccessibilityLatencyMs": visibleMilliseconds,
         "finderTimingScope": "Fixture reveal to observed expected Quick Look accessibility content; screenshot time is separate",
         "screenshotStableContentMs": settledMilliseconds, "captureMode": capture.rawValue,
-        "accessibilityImages": fixture.images, "completeFallbackCount": fixture.fallbackCount,
+        "previewFormat": pdf ? "pdf" : "html", "completeFallbackCount": fixture.fallbackCount,
         "visibleFallbackSha256": fallbackHashes,
         "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json", fixture.name + "/close.json",
                       fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
     ]
+    report[pdf ? "diagramCaptions" : "accessibilityImages"] = fixture.images
     if let resume { report["watchdog"] = resume }
     return report
 }

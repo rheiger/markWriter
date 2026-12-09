@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.34.0
+
+- Finder Quick Look reads the saved Markdown line-number preference while MarkWriter is closed. Highlighted code numbers its own lines. Rendered diagrams and equations leave a gap in document numbering.
+- MarkWriter registers as a Markdown editor for `.md`, `.markdown`, `.mdown` and `.mkd` on macOS.
+- The Windows installer upgrades the existing machine-wide installation in place and restores a missing uninstaller during repair.
+
+[Release notes](docs/releases/2.34.0.md) · [Installation and rollback](docs/install-2.34.0.md)
+
 ## 2.33.3
 
 - Keep WYSIWYG editing active when the first character is typed into a newly formatted heading, list, or code block. [#295](https://github.com/rheiger/markWriter/issues/295)

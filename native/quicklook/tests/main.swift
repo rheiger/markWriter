@@ -288,3 +288,28 @@ check(overLimitMixedPreview.contains("truncated source") &&
       overLimitMixedPreview.contains("Editor gutter sample") &&
       !overLimitMixedPreview.contains("data-language="),
       "oversized shared Markdown remains an explicitly truncated source preview")
+
+let prefs = testDir.appendingPathComponent("preferences.json")
+check(FinderPreferences.lineNumbers(at: prefs), "new profile defaults on")
+for (record, wanted) in [
+    (#"{"version":1,"config":{"defaultLineNumbers":false}}"#, false),
+    (#"{"version":1,"config":{"defaultLineNumbers":true}}"#, true),
+    (#"{"version":1,"config":{"theme":"dark"}}"#, true),
+    (#"{"version":1,"config":{"defaultLineNumbers":"false"}}"#, true),
+    (#"{"version":1,"config":{"defaultLineNumbers":0}}"#, true),
+    (#"{"version":2,"config":{"defaultLineNumbers":false}}"#, true),
+    ("invalid", true)
+] {
+    let original = Data(record.utf8)
+    try original.write(to: prefs, options: .atomic)
+    check(FinderPreferences.lineNumbers(at: prefs) == wanted, "app-closed preference and rollback")
+    let after = try Data(contentsOf: prefs)
+    check(after == original, "preference remains unchanged")
+}
+for eol in ["\n", "\r\n"] {
+    let source = ["# Heading", "", "```mermaid", "flowchart LR", "```", "", "After"].joined(separator: eol)
+    let numbered = PreviewRenderer.render(data: Data(source.utf8), extension: "md", lineNumbers: true)
+    for row in [1, 4, 7] { check(numbered.contains("data-ql-line=\"\(row)\""), "native fallback source row \(row)") }
+    let off = PreviewRenderer.render(data: Data(source.utf8), extension: "md", lineNumbers: false)
+    check(!off.contains("data-ql-line=\""), "no native fallback labels for disabled preference")
+}

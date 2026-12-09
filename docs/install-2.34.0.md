@@ -127,7 +127,7 @@ Quit the selected app and close its Finder previews before removing or restoring
 
 ## Windows x64
 
-Close MarkWriter and the Explorer Preview pane. Run the verified Windows x64 installer and approve elevation. The standard machine-wide installation uses `%ProgramFiles%\MarkWriter`.
+Close MarkWriter and the Explorer Preview pane. Run the verified Windows x64 installer and approve elevation. The standard machine-wide installation uses `%ProgramFiles%\MarkWriter`. Run the installer directly over v2.33.3. It replaces the installed program and restores a missing uninstaller. If a previous uninstall left only the original v2.33.3 uninstaller in that directory, setup can recover it. If setup reports other files there, inspect the folder and preserve those files before retrying.
 
 ### Manual rollback to the previous machine-wide installation
 

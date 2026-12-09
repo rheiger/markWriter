@@ -112,6 +112,10 @@ jobs:
         run: |
           ./tools/setup-edge-driver.ps1
           ./tools/setup-windows-acceptance.ps1
+      - name: Exercise the interactive Windows upgrade and uninstall wizards
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tools/test-windows-interactive-upgrade.ps1
       - name: Install Windows package and block internet for its WebView
         if: runner.os == 'Windows'
         shell: pwsh
