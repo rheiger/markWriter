@@ -335,6 +335,7 @@ if(args.includes('--collect')){
   assert.ok(exportedHtml.length,'Retained native HTML export required')
   const exportSha256=sha(exportedHtml)
   acceptance.hostedMacOS={
+   directFinderGutters:await verifyReceipt('quicklook-gutters.json',{rendererSha256:sha(await readFile(renderer))}),
    directQuickLook:await verifyReceipt('quicklook-plantuml-package.json',{rendererSha256:sha(await readFile(renderer))}),
    finderDbml:await verifyReceipt('finder-dbml/result.json',{packageSha256}),
    finderPlantUml:await verifyReceipt('finder-plantuml/result.json',{packageSha256}),
