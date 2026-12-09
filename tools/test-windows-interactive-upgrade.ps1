@@ -161,8 +161,8 @@ try {
         }
     } finally { Set-ItemProperty -LiteralPath $arp -Name DisplayVersion -Value $version }
     Invoke-InstallWizard ($registered.UninstallString.Trim('"')) 'uninstall'
-    $marker = Get-ItemPropertyValue -LiteralPath 'HKLM:\Software\markwriter\MarkWriter' -Name ProtectedInstall -ErrorAction SilentlyContinue
-    if ($marker -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
+    $marker = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\Software\markwriter\MarkWriter', 'ProtectedInstall', $null)
+    if ($null -ne $marker -or (Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $arp) -or (Get-FileHash $sentinel).Hash -ne $userHash) {
         throw 'Final uninstall must remove its own image, installed directory and uninstall registration and preserve the profile.'
     }
     # Model a prior uninstall with neither Programs and Features registration
