@@ -153,6 +153,10 @@ for (ext, filename, language) in [("SH", "example.SH", "bash"), ("py", "example.
 }
 check(PreviewRenderer.render(data: Data("hello".utf8), extension: "", filename: "README").contains("Unsupported"), "unrelated extensionless file")
 
+let exactCSS = "\r\n\t/* keep spaces */  \r\n\r\n.sample{height:10px} \t \r\n"
+let exactCSSPage = PreviewRenderer.render(data: Data(exactCSS.utf8), extension: "css")
+check(exactCSSPage.contains("<pre data-language=\"css\"><!---->&#13;\n\t/* keep spaces */  &#13;\n&#13;\n.sample{height:10px} \t &#13;\n</pre>"),
+      "standalone source preserves first blank line, CRLF, tabs and trailing spaces in its HTML")
 let malformedTOML = PreviewRenderer.render(data: Data("[broken\nvalue = \"<script>&\"".utf8), extension: "TOML", filename: "bad.TOML")
 check(malformedTOML.contains("<pre data-language=\"toml\">[broken") && malformedTOML.contains("&lt;script&gt;&amp;") && !malformedTOML.contains("<script>"), "malformed TOML stays escaped and eligible for highlighting")
 let longTOML = String(repeating: "key = 12345\n", count: 4096) + "final_sentinel = true\n"
@@ -241,13 +245,47 @@ for (ext, filename, content) in [("lock", "other.lock", validJSONB), ("lock", "f
     check(!page.contains("data-language="), "\(filename) has no speculative language")
 }
 
+let plistType = [UTType.propertyList.identifier]
+check(FinderFileRoute.accepts(.propertyList, filename: "fixture.PLIST", declarations: plistType),
+      "generic metadata is eligible for the exact .plist suffix")
+check(!FinderFileRoute.accepts(.propertyList, filename: "fixture.other", declarations: plistType) &&
+      !FinderFileRoute.accepts(.binaryPropertyList, filename: "fixture.other", declarations: plistType),
+      "generic registration does not extend dispatch to other suffixes")
+let xmlPlistSubtype = UTType(filenameExtension: "markwriter-xml-plist-subtype", conformingTo: .xmlPropertyList)!
+check(FinderFileRoute.accepts(xmlPlistSubtype, filename: "fixture.xml", declarations: plistType + [UTType.xmlPropertyList.identifier]),
+      "the existing XML plist declaration still matches XML plist subtypes with other suffixes")
+if let entitlements = UTType("com.apple.xcode.entitlements-property-list"), entitlements.conforms(to: .xml) {
+    check(FinderFileRoute.accepts(entitlements, filename: "Preview.entitlements", declarations: plistType + [UTType.xml.identifier]),
+          "entitlements still match the existing XML declaration")
+}
 let plistXML = "<?xml version=\"1.0\"?><!DOCTYPE plist SYSTEM \"https://example.test/untrusted.dtd\"><plist version=\"1.0\"><string>Grüße &amp; 日本語</string></plist>"
 let plistPage = PreviewRenderer.render(data: Data(plistXML.utf8), extension: "plist")
 check(plistPage.contains("data-language=\"xml\"") && plistPage.contains("&lt;!DOCTYPE plist") &&
       plistPage.contains("Grüße &amp;amp; 日本語") && !plistPage.contains("<!DOCTYPE plist"), "XML plist remains inert escaped source")
-let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": "secret"], format: .binary, options: 0)
+let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": "Grüße & 日本語"], format: .binary, options: 0)
 let binaryPlistPage = PreviewRenderer.render(data: binaryPlist, extension: "plist")
-check(binaryPlistPage.contains("Binary property lists") && !binaryPlistPage.contains("secret"), "binary plist reports an explicit unsupported variant")
+check(binaryPlistPage.contains("Decoded binary property list") && binaryPlistPage.contains("data-language=\"xml\"") &&
+      binaryPlistPage.contains("Grüße &amp;amp; 日本語"), "binary plist displays the decoded key/value data as inert XML")
+// Synthetic binary plist dictionary ["ID": UID(42)].
+let keyedArchive = Data([
+    0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x01, 0x02,
+    0x52, 0x49, 0x44, 0x80, 0x2a, 0x08, 0x0b, 0x0e,
+    0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16,
+])
+let keyedArchivePage = PreviewRenderer.render(data: keyedArchive, extension: "plist")
+check(keyedArchivePage.contains("&lt;key&gt;CF$UID&lt;/key&gt;") &&
+      keyedArchivePage.contains("&lt;integer&gt;42&lt;/integer&gt;"),
+      "a keyed-archive UID is displayed as Foundation's XML dictionary")
+let oversizedPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": Data(repeating: 65, count: 129 * 1024)], format: .binary, options: 0)
+let deepPlist = (0..<35).reduce("bottom" as Any) { value, _ in [value] }
+let deepPlistData = try PropertyListSerialization.data(fromPropertyList: deepPlist, format: .binary, options: 0)
+let arrayPlist = try PropertyListSerialization.data(fromPropertyList:
+        [String](repeating: String(repeating: "&", count: 1000), count: 500), format: .binary, options: 0)
+for failed in [oversizedPlist, deepPlistData, arrayPlist, binaryPlist.dropLast()] {
+    check(PreviewRenderer.render(data: failed, extension: "plist").contains("Binary property list could not be displayed within the preview limits."),
+          "binary plist input size, object nesting, expansion and malformed trailers are bounded")
+}
 print("Additional source format dispatch tests passed")
 
 // Feed the fallback renderer the exact inputs used by the package type probe

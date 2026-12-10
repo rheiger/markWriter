@@ -11,7 +11,12 @@ enum FinderFileRoute {
         // public.data is present solely to receive extensionless names. Its many
         // subtypes are eligible only through a separately supported declaration.
         return declarations.lazy.filter { $0 != UTType.data.identifier }.contains {
-            UTType($0).map { type.conforms(to: $0) } ?? false
+            // Restrict only the new generic declaration so existing XML
+            // declarations still match their previously supported subtypes.
+            if $0 == UTType.propertyList.identifier, (filename as NSString).pathExtension.lowercased() != "plist" {
+                return false
+            }
+            return UTType($0).map { type.conforms(to: $0) } ?? false
         }
     }
 

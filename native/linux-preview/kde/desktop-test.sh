@@ -31,7 +31,7 @@ log="${output%.png}.log"
 dolphin --new-window "$testdir" >"$log" 2>&1 &
 dolphin_pid=$!
 window=''
-for unused in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10; do
   window=$(xdotool search --onlyvisible --name "$(basename "$testdir")" 2>/dev/null | head -1 || :)
   [ -n "$window" ] && break
   sleep 1

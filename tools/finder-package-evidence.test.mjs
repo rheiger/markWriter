@@ -50,7 +50,7 @@ test('requires diagram labels above the PDF caption and complete selectable sour
   const source = fixture('reverse')
   const pages = [['Reverse dependency', 'PlantUML diagram', 'Diagram source', '1. PlantUML diagram',
     '@startuml', 'component Gateway\ncomponent Service'], ['Service --> Gateway: Returns\n@enduml']]
-  const verify = (pages, ocr) => verifyPlantUmlFinder(pdfWindow('reverse', pages), 'reverse.md', source, 1, 0, ocr)
+  const verify = (pages, ocr) => verifyPlantUmlFinder(pdfWindow('reverse', pages), 'reverse.md', source, 1, 0, ocr, pages.flat().join('\n'))
   const screen = 'Reverse dependency\nService\nReturns\nGateway\nPlantUML diagram\nDiagram source'
   assert.equal(verify(pages, screen).pages, 2)
   assert.throws(() => verify(pages, 'PlantUML diagram\ncomponent Gateway\ncomponent Service'), /rendered component/)
@@ -61,10 +61,13 @@ test('requires diagram labels above the PDF caption and complete selectable sour
 test('accepts a PDF line wrap inside a fallback URL and rejects changed source characters', () => {
   const source = fixture('fallback')
   const blocks = [...source.matchAll(/^```plantuml\n([\s\S]*?)^```$/gm)].map(match => match[1].trimEnd())
-  const verify = values => verifyPlantUmlFinder(pdfWindow('fallback', [values]), 'fallback.md', source, 0, 3)
+  const axGroups = ['@startuml', 'component Gateway\nGateway -->', '@enduml', 'Missing: UndeclaredEndpoint']
+  const verify = values => verifyPlantUmlFinder(pdfWindow('fallback', [axGroups]), 'fallback.md', source, 0, 3, '', values.join('\n'))
   blocks[1] = blocks[1].replace('offline-sentinel', 'offline-\nsentinel')
   assert.equal(verify(['1', '4', 'Unsupported components\nretain source', ...blocks]).visibleFallbackCount, 3)
   assert.throws(() => verify(blocks.map(value => value.replace('offline-', 'off-line-'))), /Complete selectable/)
   assert.throws(() => verify(blocks.map(value => value.replace('component Gateway\nGateway', 'component GatewayGateway'))), /Complete selectable/)
+  assert.throws(() => verify([...axGroups, ...blocks.slice(1)]), /Complete selectable/)
   assert.throws(() => verify(blocks.reverse()), /Complete selectable/)
+  assert.throws(() => verifyPlantUmlFinder(pdfWindow('fallback', [blocks]), 'fallback.md', source, 0, 3), /selection is required/)
 })

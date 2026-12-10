@@ -9,7 +9,7 @@ import subprocess
 import time
 
 FILES = ("worksheets.md", "licensing.md", "tall-row.md", "README.md",
-         "technical-writing.md", "editor-gutters.md")
+         "technical-writing.md", "editor-gutters.md", "wide-numeric.md")
 REVEAL = """
 on run argv
     set fixture to POSIX file (item 1 of argv) as alias
@@ -18,7 +18,7 @@ on run argv
         reveal fixture
         delay 0.2
         set current view of front Finder window to list view
-        set bounds of front Finder window to {60, 65, 1420, 940}
+        set bounds of front Finder window to {80, 60, 1650, 1050}
         select fixture
     end tell
     tell application "System Events" to tell process "Finder"
@@ -47,10 +47,18 @@ def capture(opts, file, size):
     digest = checksum(path)
     if Path(run("osascript", "-e", REVEAL, path)).resolve() != path:
         raise RuntimeError("Finder selected another file")
-    lengths = {}
-    for surface, width in (("pane", size[1]), ("space", size[2])):
+    # Finder can leave the pane’s Next Page button enabled on the final page.
+    # Read the PDF page count in Space and visit every corresponding pane page.
+    space_pages = 0
+    for surface, width in (("space", size[2]), ("pane", size[1])):
         def helper(action, number):
-            return run(opts.helper, surface, path.parent.name, file, action, number)
+            for attempt in range(5):
+                try:
+                    return run(opts.helper, surface, path.parent.name, file, action, number)
+                except subprocess.CalledProcessError:
+                    if action not in ("page", "previous") or attempt == 4:
+                        raise
+                    time.sleep(.35)
 
         def info(number, predicate):
             stop = time.monotonic() + 15
@@ -67,6 +75,8 @@ def capture(opts, file, size):
 
         if surface == "space":
             key("keystroke space")
+        elif Path(run("osascript", "-e", REVEAL, path)).resolve() != path:
+            raise RuntimeError("Finder pane selection changed")
         try:
             current = info(1, lambda _: True)
             while surface == "pane" and current["page"] > 1:
@@ -82,6 +92,12 @@ def capture(opts, file, size):
                     helper("page", number)
                 data = info(number, lambda d: abs(d["width"] - width) < 45 and d["page"] == number
                             and d.get("visibleFraction", 1) >= .90)
+                if surface == "pane":
+                    # Finder's scripting window ID is its Core Graphics window ID.
+                    # Other Finder windows can occupy exactly the same rectangle.
+                    data["window"] = int(run("osascript", "-e", "on run argv",
+                        "-e", 'tell application "Finder" to return id of first Finder window whose name is (item 1 of argv)',
+                        "-e", "end run", path.parent.name))
                 time.sleep(.2)
                 stem = f"{file}-{size[0]}-{surface}-{number:02}"
                 png = opts.output / (stem + ".png")
@@ -91,17 +107,18 @@ def capture(opts, file, size):
                 data.update(sourceSHA256=digest, screenshot=png.name, screenshotSHA256=checksum(png),
                             utc=datetime.now(timezone.utc).isoformat(), sourceRevision=opts.revision)
                 (opts.output / (stem + ".json")).write_text(json.dumps(data, indent=2) + "\n")
-                if surface == "pane" and not data["next"] or surface == "space" and data["pageCount"] == number:
+                if number == (data["pageCount"] if surface == "space" else space_pages):
                     break
                 number += 1
             else:
                 raise RuntimeError("Finder page count exceeds the renderer limit")
-            lengths[surface] = number
+            if surface == "space":
+                space_pages = number
         finally:
             if surface == "space":
                 key("key code 53")
-    if lengths["pane"] != lengths["space"] or checksum(path) != digest:
-        raise RuntimeError(f"Page counts or source bytes changed for {file}: {lengths}")
+    if checksum(path) != digest:
+        raise RuntimeError(f"Source bytes changed for {file}")
 
 
 def main():
@@ -110,7 +127,8 @@ def main():
     parser.add_argument("fixtures", type=Path, help="guest-local fixture directory")
     parser.add_argument("output", type=Path, help="new guest evidence directory")
     parser.add_argument("revision", help="installed package source revision")
-    parser.add_argument("files", nargs="*", help="optional subset of six layout fixtures")
+    parser.add_argument("files", nargs="*", help="optional subset of layout fixtures")
+    parser.add_argument("--size", choices=("narrow", "wide"), help="capture only this size")
     opts = parser.parse_args()
     opts.fixtures = opts.fixtures.resolve()
     opts.helper = opts.helper.resolve()
@@ -124,7 +142,9 @@ def main():
                                    "--predicate", 'subsystem == "com.markwriter.app.quicklook"'], stdout=log)
         try:
             # Switch files between sizes so Finder returns to page one on reselection.
-            for size in (("narrow", 280, 580), ("wide", 525, 735)):
+            for size in (("narrow", 280, 580), ("wide", 470, 735)):
+                if opts.size and opts.size != size[0]:
+                    continue
                 for file in files:
                     print(f"Capturing {file} at {size[0]} size", flush=True)
                     capture(opts, file, size)

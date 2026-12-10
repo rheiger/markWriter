@@ -52,10 +52,16 @@ const fixtures = [
     [['.hljs-keyword', 'struct'], ['.hljs-string', '"MARKWRITER_SWIFT"'], ['.hljs-number', '42']]],
   ['xml.plist', 'xml', 'com.apple.property-list', textRecord.text,
     [['.hljs-name', 'plist'], ['.hljs-name', 'key'], ['.hljs-string', '"1.0"']]],
-  ['binary.plist', null, 'com.apple.property-list', Buffer.from(binaryRecord.hex, 'hex'), []],
+  ['binary.plist', null, 'com.apple.property-list', Buffer.from(binaryRecord.hex, 'hex'), [], undefined, ['Decoded binary property list', '&lt;key&gt;key&lt;/key&gt;', '&lt;string&gt;value&lt;/string&gt;']],
+  ['archive-uid.plist', null, 'com.apple.property-list',
+    Buffer.from('62706c6973743030d10102524944802a080b0e0000000000000101000000000000000300000000000000000000000000000010', 'hex'),
+    [], undefined, ['Decoded binary property list', '&lt;key&gt;CF$UID&lt;/key&gt;', '&lt;integer&gt;42&lt;/integer&gt;']],
   ['formatted.css', 'css', 'public.css',
     '/* FORMATTED CONTROL */\n.fixture {\n  padding: 12px;\n  color: #c43259;\n}\n',
     [['.hljs-comment', '/* FORMATTED CONTROL */'], ['.hljs-selector-class', '.fixture'], ['.hljs-number', '12px']]],
+  ['exact-whitespace.css', 'css', 'public.css',
+    '\r\n\t/* exact spaces */  \r\n\r\n.source-example { color: #12c0ed; } \t \r\n',
+    [['.hljs-comment', '/* exact spaces */'], ['.hljs-selector-class', '.source-example'], ['.hljs-number', '#12c0ed']]],
   ['minified.css', 'css', 'public.css', minifiedCSS,
     cssRegions.flatMap(([label, value]) => [['.hljs-selector-class', `.${label}`], ['.hljs-number', value]])],
   ['example.bash', 'bash', 'public.bash-script', bash,
@@ -82,10 +88,10 @@ const bounds = [
 const folder = async (name, inputs) => {
   await mkdir(join(output, name))
   const rows = []
-  for (const [filename, language, expectedUTType, source, tokens, fallback] of inputs) {
+  for (const [filename, language, expectedUTType, source, tokens, fallback, nativeMarkers] of inputs) {
     const bytes = Buffer.from(source)
     await writeFile(join(output, name, filename), bytes)
-    rows.push({ filename, language, expectedUTType, digest: sha256(bytes), bytes: bytes.length, tokens, fallback })
+    rows.push({ filename, language, expectedUTType, digest: sha256(bytes), bytes: bytes.length, tokens, fallback, nativeMarkers })
   }
   return rows
 }

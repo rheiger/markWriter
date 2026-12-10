@@ -114,6 +114,7 @@ jobs:
         run: |
           mkdir -p release-assets shell-preview-evidence "$RUNNER_TEMP/markwriter-dolphin-debian"
           docker run --rm --platform linux/amd64 \
+            --env "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" \
             -v "$PWD:/source:ro" -v "$(command -v node):/usr/local/bin/node:ro" \
             -v "$PWD/release-assets:/assets" -v "$RUNNER_TEMP/markwriter-dolphin-debian:/build" \
             "$DEBIAN_IMAGE" bash -euo pipefail -c '
@@ -127,6 +128,9 @@ jobs:
               cmake --build /build --parallel 2
               ctest --test-dir /build --output-on-failure
               /source/tools/build-dolphin-preview-deb.sh /build /assets
+              repack=$(mktemp -d)
+              /source/tools/build-dolphin-preview-deb.sh /build "$repack"
+              cmp /assets/*-debian-13-x64-dolphin-preview.deb "$repack"/*-debian-13-x64-dolphin-preview.deb
             ' 2>&1 | tee shell-preview-evidence/debian-build.log
       - name: Install and exercise the package on a fresh Debian 13 runtime
         shell: bash
