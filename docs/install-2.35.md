@@ -123,6 +123,8 @@ Gatekeeper may block the first launch of the downloaded app because the ad-hoc s
 carries no Apple developer identity or notarization. After verifying the download,
 see [Apple's guidance on opening apps from unidentified developers](https://support.apple.com/en-us/102445).
 
+To copy highlighted C, Rust, Swift, Bash, CSS or XML plist text, select the file in Finder and press Space. Select the text inside the Quick Look window and copy it. The Preview pane shows the same source, while Finder’s Copy command in that pane copies the selected file. Bounded binary plist previews show decoded keys and values. Finder chooses the active preview provider independently of the file’s default editor.
+
 Quit the selected app and close its Finder previews before removing or restoring it. Keep the [previous verified DMG](https://github.com/rheiger/markWriter/releases/tag/v2.34.0) and a profile backup for rollback. See the [macOS upgrade and rollback procedure](https://github.com/rheiger/markWriter/blob/v2.7.5/docs/install-2.7.5.md#macos-on-apple-silicon) for the exact-path workflow and Finder registration checks.
 
 ## Windows x64
