@@ -141,6 +141,86 @@ function Remove-EditorFixture {
     $script:editorDefaultOwned = $false
 }
 
+function Invoke-HistoricalExplorer($PreviewHash) {
+    if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Historical Explorer tracing requires a disposable GitHub-hosted runner.' }
+    $traceName = 'NT Kernel Logger'
+    $traceDir = Join-Path $state 'explorer-dispatch'
+    New-Item -ItemType Directory $traceDir | Out-Null
+    $trace = Join-Path $traceDir 'process.etl'
+    $xmlPath = Join-Path $traceDir 'process.xml'
+    $summary = Join-Path $traceDir 'summary.txt'
+    $activationPath = Join-Path $traceDir 'activations.json'
+    $beforeProfile = $env:MARKWRITER_PROFILE_DIR
+    $beforeActivationResult = $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT
+    $traceMaxMiB = 16
+    try {
+        & logman.exe query $traceName -ets *> $null
+        if (!$LASTEXITCODE) { throw 'The NT Kernel Logger is already in use.' }
+        & logman.exe start $traceName -p 'Windows Kernel Trace' '(process)' -f bin -max $traceMaxMiB -o $trace -ets | Out-Host
+        if ($LASTEXITCODE) { throw 'Could not start historical Explorer dispatch tracing.' }
+        try {
+            $env:MARKWRITER_PROFILE_DIR = Join-Path $state 'historical-shell-profile'
+            $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT = $activationPath
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            & $env:MARKWRITER_GSUDO --integrity Medium pwsh -NoProfile -File "$root/native/windows-preview/explorer-acceptance.ps1" `
+                -Bundled -HistoricalRollback -ExpectedAccountSid $sid -ExpectedSha256 $PreviewHash
+            $fixtureExit = $LASTEXITCODE
+        } finally {
+            $env:MARKWRITER_PROFILE_DIR = $beforeProfile
+            $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT = $beforeActivationResult
+            & logman.exe stop $traceName -ets | Out-Host
+            if ($LASTEXITCODE) { throw 'Could not stop historical Explorer dispatch tracing.' }
+        }
+        if ((Get-Item -LiteralPath $trace).Length -ge ($traceMaxMiB * 1MB)) { throw 'Historical Explorer trace reached its size limit.' }
+        & tracerpt.exe $trace -o $xmlPath -of XML -summary $summary -y | Out-Host
+        if ($LASTEXITCODE -or (Get-Content -Raw -LiteralPath $summary) -notmatch '(?im)^Total[ \t]+Events[ \t]+Lost[ \t]+0[ \t\r]*$') {
+            throw 'Historical Explorer trace is missing a confirmed zero-loss count.'
+        }
+        $xml = [xml](Get-Content -Raw -LiteralPath $xmlPath)
+        $starts = $xml.SelectNodes("//*[local-name()='Event'][*[local-name()='System']/*[local-name()='Opcode']='1' and *[local-name()='RenderingInfo']/*[local-name()='EventName']='Process']")
+        $activations = @(if (Test-Path -LiteralPath $activationPath) {
+            Get-Content -Raw -LiteralPath $activationPath | ConvertFrom-Json -AsHashtable -DateKind String
+        })
+        $observed = @(foreach ($activation in $activations) {
+            $started = [DateTimeOffset]::Parse($activation.startedAtUtc).UtcDateTime
+            $ended = [DateTimeOffset]::Parse($activation.endedAtUtc).UtcDateTime
+            $target = $activation.paths[0]
+            $name = [IO.Path]::GetFileName($target)
+            $folder = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($target))
+            $dispatch = @(foreach ($event in $starts) {
+                $time = [DateTimeOffset]::Parse($event.System.TimeCreated.SystemTime).UtcDateTime
+                if ($time -lt $started -or $time -gt $ended) { continue }
+                $fields = @{}
+                foreach ($field in $event.EventData.Data) { $fields[$field.Name] = [string]$field.'#text' }
+                if ([IO.Path]::GetFileName($fields.ImageFileName) -ine 'markwriter.exe' -or
+                    $fields.CommandLine -notmatch '\s--open-from-shell\s+"([^"]+)"\s*$') { continue }
+                $path = $Matches[1]
+                if ([IO.Path]::GetFileName($path) -ieq $name -and
+                    [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($path)) -ieq $folder) {
+                    @{ pid = [int]$fields.ProcessID; parentPid = [int]$fields.ParentId }
+                }
+            })
+            @{ phase = $activation.phase; selected = $name; explorerPid = $activation.explorerPid;
+               editorPid = $activation.editorPid; editorStartedUtc = $activation.editorStartedUtc;
+               workspace = $activation.workspace; dispatch = $dispatch }
+        })
+        @{ fixtureExit = $fixtureExit; traceEventsLost = 0; observations = $observed } |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$env:MARKWRITER_PREVIEW_RESULT.dispatch.json" -Encoding utf8
+        if ($fixtureExit) { throw 'Rolled-back package failed its ordinary Explorer fixture.' }
+        if ($observed.Count -ne 2 -or $observed[0].phase -cne 'cold' -or $observed[1].phase -cne 'warm' -or
+            !$observed[0].dispatch.Count -or !$observed[1].dispatch.Count -or !$observed[0].editorPid -or
+            $observed[0].editorPid -ne $observed[1].editorPid -or
+            $observed[0].editorStartedUtc -cne $observed[1].editorStartedUtc -or
+            $observed[0].workspace -cne $observed[1].workspace) {
+            throw 'Historical Explorer trace did not match both activations to one ordinary editor and workspace.'
+        }
+        return $observed
+    } finally {
+        # Process command lines and absolute fixture paths stay inside the runner.
+        Remove-Item -LiteralPath $traceDir -Recurse -Force
+    }
+}
+
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -235,10 +315,12 @@ try {
         $previewFallbackOwned = $false
     }
     $env:MARKWRITER_PREVIEW_RESULT = Join-Path $artifacts 'windows-rollback-explorer.json'
-    & $env:MARKWRITER_GSUDO --integrity Medium pwsh -NoProfile -File "$root/native/windows-preview/explorer-acceptance.ps1" -Bundled -ExpectedSha256 $basePreviewHash
-    if ($LASTEXITCODE -ne 0) { throw 'Rolled-back package failed its ordinary Explorer fixture.' }
+    $workspaceBeforeExplorer = Get-Sha256 $workspace
+    $receipt.historicalExplorerDispatch = @(Invoke-HistoricalExplorer $basePreviewHash)
     $receipt.rolledBackExplorer = Get-Content -Raw -LiteralPath $env:MARKWRITER_PREVIEW_RESULT | ConvertFrom-Json
-    if (!$receipt.rolledBackExplorer.passed -or (Get-Sha256 $document) -ne $savedHash) { throw 'Explorer result or saved Markdown preservation failed after rollback.' }
+    if (!$receipt.rolledBackExplorer.passed -or (Get-Sha256 $document) -ne $savedHash -or (Get-Sha256 $workspace) -ne $workspaceBeforeExplorer) {
+        throw 'Explorer result, saved Markdown, or isolated lifecycle workspace preservation failed after rollback.'
+    }
     $receipt.passed = $true
     $explorer = Get-Content -Raw -LiteralPath $explorerPath | ConvertFrom-Json -AsHashtable
     $explorer.windowsRollback = $receipt
