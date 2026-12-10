@@ -41,8 +41,11 @@ guard args.count == 5, ["pane", "space"].contains(args[0]), let value = Int(args
 let pane = args[0] == "pane", title = pane ? args[1] : "Quick Look"
 let application = AXUIElementCreateApplication(finder.processIdentifier)
 let windows = attr(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
-guard let window = windows.first, attr(window, kAXTitleAttribute) as? String == title,
-      let frame = bounds(window) else { fail("Expected front Finder window " + title) }
+guard let window = windows.first(where: { attr($0, kAXTitleAttribute) as? String == title }),
+      let frame = bounds(window) else {
+    let titles = windows.compactMap { attr($0, kAXTitleAttribute) as? String }
+    fail("Expected Finder window \(title), found \(titles.joined(separator: ", "))")
+}
 let nodes = walk(window)
 func matching(_ key: String, _ value: String) -> [AXUIElement] { nodes.filter { attr($0,key) as? String == value } }
 let marker = "Page Preview of " + args[2] + " Pg "
@@ -70,6 +73,12 @@ case "width":
     }
 case "page", "previous":
     guard value > 0 else { fail("Invalid page") }
+    if pane {
+        guard let page = previewPages.first, let id = attr(page,kAXIdentifierAttribute) as? String,
+              let current = Int(id.dropFirst(marker.count)) else { fail("Missing pane page number") }
+        if current == value { exit(0) }
+        guard current + (args[3] == "previous" ? -1 : 1) == value else { fail("Unexpected pane page before navigation") }
+    }
     let paneButton = args[3] == "previous" ? "Previous Page Button" : "Next Page Button"
     let control = pane ? matching(kAXIdentifierAttribute, paneButton).first : matching(kAXTitleAttribute, "Page \(value)").first
     guard let control, AXUIElementPerformAction(control,kAXPressAction as CFString) == .success else { fail("Cannot navigate to page \(value)") }
@@ -90,7 +99,6 @@ case "info":
         result["page"] = current
         result["width"] = Int(area.width)
         result["pageBounds"] = numbers(rect)
-        result["next"] = matching(kAXIdentifierAttribute,"Next Page Button").contains { (attr($0,kAXEnabledAttribute) as? Bool) == true }
     } else {
         guard value > 0, value <= pages.count, let rect = bounds(pages[value-1]),
               let scroll = matching(kAXRoleAttribute,"AXScrollArea").first.flatMap(bounds) else { fail("No requested Quick Look page") }
