@@ -169,7 +169,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cat native/quicklook/PreviewRenderer.swift native/quicklook/SimpleXMLFormatter.swift \
-            native/quicklook/JSONFormatter.swift native/quicklook/SafeFileReader.swift \
+            native/quicklook/JSONFormatter.swift native/quicklook/FinderBinaryPlist.swift native/quicklook/SafeFileReader.swift \
             native/quicklook/tests/main.swift | xcrun swift - | tee package-acceptance-results/quicklook-renderer-tests.log
       - name: Record package provenance, hashes and tested baseline
         run: node tools/release-metadata.mjs --collect ${{ matrix.platform }}

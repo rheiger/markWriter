@@ -251,6 +251,13 @@ check(FinderFileRoute.accepts(.propertyList, filename: "fixture.PLIST", declarat
 check(!FinderFileRoute.accepts(.propertyList, filename: "fixture.other", declarations: plistType) &&
       !FinderFileRoute.accepts(.binaryPropertyList, filename: "fixture.other", declarations: plistType),
       "generic registration does not extend dispatch to other suffixes")
+let xmlPlistSubtype = UTType(filenameExtension: "markwriter-xml-plist-subtype", conformingTo: .xmlPropertyList)!
+check(FinderFileRoute.accepts(xmlPlistSubtype, filename: "fixture.xml", declarations: plistType + [UTType.xmlPropertyList.identifier]),
+      "the existing XML plist declaration still matches XML plist subtypes with other suffixes")
+if let entitlements = UTType("com.apple.xcode.entitlements-property-list"), entitlements.conforms(to: .xml) {
+    check(FinderFileRoute.accepts(entitlements, filename: "Preview.entitlements", declarations: plistType + [UTType.xml.identifier]),
+          "entitlements still match the existing XML declaration")
+}
 let plistXML = "<?xml version=\"1.0\"?><!DOCTYPE plist SYSTEM \"https://example.test/untrusted.dtd\"><plist version=\"1.0\"><string>Grüße &amp; 日本語</string></plist>"
 let plistPage = PreviewRenderer.render(data: Data(plistXML.utf8), extension: "plist")
 check(plistPage.contains("data-language=\"xml\"") && plistPage.contains("&lt;!DOCTYPE plist") &&

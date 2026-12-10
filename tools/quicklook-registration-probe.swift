@@ -116,7 +116,7 @@ func run() throws {
         let matchingPreviewTypes = previewTypes.filter { identifier in
             guard let type, let declared = UTType(identifier) else { return false }
             if declared == .data { return type == .data && ["Dockerfile", ".gitignore", ".dockerignore"].contains(name) }
-            if type.conforms(to: .propertyList), type != .xmlPropertyList, ext.lowercased() != "plist" { return false }
+            if declared == .propertyList, ext.lowercased() != "plist" { return false }
             return type.conforms(to: declared)
         }
         let current = FileObservation(
