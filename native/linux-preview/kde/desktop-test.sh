@@ -39,6 +39,9 @@ done
 [ -n "$window" ] || { echo 'Dolphin window did not appear' >&2; cat "$log" >&2; exit 1; }
 sleep 8
 import -window "$window" "$output"
+if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
+  import -window root "${output%.png}-desktop.png"
+fi
 expected=${4:-$mode}
 /usr/bin/python3 - "$mode" "$expected" "$reference" "$output" <<'PY'
 import sys

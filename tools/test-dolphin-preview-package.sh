@@ -18,8 +18,12 @@ test -f "$plugin"
 plugin=${plugin#"$test_root/extracted"}
 test ! -e "$plugin"
 test "$(dpkg-query -W -f='${db:Status-Status}' markwriter-dolphin-preview 2>/dev/null || true)" != installed
+install_options=()
+if [[ ${MARKWRITER_TEST_IN_SESSION:-} != 1 ]]; then
+  install_options=(--no-install-recommends)
+fi
 trap 'sudo apt-get remove -y markwriter-dolphin-preview' EXIT
-sudo apt-get install --no-install-recommends -y "$archive"
+sudo apt-get install -y "${install_options[@]}" "$archive"
 cmp "$plugin" "$test_root/extracted$plugin"
 copyright=/usr/share/doc/markwriter-dolphin-preview/copyright
 cmp "$root/LICENSE" "$test_root/extracted$copyright"
@@ -30,7 +34,7 @@ export QT_QPA_PLATFORM=xcb
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 desktop_test() {
   if [[ ${MARKWRITER_TEST_IN_SESSION:-} = 1 ]]; then
-    dbus-run-session -- "$@"
+    "$@"
   else
     XDG_CURRENT_DESKTOP=KDE xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- "$@"
   fi
