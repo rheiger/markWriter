@@ -151,13 +151,19 @@ private func finderSelectedFixture(in window: AXUIElement, file: URL) -> Bool {
     }
 }
 
-private func finderTree(_ node: AXUIElement) -> [String: Any] {
+@MainActor
+private func finderTree(_ node: AXUIElement, recordingGeometry: Bool = false) -> [String: Any] {
     var count = 0
     func visit(_ element: AXUIElement, depth: Int) -> [String: Any] {
         count += 1
         var output: [String: Any] = [:]
         for attribute in [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
             if let value = finderAttribute(element, attribute) as? String { output[attribute] = String(value.prefix(180_000)) }
+        }
+        if recordingGeometry && (depth == 0 || output[kAXRoleAttribute] as? String == kAXScrollAreaRole ||
+            output[kAXRoleAttribute] as? String == kAXListRole || output[kAXSubroleAttribute] as? String == "AXSharedDocumentContainer"),
+           let r = finderBounds(element) {
+            output["bounds"] = [r.minX, r.minY, r.width, r.height]
         }
         if depth < 24, count < 2500, let children = finderAttribute(element, kAXChildrenAttribute) as? [AXUIElement] {
             var visited: [[String: Any]] = []
@@ -221,11 +227,27 @@ private func verifyFinderPDF(_ document: [String: Any], fixture: FinderFixture) 
     }
 }
 
-private func verifyFinderPDFDiagram(_ screenshot: URL, fixture: FinderFixture) throws {
+private func verifyFinderPDFDiagram(_ screenshot: URL, viewport: FinderPDFViewport, fixture: FinderFixture, filename: String, jobID: String, capture: SupportOSCaptureMode) throws {
     guard fixture.images.first == "PlantUML diagram", let source = fixture.fences().first else { return }
     let components = source.components(separatedBy: .newlines)
         .filter { $0.hasPrefix("component ") }.map { String($0.dropFirst("component ".count)) }
-    try FinderDiagramOCR.verify(components, in: screenshot)
+    guard let data = try? Data(contentsOf: screenshot), let input = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(input, 0, nil) else { throw SupportOSError("Could not decode Finder window") }
+    let crop = try viewport.pixelCrop(imageWidth: image.width, imageHeight: image.height)
+    guard let pane = image.cropping(to: crop),
+          let png = NSBitmapImageRep(cgImage: pane).representation(using: .png, properties: [:]) else {
+        throw SupportOSError("Could not encode Finder PDF viewport")
+    }
+    let directory = screenshot.deletingLastPathComponent()
+    let target = directory.appendingPathComponent("pdf-viewport.png")
+    try png.write(to: target, options: .atomic)
+    func xywh(_ r: CGRect) -> [CGFloat] { [r.minX, r.minY, r.width, r.height] }
+    try supportOSJSON(["schemaVersion": 1, "jobId": jobID, "fixture": filename, "fixtureSha256": supportOSHex(SHA256.hash(data: Data(fixture.markdown.utf8))),
+                       "windowBounds": xywh(viewport.window), "viewportBounds": xywh(viewport.viewport), "cropPixels": xywh(crop),
+                       "windowSha256": supportOSHex(SHA256.hash(data: data)), "viewportSha256": supportOSHex(SHA256.hash(data: png))],
+                      to: directory.appendingPathComponent("pdf-viewport.json"))
+    try Data(fixture.markdown.utf8).write(to: directory.appendingPathComponent("pdf-fixture.md"), options: .withoutOverwriting)
+    if capture == .guest { try FinderDiagramOCR.verify(components, in: target) }
 }
 
 private func verifyFinderTree(_ root: [String: Any], filename: String, fixture: FinderFixture) throws -> [String] {
@@ -361,11 +383,11 @@ private func configureFinderFolder(_ window: AXUIElement, application: AXUIEleme
 }
 
 private func ownsFinderPreview(_ preview: AXUIElement, filename: String) -> Bool {
-    finderChildren(preview).contains {
+    finderChildren(preview).filter {
         finderAttribute($0, kAXRoleAttribute) as? String == kAXStaticTextRole &&
         (finderAttribute($0, kAXValueAttribute) as? String ??
          finderAttribute($0, kAXTitleAttribute) as? String) == filename
-    }
+    }.count == 1
 }
 
 @MainActor
@@ -532,13 +554,18 @@ private func finderScreenshot(window: AXUIElement, pid: pid_t, filename: String,
     try supportOSRequire(matches.count == 1, "Could not isolate the actual Finder preview window for screenshot")
     let preview = matches[0]
     let configuration = SCStreamConfiguration()
-    let scale = min(1.0, 1600 / max(preview.frame.width, preview.frame.height))
-    configuration.width = max(1, Int(preview.frame.width * scale))
-    configuration.height = max(1, Int(preview.frame.height * scale))
+    let filter = SCContentFilter(desktopIndependentWindow: preview)
+    let scale = CGFloat(filter.pointPixelScale)
+    configuration.width = Int((preview.frame.width * scale).rounded())
+    configuration.height = Int((preview.frame.height * scale).rounded())
+    try supportOSRequire((1...8192).contains(configuration.width) && (1...8192).contains(configuration.height)
+                         && configuration.width * configuration.height <= 24_000_000, "Finder capture exceeds native pixel bounds")
     configuration.showsCursor = false
-    let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: preview),
+    configuration.ignoreShadowsSingleWindow = true
+    let image = try await SCScreenshotManager.captureImage(contentFilter: filter,
                                                             configuration: configuration)
-    try supportOSRequire(ownsFinderPreview(window, filename: filename), "Quick Look switched fixtures during capture")
+    try supportOSRequire(ownsFinderPreview(window, filename: filename) && finderBounds(window) == target,
+                         "Quick Look switched fixtures or bounds during capture")
     guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
         throw SupportOSError("Could not encode Finder screenshot")
     }
@@ -867,11 +894,22 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
     let settledMilliseconds = try await settleFinderPreview(preview, application: application, file: file, fixture: fixture)
     timeline["screenshotStableContentMs"] = settledMilliseconds
     try supportOSJSON(timeline, to: selectionPath)
+    let capturedTree = finderTree(preview, recordingGeometry: true)
+    _ = try verifyFinderTree(capturedTree, filename: file.lastPathComponent, fixture: fixture)
+    let pdf = finderNodes(capturedTree).contains { $0[kAXSubroleAttribute] as? String == "AXSharedDocumentContainer" }
+    let viewport = pdf && fixture.images.first == "PlantUML diagram" ? try FinderPDFViewport(tree: capturedTree) : nil
+    try supportOSJSON(capturedTree, to: directory.appendingPathComponent("accessibility.json"))
     try await finderScreenshot(window: preview, pid: finder.processIdentifier,
         filename: file.lastPathComponent, to: directory.appendingPathComponent("preview.png"),
         capture: capture, claimed: claimed)
-    let pdf = tree.map { finderNodes($0).contains { $0[kAXSubroleAttribute] as? String == "AXSharedDocumentContainer" } } == true
-    if pdf { try verifyFinderPDFDiagram(directory.appendingPathComponent("preview.png"), fixture: fixture) }
+    if let viewport {
+        let after = finderTree(preview, recordingGeometry: true)
+        _ = try verifyFinderTree(after, filename: file.lastPathComponent, fixture: fixture)
+        let finalViewport = try FinderPDFViewport(tree: after)
+        try supportOSRequire(viewport == finalViewport, "Main Finder PDF viewport changed during capture")
+        try verifyFinderPDFDiagram(directory.appendingPathComponent("preview.png"), viewport: viewport, fixture: fixture,
+                                   filename: file.lastPathComponent, jobID: claimed.lastPathComponent, capture: capture)
+    }
     try closeFinderPreview(application, finder: finder, filename: file.lastPathComponent, sourceWindow: window,
                            verifiedWindow: preview,
                            evidence: directory.appendingPathComponent("close.json"))
@@ -902,6 +940,11 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
                       fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
     ]
     report[pdf ? "diagramCaptions" : "accessibilityImages"] = fixture.images
+    if viewport != nil {
+        report["diagramVerification"] = capture == .utm ? "requires-host-accurate" : "verified-in-guest"
+        report["artifacts"] = (report["artifacts"] as? [String] ?? []) +
+            ["pdf-viewport.png", "pdf-viewport.json", "pdf-fixture.md"].map { fixture.name + "/" + $0 }
+    }
     if let resume { report["watchdog"] = resume }
     return report
 }

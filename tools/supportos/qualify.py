@@ -353,9 +353,16 @@ def serve_capture_request(guest, job_id, running_fd, claim_fd, request, evidence
     marker = "-".join(filename.split("-", 3)[:3])
     digest = hashlib.sha256(data).hexdigest()
     proof = {"source": "utm-primary-display", "jobId": job_id, "captureId": capture_id,
-             "fixture": filename, "frameSha256": digest, "cropPixels": crop, "caseMarker": marker}
+             "fixture": filename, "frameSha256": digest, "cropPixels": crop, "caseMarker": marker,
+             "windowBounds": request["windowBounds"], "displayBounds": request["displayBounds"]}
     try:
-        proof["recognizedText"] = command(recognizer, frame, *map(str, crop), marker, timeout=6).stdout.strip()[:320]
+        title = json.loads(command(recognizer, frame, *map(str, crop), marker, timeout=45).stdout)
+        require(isinstance(title, dict) and set(title) == {"recognizedText", "titleCropPixels", "titleCropSha256"}
+                and isinstance(title["recognizedText"], str) and len(title["recognizedText"]) <= 320
+                and re.findall(r"(?<![A-Za-z0-9-])" + re.escape(marker) + r"(?=-)", title["recognizedText"]) == [marker]
+                and title["titleCropPixels"] == crop[:3] + [min(96, crop[3])]
+                and HEX.fullmatch(str(title["titleCropSha256"])), "Invalid Finder title recognition proof")
+        proof.update(title)
         still_running = os.stat(job_id, dir_fd=running_fd, follow_symlinks=False)
         require(os.path.samestat(still_running, os.fstat(claim_fd)) and
                 read_json("capture-request.json", dir_fd=claim_fd) == request,
@@ -416,7 +423,56 @@ def retain_guest_evidence(source, target):
             output.write_bytes(data)
 
 
-def verify_success(evidence, result, request, served, manifest, fixtures):
+def verify_pdf_viewport(evidence, request, case, capture, recognizer):
+    name = case["name"]
+    directory = evidence / "evidence/finder" / name
+    viewport = read_json(directory / "pdf-viewport.json")
+    source = read_bytes(directory / "pdf-fixture.md", RECEIPT_LIMIT)
+    tree = directory / "accessibility.json"
+    tree_bytes = read_bytes(tree, EVIDENCE_LIMIT)
+    ax = json.loads(tree_bytes)
+    titles = [node for node in ax.get("children", []) if node.get("AXRole") == "AXStaticText"
+              and node.get("AXValue", node.get("AXTitle")) == case["fixture"]]
+    require(ax.get("AXRole") == "AXWindow" and len(titles) == 1, "Missing unique exact Finder filename in capture AX")
+    fixture_hash = hashlib.sha256(source).hexdigest()
+    window_hash = hashlib.sha256(read_bytes(directory / "preview.png", PNG_LIMIT)).hexdigest()
+    pane_hash = hashlib.sha256(read_bytes(directory / "pdf-viewport.png", PNG_LIMIT)).hexdigest()
+    require(viewport.get("jobId") == request["jobId"] and viewport.get("fixture") == case["fixture"] and
+            viewport.get("fixtureSha256") == case.get("fixtureSha256") == fixture_hash and
+            viewport.get("windowSha256") == window_hash and viewport.get("viewportSha256") == pane_hash,
+            f"Uncorrelated main PDF viewport for {name}")
+    if request["capture"] == "guest":
+        require(case.get("diagramVerification") == "verified-in-guest", "Missing guest diagram verification")
+        return
+    require(case.get("diagramVerification") == "requires-host-accurate" and capture["windowBounds"] == viewport["windowBounds"],
+            "Missing host diagram verification or mismatched window")
+    fence = re.search(r"^```plantuml\n(.*?)^```$", source.decode(), re.MULTILINE | re.DOTALL)
+    labels = re.findall(r"^component (.+)$", fence[1], re.MULTILINE) if fence else []
+    require(labels and len(labels) == len(set(labels)), f"No unique component declarations for {name}")
+    capture_id = capture["captureId"]
+    original = evidence / (capture_id + ".png")
+    frame = read_bytes(original, PNG_LIMIT)
+    require(hashlib.sha256(frame).hexdigest() == capture["frameSha256"] and
+            finder_crop(frame, capture["windowBounds"], capture["displayBounds"]) == capture["cropPixels"],
+            "Host frame or AX window geometry changed")
+    pane = evidence / (capture_id + ".viewport.png")
+    replay = subprocess.run([str(recognizer), str(original), str(tree), str(pane), *map(str, capture["cropPixels"])],
+                            input=json.dumps(labels), capture_output=True, text=True, timeout=60)
+    require(replay.returncode == 0, f"Host accurate diagram verification failed for {name}: {replay.stderr[:1024]}")
+    observed = json.loads(replay.stdout)
+    require(all(observed[k] == viewport[k] for k in ("windowBounds", "viewportBounds", "cropPixels")),
+            "Host and guest PDF viewport geometry differs")
+    write_json(evidence / (capture_id + ".diagram.json"),
+               {"schemaVersion": 1, "passed": True, "recognitionMode": "host-accurate", "jobId": request["jobId"], "captureId": capture_id,
+                "source": request["source"], "packageSha256": request["packageSha256"],
+                "providerCDHash": case["providerCDHash"], "requestId": case["requestId"],
+                "fixture": case["fixture"], "fixtureSha256": fixture_hash, "expectedLabels": labels,
+                "frameSha256": capture["frameSha256"], "windowSha256": window_hash, "guestViewportSha256": pane_hash,
+                "viewportSha256": hashlib.sha256(read_bytes(pane, PNG_LIMIT)).hexdigest(),
+                "accessibilitySha256": hashlib.sha256(tree_bytes).hexdigest(), **observed})
+
+
+def verify_success(evidence, result, request, served, manifest, fixtures, diagram_recognizer):
     require(result["packageSha256"] == request["packageSha256"] and
             result["cleanup"].get("passed") is True and result["cleanup"].get("applicationDirectoryRemoved") is True and
             result.get("evidence") == "evidence" and
@@ -430,12 +486,14 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
             len(cases) == len(FINDER_CASES) and tuple(case["name"] for case in cases) == FINDER_CASES,
             "Missing complete Finder qualification evidence")
     used_captures = set()
-    for case in cases:
+    for index, case in enumerate(cases, 1):
         name = case["name"]
-        require(case.get("passed") is True and case.get("captureMode") == request["capture"] and
+        filename = f"mw-{index}-{request['jobId'][:8]}-{name}.md"
+        require(case.get("previewFormat") in ("pdf", "html") and case.get("fixture") == filename and case.get("passed") is True and case.get("captureMode") == request["capture"] and
                 all(case.get(field) == result["provider"].get(field) for field in (
                     "providerCDHash", "providerImageUUID", "providerPath")),
                 f"Finder case {name} did not use the expected installed provider")
+        proof = None
         if request["capture"] == "utm":
             capture = json.loads(read_bytes(finder_root / name / "preview.capture.json", RECEIPT_LIMIT))
             capture_id = capture.get("captureId")
@@ -447,6 +505,8 @@ def verify_success(evidence, result, request, served, manifest, fixtures):
                         "source", "jobId", "captureId", "fixture", "frameSha256", "cropPixels")) and
                     bool(proof.get("recognizedText")), f"Uncorrelated UTM capture for {name}")
             used_captures.add(capture_id)
+        if case.get("previewFormat") == "pdf" and name not in ("rejected-source", "controlled-timeout"):
+            verify_pdf_viewport(evidence, request, case, proof, diagram_recognizer)
     require(len({proof["frameSha256"] for proof in served.values()}) == len(served), "Different UTM capture requests reused a display frame")
     app = evidence / "evidence/app-export"
     editor = read_json(app / "result.json")
@@ -514,7 +574,7 @@ def wait_for_receipt(guest, args, request, evidence, boot, manifest, fixtures, r
         require(source.is_dir() and source == source.resolve(), "Guest evidence directory is missing or redirected")
         retain_guest_evidence(source, directory(evidence / "evidence"))
     if result["passed"]:
-        verify_success(evidence, result, request, served, manifest, fixtures)
+        verify_success(evidence, result, request, served, manifest, fixtures, recognizer.with_name("finder-pdf-viewport"))
     if capture_failure:
         raise ValueError(f"UTM capture failed for {job_id}: {capture_failure}")
     return result
@@ -615,6 +675,8 @@ def qualify(guest, args):
                 recognizer = Path(scratch) / "finder-capture"
                 if args.capture == "utm":
                     command("/usr/bin/xcrun", "swiftc", "-O", TOOL / "finder-capture.swift", "-o", recognizer, timeout=35)
+                    command("/usr/bin/xcrun", "swiftc", "-O", "-parse-as-library", TOOL / "finder-pdf-viewport.swift",
+                            TOOL / "qualification-vision.swift", "-o", recognizer.with_name("finder-pdf-viewport"), timeout=35)
                 with subprocess.Popen(["/usr/bin/caffeinate", "-dis", "-w", str(os.getpid())]) as wake:
                     try:
                         started = datetime.now(timezone.utc).replace(microsecond=0)

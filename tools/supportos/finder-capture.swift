@@ -1,3 +1,4 @@
+import CryptoKit
 import CoreML
 import Foundation
 import ImageIO
@@ -24,18 +25,20 @@ guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
     fail("Could not validate the UTM frame and its Finder window crop.")
 }
 
+// Materialize the original title strip. A Vision ROI on the large display
+// image still processes unrelated document pixels and can miss the deadline.
+let strip = CGRect(x: crop.minX, y: crop.minY, width: crop.width, height: min(crop.height, 96))
+let bytes = NSMutableData()
+guard let pixels = image.cropping(to: strip),
+      let destination = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil) else {
+    fail("Could not crop the original Finder title strip.")
+}
+CGImageDestinationAddImage(destination, pixels, nil)
+guard CGImageDestinationFinalize(destination) else { fail("Could not encode the original Finder title strip.") }
 let request = VNRecognizeTextRequest()
-request.recognitionLevel = .fast
+request.recognitionLevel = .accurate
 request.recognitionLanguages = ["en-US"]
 request.usesLanguageCorrection = false
-// Read the filename in the title bar, separate from the potentially dense
-// Markdown preview. Vision uses normalized coordinates from the lower left.
-// Keep the decoded original, since a cropped CGImage can stall on this host.
-let imageWidth = CGFloat(image.width)
-let imageHeight = CGFloat(image.height)
-let titleHeight = min(crop.height, max(96, imageHeight / 16))
-request.regionOfInterest = CGRect(x: crop.minX / imageWidth, y: 1 - (crop.minY + titleHeight) / imageHeight,
-                                  width: crop.width / imageWidth, height: titleHeight / imageHeight)
 do {
     // Recognizing a short ASCII marker does not require GPU acceleration.
     for (stage, devices) in try request.supportedComputeStageDevices {
@@ -47,20 +50,22 @@ do {
             request.setComputeDevice(cpu, for: stage)
         }
     }
-    try VNImageRequestHandler(cgImage: image).perform([request])
+    try VNImageRequestHandler(data: bytes as Data).perform([request])
 } catch {
     let details = error as NSError
     fail("Host Finder OCR failed: \(details.domain) \(details.code), \(details.localizedDescription)")
 }
-func lettersAndNumbers(_ value: String) -> String {
-    value.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+// Finder AX separately verifies the complete filename before and after
+// capture. The original title pixels must show its literal case/job token.
+let marker = NSRegularExpression.escapedPattern(for: arguments[5])
+let pattern = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9-])" + marker + "(?=-)")
+let titles = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+let matches = titles.flatMap { title in
+    pattern.matches(in: title, range: NSRange(title.startIndex..., in: title)).map { _ in title }
 }
-let expected = lettersAndNumbers(arguments[5])
-let matches = (request.results ?? []).compactMap { observation in
-    observation.topCandidates(1).first?.string
-}.filter { lettersAndNumbers($0).contains(expected) }
 guard matches.count == 1 else {
-    fail("Expected one OCR result for Finder case \(arguments[5]); found \(matches.count).", code: 3)
+    fail("Expected one exact Finder case marker; found \(matches.count).", code: 3)
 }
-print(matches[0])
-exit(0)
+let proof: [String: Any] = ["recognizedText": matches[0], "titleCropPixels": [x,y,Int(strip.width),Int(strip.height)],
+                            "titleCropSha256": SHA256.hash(data: bytes as Data).map { String(format: "%02x", $0) }.joined()]
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: proof))
