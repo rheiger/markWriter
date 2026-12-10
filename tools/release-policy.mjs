@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict'
 
 // The maintainer authorized this stable release after installed qualification.
-export const releasePolicy = Object.freeze({ version: '2.34.0', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.34.0.md' })
+export const releasePolicy = Object.freeze({ version: '2.35.2', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.35.md' })
 
 export const rollbackBaseline = Object.freeze({
-  version: '2.33.3',
-  source: 'c0d8cf4de07f73499a0258b4580c0606197100ce',
+  version: '2.34.0',
+  source: 'e916c0ddd9c1b24c20e44703896f5605dbdb337b',
   packages: {
     'macos-arm64': {
-      packageSha256: 'e3e9853eacf5ca35b06c9141f0ce544693bb96bc7dd587e031e00cc802025bca',
-      executableSha256: '2259097226dd3d0e7800d18d662456d67b5fa92425ccebb2856ccacd80e23318',
+      packageSha256: '0a18ac3e72001f3d8ce12b20cf39a4c4bea882be7813c75f95cf1058aae7a4ea',
+      executableSha256: '8c6d6fb6791c48ac8b4159170a6bd6dd71cb86c141356e1fce5138b57dacb97e',
     },
     'windows-x64': {
-      packageSha256: '98108a102e91dafd38f2824dfeb3aefac705980174c2ba600df3d3a25076fddd',
-      executableSha256: 'cf68be313a4e80e85733acb9877241d8da5a860d79cd45dbf61bb43b9508346b',
+      packageSha256: 'f0014516b1f05975d19b5f801290d5019545bd0dded7ca76bf06fe631c6325a9',
+      executableSha256: '2383b2b5ffaf20585f1a12ea1168b56ed808d1069463d935053d4986dc0a7ced',
     },
     'ubuntu-26.04-x64': {
-      packageSha256: 'dd99995acc018e8aedadceb2a87db0f0657c6469b71a81c1e534cfa92fdc97ce',
-      executableSha256: '974a4da026aaeac5a9dd85cc4060dfd7ecd00bf7e48514a5a1fa37fd52d71b80',
+      packageSha256: 'c2aa334e6cdfc0b87ea6c7a0dad1200b9c0166e0a8cf5b8e70488e13889a3df1',
+      executableSha256: '67952d251ab40cc48d5944416e8b0f63a9ba85f22c80157503b261820aa0f867',
     },
   },
 })
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[234]\./.test(version)
+  return /^2\.3[2345]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {

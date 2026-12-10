@@ -40,7 +40,8 @@ observations by package and OS. [Shell preview matrix](shell-preview-matrix.md)
 | `example.jsonb`, `binary.jsonb` | JSON text color and explicit binary rejection when routed | No dedicated declaration | Pending for both controls |
 | `flake.lock`, `uv.lock`, `example.lock`, `example.spec` | Recognized Flake JSON and uv TOML are eligible for color. The generic lock and RPM spec remain literal. | No dedicated registrations | Pending for all four controls |
 | `example.ts` | Declined before reading | Preserve the MPEG transport stream type and default editor | Historical real MPEG preview preserved on macOS 27.2.1. This text control and real-media coexistence on the current package are pending. |
-| `example.rs`, `example.swift`, `example.m`, `example.mm` | Unsupported-type literal fallback if forced to the standalone renderer | No dedicated declarations | Pending for all four controls |
+| `example.rs`, `example.swift` | Escaped source eligible for Rust and Swift syntax color | Dedicated Rust and Swift source types | Pending for both controls |
+| `example.m`, `example.mm` | Unsupported-type literal fallback if forced to the standalone renderer | No dedicated declarations | Pending for both controls |
 
 Every listed filename still needs a separate **Finder Preview pane** receipt
 on the current package. For Finder Space, the historical structured evidence

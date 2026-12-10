@@ -13,6 +13,7 @@ const targets = [
   ['explorer', 'windows-x64.exe', 'Windows Server 2025 x64'],
   ['sushi', 'ubuntu-26.04-x64-sushi-preview.zip', 'Ubuntu 26.04 x64 / GNOME Sushi'],
   ['dolphin', 'ubuntu-26.04-x64-dolphin-preview.deb', 'Ubuntu 26.04 x64 / KDE Dolphin'],
+  ['dolphin-debian', 'debian-13-x64-dolphin-preview.deb', 'Debian 13 amd64 / GNOME / Dolphin'],
 ]
 
 async function staged(t) {
@@ -28,7 +29,7 @@ async function staged(t) {
   return directory
 }
 
-test('shell preview release requires three tested artifacts from the release source', async t => {
+test('shell preview release requires four tested artifacts from the release source', async t => {
   const directory = await staged(t)
   const results = await verifyShellPreviewAssets(directory, { version, source })
   assert.deepEqual(results.map(item => item.component), targets.map(([id]) => id))

@@ -160,7 +160,8 @@ let longTOMLPage = PreviewRenderer.render(data: Data(longTOML.utf8), extension: 
 check(longTOMLPage.contains("data-language=\"toml\"") && longTOMLPage.contains("final_sentinel = true"), "long standalone TOML retains final sentinel")
 check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: "toml").contains("1 MiB"), "oversized TOML is bounded")
 
-for (ext, language) in [("h", "c"), ("cpp", "cpp"), ("js", "javascript"), ("css", "css")] {
+for (ext, language) in [("h", "c"), ("c", "c"), ("RS", "rust"), ("swift", "swift"), ("cpp", "cpp"),
+                        ("js", "javascript"), ("css", "css")] {
     let page = PreviewRenderer.render(data: Data("<tag>& final_sentinel".utf8), extension: ext)
     check(page.contains("data-language=\"\(language)\"") && page.contains("&lt;tag&gt;&amp; final_sentinel"), "\(ext) source is escaped and requests \(language)")
 }
