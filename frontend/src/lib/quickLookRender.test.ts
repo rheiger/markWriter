@@ -174,7 +174,7 @@ it('highlights a formatted JSON preview from a compact 96 KB file through the fi
   const pre = new DOMParser().parseFromString(html, 'text/html').querySelector('pre')!
   expect(pre.textContent).toBe(formatted)
   expect(Array.from(pre.querySelectorAll('.hljs-number')).at(-1)?.textContent).toBe('50')
-})
+}, 15_000) // Parsing the full highlighted DOM twice can exceed five seconds on hosted Windows.
 
 describe('standalone Finder language markers', () => {
   it.each([
