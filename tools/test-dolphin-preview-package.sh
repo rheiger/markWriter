@@ -7,6 +7,7 @@ kio_test=$(realpath -e "${2:?Supply the built KIO test executable}")
 mkdir -p "${3:?Supply the evidence directory}"
 evidence=$(realpath -e "$3")
 test_root=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/markwriter-dolphin-install.XXXXXX")
+# shellcheck source=/dev/null
 source /etc/os-release
 test "$(dpkg-deb -f "$archive" Package)" = markwriter-dolphin-preview
 test "$(dpkg-deb -f "$archive" Architecture)" = "$(dpkg --print-architecture)"

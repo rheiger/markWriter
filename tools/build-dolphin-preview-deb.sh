@@ -5,6 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 build=$(realpath -e "${1:?Supply the configured KF6 build directory}")
 output=$(realpath -e "${2:?Supply the release asset directory}")
 version=$(node -p "require(process.argv[1]).version" "$root/src-tauri/tauri.conf.json")
+# shellcheck source=/dev/null
 source /etc/os-release
 case "$ID:$VERSION_ID:$(dpkg --print-architecture)" in
   debian:13:amd64|ubuntu:26.04:amd64) ;;

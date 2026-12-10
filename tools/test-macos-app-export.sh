@@ -81,6 +81,10 @@ case "$version" in
     mixed_fence_baseline=2.32.3
     baseline_sha256=ea6e14fdec99a8f3ebcc115092e90dbe6b95b17cca0b31a314a9b00976d62e15
     ;;
+  2.34.*)
+    mixed_fence_baseline=2.33.3
+    baseline_sha256=e3e9853eacf5ca35b06c9141f0ce544693bb96bc7dd587e031e00cc802025bca
+    ;;
   2.35.*)
     baseline=$(
       cd "$tools/.."

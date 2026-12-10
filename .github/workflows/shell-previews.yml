@@ -113,6 +113,7 @@ jobs:
         run: |
           mkdir -p release-assets shell-preview-evidence "$RUNNER_TEMP/markwriter-dolphin-debian"
           docker run --rm --platform linux/amd64 \
+            --env "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" \
             -v "$PWD:/source:ro" -v "$(command -v node):/usr/local/bin/node:ro" \
             -v "$PWD/release-assets:/assets" -v "$RUNNER_TEMP/markwriter-dolphin-debian:/build" \
             "$DEBIAN_IMAGE" bash -euo pipefail -c '
@@ -126,6 +127,9 @@ jobs:
               cmake --build /build --parallel 2
               ctest --test-dir /build --output-on-failure
               /source/tools/build-dolphin-preview-deb.sh /build /assets
+              repack=$(mktemp -d)
+              /source/tools/build-dolphin-preview-deb.sh /build "$repack"
+              cmp /assets/*-debian-13-x64-dolphin-preview.deb "$repack"/*-debian-13-x64-dolphin-preview.deb
             ' 2>&1 | tee shell-preview-evidence/debian-build.log
       - name: Install and exercise the package on a fresh Debian 13 runtime
         shell: bash
@@ -223,8 +227,9 @@ jobs:
           mkdir -p "$XDG_DATA_HOME/sushi/viewers"
           cp native/linux-preview/sushi-46/markwriterMarkdown.js "$XDG_DATA_HOME/sushi/viewers/"
           typelib=$(dpkg-query -L gnome-sushi | grep '/Sushi-1.0.typelib$')
-          export GI_TYPELIB_PATH="$(dirname "$typelib")"
-          export LD_LIBRARY_PATH="$(dirname "$GI_TYPELIB_PATH")"
+          GI_TYPELIB_PATH=$(dirname "$typelib")
+          LD_LIBRARY_PATH=$(dirname "$GI_TYPELIB_PATH")
+          export GI_TYPELIB_PATH LD_LIBRARY_PATH
           xvfb-run -a gjs native/linux-preview/sushi-46/runtime-test.js
       - name: Exercise the extracted Sushi component in Nautilus
         run: tools/test-sushi-preview-package.sh

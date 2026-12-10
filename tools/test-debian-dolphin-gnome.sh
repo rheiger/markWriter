@@ -49,7 +49,7 @@ qemu-system-x86_64 -accel kvm -cpu host -m 6G -smp 3 -display none -vga virtio \
   -drive "file=$vm/seed.img,if=virtio,format=raw,readonly=on" \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:40222-:22 \
   -serial "file:$evidence/vm-console.log" -pidfile "$vm/pid" -daemonize
-for attempt in {1..60}; do
+for _ in {1..60}; do
   if ssh_guest true; then break; fi
   sleep 2
 done
@@ -73,7 +73,7 @@ AutomaticLoginEnable=true
 AutomaticLogin=mwqual
 GDM
 sudo systemctl restart gdm3
-for attempt in {1..60}; do
+for _ in {1..60}; do
   if pgrep -u "$(id -u)" -x gnome-shell >/dev/null; then break; fi
   sleep 2
 done
