@@ -5,7 +5,6 @@ import CryptoKit
 import Darwin
 import Foundation
 import ScreenCaptureKit
-import Vision
 
 private let finderFM = FileManager.default
 private let providerPattern = try! NSRegularExpression(
@@ -224,20 +223,9 @@ private func verifyFinderPDF(_ document: [String: Any], fixture: FinderFixture) 
 
 private func verifyFinderPDFDiagram(_ screenshot: URL, fixture: FinderFixture) throws {
     guard fixture.images.first == "PlantUML diagram", let source = fixture.fences().first else { return }
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = false
-    try VNImageRequestHandler(url: screenshot).perform([request])
-    let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-    // The source appendix follows the caption. Match the graph's component
-    // labels above it so that source text or the caption alone cannot pass.
-    guard let caption = lines.firstIndex(where: { $0.caseInsensitiveCompare("PlantUML diagram") == .orderedSame }) else {
-        throw SupportOSError("Finder screenshot does not show the expected diagram caption")
-    }
-    let labels = Set(lines[..<caption].map { $0.trimmingCharacters(in: CharacterSet.letters.inverted) })
     let components = source.components(separatedBy: .newlines)
         .filter { $0.hasPrefix("component ") }.map { String($0.dropFirst("component ".count)) }
-    try supportOSRequire(!components.isEmpty && components.allSatisfy(labels.contains), "Finder screenshot lacks rendered component labels")
+    try FinderDiagramOCR.verify(components, in: screenshot)
 }
 
 private func verifyFinderTree(_ root: [String: Any], filename: String, fixture: FinderFixture) throws -> [String] {
