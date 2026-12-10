@@ -25,6 +25,30 @@ function digest(file) {
   return createHash('sha256').update(file).digest('hex')
 }
 
+async function unpackSamples(archive, extracted) {
+  if (process.platform === 'win32') {
+    const command = `
+      $ErrorActionPreference = 'Stop'
+      [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      $zip = [IO.Compression.ZipFile]::OpenRead($env:MARKWRITER_TEST_ZIP)
+      try {
+        foreach ($entry in $zip.Entries) { $entry.FullName }
+      } finally {
+        $zip.Dispose()
+      }
+      [IO.Compression.ZipFile]::ExtractToDirectory($env:MARKWRITER_TEST_ZIP, $env:MARKWRITER_TEST_EXTRACTED)
+    `
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+      env: { ...process.env, MARKWRITER_TEST_ZIP: archive, MARKWRITER_TEST_EXTRACTED: extracted },
+    })
+    return stdout.trimEnd().split(/\r?\n/)
+  }
+  const { stdout } = await run('unzip', ['-Z1', archive])
+  await run('unzip', ['-q', archive, '-d', extracted])
+  return stdout.trimEnd().split(/\r?\n/)
+}
+
 test('builds a reproducible versioned ZIP with exactly the allowed source bytes', async t => {
   const dir = await temporaryDirectory(t)
   const { version } = JSON.parse(await readFile(join(root, 'frontend/package.json'), 'utf8'))
@@ -37,10 +61,8 @@ test('builds a reproducible versioned ZIP with exactly the allowed source bytes'
   assert.deepEqual(await readdir(dirname(second)), [filename])
   assert.equal(digest(await readFile(first)), digest(await readFile(second)))
 
-  const { stdout } = await run('unzip', ['-Z1', first])
-  assert.deepEqual(stdout.trimEnd().split(/\r?\n/), archivedNames)
   const extracted = join(dir, 'extracted')
-  await run('unzip', ['-q', first, '-d', extracted])
+  assert.deepEqual(await unpackSamples(first, extracted), archivedNames)
   for (const { name, data } of await readSampleEntries()) {
     assert.deepEqual(await readFile(join(extracted, name)), data, name)
   }
