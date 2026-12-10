@@ -216,7 +216,12 @@ export async function quickLookRender(html: string, markdown?: string | null): P
       if (result.fallbackReason) noticeCSSFallback(result.fallbackReason)
       else if (result.fallback) noticeFallback()
       if (result.ranges.length) {
-        const highlighted = highlightedHtml(source, result)
+        let highlighted = highlightedHtml(source, result)
+        if (standalone) {
+          // Keep source line endings through both the fragment and document parses.
+          highlighted = highlighted.replace(/\r/g, '&#13;')
+          if (target === pre && /^[\r\n]/.test(source)) highlighted = '<!---->' + highlighted
+        }
         const addedBytes = encoder.encode(highlighted).length - encoder.encode(target.innerHTML).length
         if (outputBytes + addedBytes <= contentLimit) {
           target.innerHTML = highlighted
@@ -239,7 +244,8 @@ export async function quickLookRender(html: string, markdown?: string | null): P
     }
   }
   const style = parsed.createElement('style'); style.textContent = tokenCss; parsed.head.append(style)
-  const result = '<!doctype html>' + parsed.documentElement.outerHTML
+  const serialized = parsed.documentElement.outerHTML
+  const result = '<!doctype html>' + (standalone ? serialized.replace(/\r/g, '&#13;') : serialized)
   if (new TextEncoder().encode(result).length > MAX_OUTPUT_BYTES) throw new Error('Quick Look output limit exceeded')
   return result
 }

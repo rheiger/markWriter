@@ -153,6 +153,10 @@ for (ext, filename, language) in [("SH", "example.SH", "bash"), ("py", "example.
 }
 check(PreviewRenderer.render(data: Data("hello".utf8), extension: "", filename: "README").contains("Unsupported"), "unrelated extensionless file")
 
+let exactCSS = "\r\n\t/* keep spaces */  \r\n\r\n.sample{height:10px} \t \r\n"
+let exactCSSPage = PreviewRenderer.render(data: Data(exactCSS.utf8), extension: "css")
+check(exactCSSPage.contains("<pre data-language=\"css\"><!---->&#13;\n\t/* keep spaces */  &#13;\n&#13;\n.sample{height:10px} \t &#13;\n</pre>"),
+      "standalone source preserves first blank line, CRLF, tabs and trailing spaces in its HTML")
 let malformedTOML = PreviewRenderer.render(data: Data("[broken\nvalue = \"<script>&\"".utf8), extension: "TOML", filename: "bad.TOML")
 check(malformedTOML.contains("<pre data-language=\"toml\">[broken") && malformedTOML.contains("&lt;script&gt;&amp;") && !malformedTOML.contains("<script>"), "malformed TOML stays escaped and eligible for highlighting")
 let longTOML = String(repeating: "key = 12345\n", count: 4096) + "final_sentinel = true\n"

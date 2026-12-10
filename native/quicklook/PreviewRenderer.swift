@@ -136,7 +136,10 @@ enum PreviewRenderer {
     }
 
     private static func source(_ text: String, language: String) -> String {
-        page("<pre data-language=\"\(language)\">\(escape(text))</pre>")
+        let preserved = escape(text).replacingOccurrences(of: "\r", with: "&#13;")
+        // An HTML parser otherwise drops the first newline immediately after <pre>.
+        let firstLine = text.utf8.first.map { $0 == 10 || $0 == 13 } == true ? "<!---->" : ""
+        return page("<pre data-language=\"\(language)\">\(firstLine)\(preserved)</pre>")
     }
 
     private static func jsonSource(_ text: String, accepting: (Any) -> Bool = { _ in true }) -> String {
