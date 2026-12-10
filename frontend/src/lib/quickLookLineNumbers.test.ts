@@ -34,15 +34,19 @@ describe('static Finder Markdown with the editor closed', () => {
         expect(labels(doc.querySelector('details')!)).toEqual([])
       } finally { vi.restoreAllMocks(); vi.unstubAllGlobals() }
     })
-  it('renders four sample equations offline and retains the long equation with numbering disabled', async () => {
-    // JSDOM has no typesetting. The direct WebKit probe exercises actual geometry.
+  it('preserves every top-level sum term and its nested limits in wrapping MathML', async () => {
+    // JSDOM has no intrinsic math layout. The direct WKWebView probe uses
+    // the real system font metrics at the HTML and PDF widths.
     const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return new DOMRect(0, 0, this.querySelectorAll('msub').length > 64 ? 4000 : 240, 24)
     })
     const doc = await render(technical, false).finally(() => measure.mockRestore())
-    expect(doc.querySelectorAll('math[display=block]')).toHaveLength(4)
-    expect(doc.querySelector('pre code[data-language=math]')?.textContent).toContain(String.raw`\sum_{i=1}`)
-    expect(doc.body.textContent).toContain('wider than the Finder preview')
+    expect(doc.querySelectorAll('body > math')).toHaveLength(4)
+    const sum = [...doc.querySelectorAll('.ql-equation-terms')].find(eq => eq.querySelector('munderover'))!
+    expect(sum.querySelector('munderover')?.textContent).toBe('∑i=1n')
+    expect([...sum.querySelectorAll('msub')].map(el => el.textContent)).toEqual(['ai', ...Array(140).fill('xi')])
+    expect([...sum.querySelectorAll('mo')].map(el => el.textContent)).toEqual(['∑', '=', '=', ...Array(139).fill('+')])
+    expect(doc.querySelector('pre code[data-language=math]')).toBeNull()
     expect(doc.querySelector('mfrac')).not.toBeNull()
     expect(doc.querySelectorAll('mtable').length).toBeGreaterThanOrEqual(2)
     expect(doc.body.textContent).toContain('Ordinary dollars $5 and $$x$$ remain literal.')

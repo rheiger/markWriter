@@ -66,3 +66,35 @@ PI 2.25 qualified both the merged and tagged packages on macOS 27.2.1 with UTM 5
 Keep retirement records for the helper to reconcile at the next login. If preflight stalls, inspect the guest helper log and host receipt before touching the queue. Leave active claims and retirement records in place for owned cleanup. Treat any run requiring a manual intervention as diagnostic evidence. Keep raw artifacts and screenshots in restricted host storage, and redact private paths, credentials and unrelated UI content from shared copies.
 
 See the [PI 2.25 release qualification](evidence/pi-2.25-release-qualification.md) for exact recorded evidence.
+
+### Finder table, prose and math captures
+
+Use a guest-local folder containing the six frozen layout fixtures. Copy
+`licensing.md`, `worksheets.md` and `tall-row.md` from
+`native/quicklook/tests/fixtures/layout/`. Take `README.md`,
+`technical-writing.md` and `editor-gutters.md` from the qualified sample ZIP.
+Compile the capture helper on the Mac and stage it and the Python driver in
+the guest kit.
+
+```sh
+xcrun swiftc tools/finder-layout-surface.swift -o "$kit/finder-layout-surface"
+cp tools/capture-finder-layout.py "$kit/"
+```
+
+After the exact package install, run the following in the disposable guest's
+logged-in GUI session with Finder automation, Accessibility and Screen
+Recording access. Pass a new output directory for each run.
+
+```sh
+python3 "$kit/capture-finder-layout.py" "$kit/finder-layout-surface" \
+  "$fixtures" "$output" "$installed_source_sha"
+```
+
+The driver selects each fixture in Finder, sizes the pane and Space window,
+navigates every PDF page and records the window screenshot, geometry, source
+and image SHA-256 and renderer log. Observe source revision and package identity
+from the separately verified install. Review the PNGs at both widths for row
+boundaries, gutter alignment, visible terms and page whitespace. Compare the
+source rule in `tall-row.md` to the ordinary prose transition in `README.md`.
+Record the visual verdict and provider attribution for each surface. The guest
+restoration procedure covers Finder window and view changes.

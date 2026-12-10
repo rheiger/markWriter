@@ -1,5 +1,4 @@
 import AppKit
-import PDFKit
 import WebKit
 
 // QLFilePreviewRequest exposes only a file URL. Finder's pane substitutes a
@@ -8,6 +7,7 @@ import WebKit
 final class FinderPDF: NSObject, WKNavigationDelegate {
     private let pageWidth: CGFloat = 540
     private let pageHeight: CGFloat = 700
+    private let pageMargin: CGFloat = 16
     private let pageLimit = 128
     private let byteLimit = 16 * 1024 * 1024
     private var view: WKWebView?
@@ -61,27 +61,43 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
     }
 
     private func pages(_ web: WKWebView) async throws -> Data {
+        let contentHeight = pageHeight - 2 * pageMargin
         let result = try await web.callAsyncJavaScript(Self.layout, arguments: [
-            "height": pageHeight, "maxPages": pageLimit,
+            "height": contentHeight, "maxPages": pageLimit,
         ], in: nil, contentWorld: .defaultClient)
         guard let edges = result as? [NSNumber], !edges.isEmpty, edges.count <= pageLimit else { throw CocoaError(.coderInvalidValue) }
-        let output = PDFDocument()
+        let output = NSMutableData()
+        var bounds = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
+        guard let target = CGDataConsumer(data: output),
+              let context = CGContext(consumer: target, mediaBox: &bounds, nil) else { throw CocoaError(.coderInvalidValue) }
         var offset: CGFloat = 0
         var total = 0
         for edge in edges {
             try Task.checkCancellation()
             let end = CGFloat(edge.doubleValue)
-            guard end.isFinite && end > offset && end - offset <= pageHeight + 1 else { throw CocoaError(.coderInvalidValue) }
+            guard end.isFinite && end > offset && end - offset <= contentHeight else { throw CocoaError(.coderInvalidValue) }
             let config = WKPDFConfiguration()
             config.rect = CGRect(x: 0, y: offset, width: pageWidth, height: end - offset)
             let data = try await web.pdf(configuration: config)
             total += data.count
-            guard total <= byteLimit, let page = PDFDocument(data: data)?.page(at: 0) else { throw CocoaError(.fileReadTooLarge) }
-            output.insert(page, at: output.pageCount)
+            guard total <= byteLimit, let source = CGDataProvider(data: data as CFData),
+                  let page = CGPDFDocument(source)?.page(at: 1) else { throw CocoaError(.fileReadTooLarge) }
+            // WebKit may draw beyond its media box. Keep that clip when adding
+            // margins so no neighboring text or border paints into the seam.
+            let slice = page.getBoxRect(.mediaBox)
+            bounds.size.height = slice.height + 2 * pageMargin
+            let box = NSData(bytes: &bounds, length: MemoryLayout<CGRect>.size)
+            context.beginPDFPage([kCGPDFContextMediaBox as String: box] as CFDictionary)
+            context.translateBy(x: -slice.minX, y: pageMargin - slice.minY)
+            context.clip(to: slice)
+            context.drawPDFPage(page)
+            context.endPDFPage()
+            guard output.length <= byteLimit else { throw CocoaError(.fileReadTooLarge) }
             offset = end
         }
-        guard let data = output.dataRepresentation(), data.count <= byteLimit else { throw CocoaError(.fileReadTooLarge) }
-        return data
+        context.closePDF()
+        guard output.length > 0, output.length <= byteLimit else { throw CocoaError(.fileReadTooLarge) }
+        return output as Data
     }
 
     // Run only this fixed layout script in the isolated client world. All
@@ -92,17 +108,25 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           body { margin:0; padding-top:14px; padding-bottom:18px; overflow-wrap:anywhere; background:white; color:#171717 }
           [data-ql-line] { color:#555 }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
-          table { width:100%; max-width:100%; table-layout:fixed } .ql-line-end { background:white }`;
+          table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }
+          table.ql-break-words :is(th,td) { overflow-wrap:anywhere; min-width:7ch } .ql-line-end { background:white }`;
         document.head.append(css);
         for (const template of document.querySelectorAll('template[data-ql-equation-source]')) {
-          const math=template.previousElementSibling, original=template.content.firstElementChild;
-          if (!math?.matches('math') || !original?.matches('pre')) continue;
+          let math=template.previousElementSibling;
+          const original=template.content.firstElementChild;
+          if (!math?.matches('math,.ql-equation-terms') || !original?.matches('pre')) continue;
           const measure=document.createElement('div');
           math.before(measure);
           const available=measure.getBoundingClientRect().width;
           measure.style.width='max-content';
           measure.append(math);
-          if (measure.getBoundingClientRect().width > available) {
+          const wrapped = template.content.querySelector('.ql-equation-terms');
+          if (wrapped && measure.getBoundingClientRect().width > available) {
+            measure.replaceChildren(wrapped);
+            math = wrapped;
+          }
+          const pieces = math.matches('.ql-equation-terms') ? [...math.children] : [measure];
+          if (pieces.some(piece => piece.getBoundingClientRect().width > available)) {
             const notice=document.createElement('p');
             notice.className='notice';
             notice.textContent='Equation is wider than the Finder preview. Showing the original equation.';
@@ -127,6 +151,11 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           appendix.prepend(title); document.body.append(appendix);
         }
         await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+        // Preserve short words as column minima. Break within words only for
+        // tables whose minimum intrinsic width really exceeds their container.
+        for (const table of document.querySelectorAll('table')) {
+          if (table.getBoundingClientRect().right > innerWidth) table.classList.add('ql-break-words');
+        }
         // A printable PDF has no horizontal scrolling. Fall back to the full
         // HTML view if arbitrary input still exceeds the physical page.
         for (const element of document.querySelectorAll('table, img, math, pre')) {
@@ -137,33 +166,43 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
         // Avoid cutting text rows, formulae and diagrams at page boundaries.
         const intervals = [];
         const collect = rect => {
-          if (rect.height > 0 && rect.height < height && intervals.length < 100000)
-            intervals.push([rect.top,rect.bottom]);
+          if (rect.height <= 0) return;
+          if (intervals.length >= 100000) throw Error('PDF line limit');
+          intervals.push([Math.floor(rect.top), Math.ceil(rect.bottom)]);
         };
         const walker = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT), range = document.createRange();
-        for (let text=walker.nextNode(); text && intervals.length<100000; text=walker.nextNode()) {
+        for (let text=walker.nextNode(); text; text=walker.nextNode()) {
           if (!text.textContent.trim() || text.parentElement?.closest('math')) continue;
           range.selectNodeContents(text); for (const rect of range.getClientRects()) collect(rect);
         }
-        for (const node of document.querySelectorAll('img, math, [data-ql-line]')) collect(node.getBoundingClientRect());
+        for (const node of document.querySelectorAll('img, math, [data-ql-line], hr')) collect(node.getBoundingClientRect());
+        // Ordinary rows move intact. A row taller than a page can break only
+        // between the glyphs already measured in all its cells.
+        for (const row of document.querySelectorAll('tr')) {
+          const rect = row.getBoundingClientRect();
+          // Collapsed borders are shared by adjacent rows, often at a
+          // fractional coordinate. Round the shared edge identically.
+          const top = Math.round(rect.top), bottom = Math.round(rect.bottom);
+          if (bottom - top <= height) collect({top, bottom, height: bottom - top});
+        }
         intervals.sort((a,b)=>a[0]-b[0]);
         const rows=[];
-        for(const [top,bottom] of intervals) {
+        for (const [top,bottom] of intervals) {
           const last=rows[rows.length-1];
-          if(last && top < last[1]-0.5) last[1]=Math.max(last[1],bottom);
+          if (last && top < last[1]) last[1]=Math.max(last[1],bottom);
           else rows.push([top,bottom]);
         }
         const bottom=Math.ceil(document.body.getBoundingClientRect().bottom);
         const edges=[];
         let start=0, index=0;
-        while(start<bottom && edges.length<maxPages) {
+        while (start<bottom && edges.length<maxPages) {
           let end=Math.min(bottom,start+height);
-          while(index<rows.length && rows[index][1]<=end) index++;
-          if(index<rows.length && rows[index][0]<end && rows[index][0]>start+height/4)
-            end=Math.floor(rows[index][0]);
+          while (index<rows.length && rows[index][1]<=end) index++;
+          if (index<rows.length && rows[index][0]<end) end=rows[index][0];
+          if (end<=start) throw Error('No safe PDF page boundary');
           edges.push(end); start=end;
         }
-        if(start<bottom) throw Error('PDF page limit');
+        if (start<bottom) throw Error('PDF page limit');
         return edges;
         """
 
