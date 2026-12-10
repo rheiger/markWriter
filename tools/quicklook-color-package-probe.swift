@@ -104,16 +104,22 @@ private func pdfEvidence(_ bytes: Data, fixture: Fixture, output: URL) -> [Strin
     for index in 0..<document.pageCount {
         guard let page = document.page(at: index), let text = page.attributedString else { continue }
         for token in fixture.tokens.map({ $0[1] }) {
-            let range = (text.string as NSString).range(of: token)
-            guard range.location != NSNotFound else { continue }
-            let color = (text.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB)
-            let rgb = color.map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { Int(($0 * 255).rounded()) } }
-            let rect = page.selection(for: range)?.bounds(for: page) ?? .zero
-            locations[token, default: []].append([
-                "page": index + 1,
-                "color": rgb as Any? ?? NSNull(),
-                "bounds": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
-            ])
+            let pageText = text.string as NSString
+            var next = 0
+            while next < pageText.length {
+                let remaining = NSRange(location: next, length: pageText.length - next)
+                let range = pageText.range(of: token, range: remaining)
+                guard range.location != NSNotFound else { break }
+                next = NSMaxRange(range)
+                let color = (text.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB)
+                let rgb = color.map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { Int(($0 * 255).rounded()) } }
+                let rect = page.selection(for: range)?.bounds(for: page) ?? .zero
+                locations[token, default: []].append([
+                    "page": index + 1,
+                    "color": rgb as Any? ?? NSNull(),
+                    "bounds": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
+                ])
+            }
         }
     }
     try? document.string?.write(to: output, atomically: true, encoding: .utf8)
@@ -184,10 +190,15 @@ private struct Probe {
                     let evidence = pdfEvidence(pdf, fixture: fixture, output: prefix.appendingPathExtension("pdf.txt"))
                     row["pdf"] = evidence
                     let locations = evidence["tokenLocations"] as? [String: [[String: Any]]] ?? [:]
-                    for token in fixture.tokens.map({ $0[1] }) {
+                    let light = row["light"] as? [String: Any] ?? [:]
+                    let wantedTokens = light["tokens"] as? [[String: Any]] ?? []
+                    for wanted in wantedTokens {
+                        let token = wanted["value"] as? String ?? ""
+                        let rgb = (wanted["color"] as? String ?? "")
+                            .components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init)
                         let colors = (locations[token] ?? []).compactMap { $0["color"] as? [Int] }
-                        if !colors.contains(where: { ($0.max() ?? 0) - ($0.min() ?? 0) >= 18 }) {
-                            failures.append("\(fixture.filename) PDF token missing or monochrome: \(token)")
+                        if rgb.count != 3 || !colors.contains(where: { $0 == rgb }) {
+                            failures.append("\(fixture.filename) PDF lost the WebKit token color: \(token)")
                         }
                     }
                 } catch {
