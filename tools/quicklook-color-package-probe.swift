@@ -1,0 +1,212 @@
+// Controlled rendering with the package's exact script, independent of Finder selection.
+import AppKit
+import CryptoKit
+import Foundation
+import PDFKit
+import UniformTypeIdentifiers
+import WebKit
+
+private struct Fixture: Decodable {
+    let filename: String
+    let language: String?
+    let digest: String
+    let tokens: [[String]]
+    let fallback: String?
+}
+
+private struct Manifest: Decodable {
+    let visual: [Fixture]
+    let limits: [Fixture]
+}
+
+private func digest(_ bytes: Data) -> String {
+    SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+}
+
+private func elapsed(_ start: TimeInterval) -> Int {
+    Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+}
+
+@MainActor
+private final class Inspection: NSObject, WKNavigationDelegate {
+    private let view: WKWebView
+    private var navigation: CheckedContinuation<Bool, Never>?
+
+    init(dark: Bool) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        view = WKWebView(frame: CGRect(x: 0, y: 0, width: 540, height: 700), configuration: config)
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        super.init()
+        view.navigationDelegate = self
+    }
+
+    func inspect(_ html: String, source: String?, tokens: [[String]]) async throws -> [String: Any] {
+        let loaded = await withCheckedContinuation { pending in
+            navigation = pending
+            view.loadHTMLString(html, baseURL: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finish(false) }
+        }
+        guard loaded else { throw CocoaError(.fileReadUnknown) }
+        let observed = try await view.callAsyncJavaScript(Self.script, arguments: [
+            "expectedSource": source as Any? ?? NSNull(), "tokens": tokens,
+        ], in: nil, contentWorld: .defaultClient)
+        guard let value = observed as? [String: Any] else { throw CocoaError(.coderInvalidValue) }
+        return value
+    }
+
+    private func finish(_ loaded: Bool) {
+        guard let pending = navigation else { return }
+        navigation = nil
+        pending.resume(returning: loaded)
+    }
+
+    func webView(_ webView: WKWebView, didFinish: WKNavigation!) { finish(true) }
+    func webView(_ webView: WKWebView, didFail: WKNavigation!, withError: Error) { finish(false) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation: WKNavigation!, withError: Error) { finish(false) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(false) }
+
+    private static let script = """
+        const pre = document.querySelector('pre');
+        const foreground = pre ? getComputedStyle(pre).color : getComputedStyle(document.body).color;
+        const rgb = text => text.match(/[\\d.]+/g).map(Number);
+        const preStyle = getComputedStyle(pre ?? document.body);
+        const cssBackground = rgb(preStyle.backgroundColor);
+        const pageBackground = rgb(getComputedStyle(document.body).backgroundColor);
+        const alpha = cssBackground.length > 3 ? cssBackground[3] : 1;
+        const background = pageBackground.slice(0, 3).map((v, i) => v * (1 - alpha) + cssBackground[i] * alpha);
+        const luminance = channels => channels.slice(0, 3).map(v => {
+          v /= 255;
+          return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+        }).reduce((sum, value, i) => sum + value * [.2126,.7152,.0722][i], 0);
+        const seen = tokens.map(([selector, value]) => {
+          const match = Array.from(document.querySelectorAll(selector)).find(el => el.textContent === value);
+          const color = match ? getComputedStyle(match).color : null;
+          const lum = color ? [luminance(rgb(color)), luminance(background)].sort((a,b) => a-b) : null;
+          return {selector, value, color, contrast: lum ? (lum[1] + .05) / (lum[0] + .05) : null};
+        });
+        return {exactText: expectedSource === null ? null : pre?.textContent === expectedSource,
+          tokens: seen, foreground, colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+          colors: [...new Set(seen.map(row => row.color).filter(Boolean))],
+          notices: Array.from(document.querySelectorAll('p.notice'), node => node.textContent),
+          spans: document.querySelectorAll('pre span[class^="hljs-"]').length,
+          liveImport: !!document.querySelector('link, script, iframe') ||
+            Array.from(document.querySelectorAll('style')).some(node => /@import\\b/i.test(node.textContent))
+        };
+        """
+}
+
+@MainActor
+private func pdfEvidence(_ bytes: Data, fixture: Fixture, output: URL) -> [String: Any] {
+    guard let document = PDFDocument(data: bytes) else { return [:] }
+    var locations: [String: [[String: Any]]] = [:]
+    for index in 0..<document.pageCount {
+        guard let page = document.page(at: index), let text = page.attributedString else { continue }
+        for token in fixture.tokens.map({ $0[1] }) {
+            let range = (text.string as NSString).range(of: token)
+            guard range.location != NSNotFound else { continue }
+            let color = (text.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB)
+            let rgb = color.map { [$0.redComponent, $0.greenComponent, $0.blueComponent].map { Int(($0 * 255).rounded()) } }
+            let rect = page.selection(for: range)?.bounds(for: page) ?? .zero
+            locations[token, default: []].append([
+                "page": index + 1,
+                "color": rgb as Any? ?? NSNull(),
+                "bounds": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
+            ])
+        }
+    }
+    try? document.string?.write(to: output, atomically: true, encoding: .utf8)
+    return ["bytes": bytes.count, "pages": document.pageCount, "tokenLocations": locations]
+}
+
+@main
+private struct Probe {
+    @MainActor static func main() async throws {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        guard arguments.count == 3 || arguments.count == 4 && arguments[3] == "--observe" else {
+            fputs("Usage: probe QUICKLOOK_RENDER_JS FIXTURES NEW_OUTPUT [--observe]\n", stderr)
+            exit(2)
+        }
+        let script = URL(fileURLWithPath: arguments[0])
+        let root = URL(fileURLWithPath: arguments[1], isDirectory: true)
+        let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: root.appendingPathComponent("manifest.json")))
+        var results: [[String: Any]] = []
+        var failures: [String] = []
+        for (group, fixtures) in [("visual", manifest.visual), ("limits", manifest.limits)] {
+            for fixture in fixtures {
+                let file = root.appendingPathComponent(group).appendingPathComponent(fixture.filename)
+                let data = try SafeFileReader.read(file)
+                guard digest(data) == fixture.digest else { throw CocoaError(.fileReadCorruptFile) }
+                let properties = try file.resourceValues(forKeys: [.contentTypeKey])
+                let prefix = output.appendingPathComponent(fixture.filename)
+                let markdown = fixture.language == "markdown"
+                let source = String(data: data, encoding: .utf8)
+                let native = PreviewRenderer.render(data: data, extension: file.pathExtension,
+                                                    filename: fixture.filename, lineNumbers: markdown)
+                let start = ProcessInfo.processInfo.systemUptime
+                let enriched = await QuickLookWebRenderer.enrich(native, markdown: markdown ? source : nil, scriptURL: script)
+                let elapsedEnrichment = elapsed(start)
+                let html = enriched ?? native
+                try html.write(to: prefix.appendingPathExtension("html"), atomically: true, encoding: .utf8)
+                var row: [String: Any] = [
+                    "file": fixture.filename, "sha256": fixture.digest, "inputBytes": data.count,
+                    "actualUTType": properties.contentType?.identifier ?? "", "nativeHTMLBytes": native.utf8.count,
+                    "enriched": enriched != nil, "htmlBytes": html.utf8.count, "enrichmentMilliseconds": elapsedEnrichment,
+                ]
+                if fixture.language != nil {
+                    let original = markdown ? nil : source
+                    for dark in [false, true] {
+                        let theme = dark ? "dark" : "light"
+                        let inspection = try await Inspection(dark: dark).inspect(html, source: original, tokens: fixture.tokens)
+                        row[theme] = inspection
+                        if !markdown && inspection["exactText"] as? Bool != true || inspection["liveImport"] as? Bool != false ||
+                            (inspection["colors"] as? [String] ?? []).count < (fixture.tokens.isEmpty ? 0 : 2) {
+                            failures.append("\(fixture.filename) \(theme) source, tokens, or offline validation failed")
+                        }
+                        let colors = inspection["tokens"] as? [[String: Any]] ?? []
+                        if colors.contains(where: { ($0["contrast"] as? Double ?? 0) < 4.5 }) {
+                            failures.append("\(fixture.filename) \(theme) token missing or below 4.5:1")
+                        }
+                        if let expected = fixture.fallback,
+                           !((inspection["notices"] as? [String] ?? []).contains { $0.hasPrefix(expected) }) {
+                            failures.append("\(fixture.filename) missing the expected fallback")
+                        }
+                    }
+                }
+                let pdfStart = ProcessInfo.processInfo.systemUptime
+                do {
+                    let pdf = try await FinderPDF().render(html)
+                    row["pdfMilliseconds"] = elapsed(pdfStart)
+                    try pdf.write(to: prefix.appendingPathExtension("pdf"))
+                    let evidence = pdfEvidence(pdf, fixture: fixture, output: prefix.appendingPathExtension("pdf.txt"))
+                    row["pdf"] = evidence
+                    let locations = evidence["tokenLocations"] as? [String: [[String: Any]]] ?? [:]
+                    for token in fixture.tokens.map({ $0[1] }) {
+                        let colors = (locations[token] ?? []).compactMap { $0["color"] as? [Int] }
+                        if !colors.contains(where: { ($0.max() ?? 0) - ($0.min() ?? 0) >= 18 }) {
+                            failures.append("\(fixture.filename) PDF token missing or monochrome: \(token)")
+                        }
+                    }
+                } catch {
+                    if !fixture.tokens.isEmpty { failures.append("\(fixture.filename) did not generate a selectable PDF") }
+                    row["pdfFallback"] = error.localizedDescription
+                    row["pdfMilliseconds"] = elapsed(pdfStart)
+                }
+                guard digest(try SafeFileReader.read(file)) == fixture.digest else { throw CocoaError(.fileReadCorruptFile) }
+                results.append(row)
+                print("\(fixture.filename) html=\(html.utf8.count) enrichment=\(elapsedEnrichment)ms pdf=\(row["pdfMilliseconds"] ?? "?")ms")
+            }
+        }
+        let summary: [String: Any] = ["rendererSHA256": digest(try Data(contentsOf: script)),
+                                     "results": results, "assertionFailures": failures]
+        try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
+            .write(to: output.appendingPathComponent("results.json"))
+        if !failures.isEmpty && arguments.count == 3 {
+            fputs(failures.joined(separator: "\n") + "\n", stderr)
+            exit(1)
+        }
+    }
+}
