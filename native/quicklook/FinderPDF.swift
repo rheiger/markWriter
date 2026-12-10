@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import WebKit
 
 // QLFilePreviewRequest exposes only a file URL. Finder's pane substitutes a
@@ -66,6 +67,29 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
             "height": contentHeight, "maxPages": pageLimit,
         ], in: nil, contentWorld: .defaultClient)
         guard let edges = result as? [NSNumber], !edges.isEmpty, edges.count <= pageLimit else { throw CocoaError(.coderInvalidValue) }
+        func capture(from start: CGFloat, to end: CGFloat) async throws -> Data {
+            try Task.checkCancellation()
+            guard end.isFinite && end > start && end - start <= contentHeight else { throw CocoaError(.coderInvalidValue) }
+            let config = WKPDFConfiguration()
+            config.rect = CGRect(x: 0, y: start, width: pageWidth, height: end - start)
+            let data = try await web.pdf(configuration: config)
+            guard data.count <= byteLimit else { throw CocoaError(.fileReadTooLarge) }
+            return data
+        }
+        if edges.count == 1 {
+            // A single page has its own body padding and no seam to clip. Keep
+            // its natural media box: Finder scales the PDF to fit its window,
+            // and extra margins can make it read part of a code line as a column.
+            let data = try await capture(from: 0, to: CGFloat(edges[0].doubleValue))
+            guard let original = PDFDocument(data: data), original.pageCount == 1,
+                  let page = original.page(at: 0) else { throw CocoaError(.coderInvalidValue) }
+            let output = PDFDocument()
+            output.insert(page, at: 0)
+            guard let reply = output.dataRepresentation(), !reply.isEmpty, reply.count <= byteLimit else {
+                throw CocoaError(.fileReadTooLarge)
+            }
+            return reply
+        }
         let output = NSMutableData()
         var bounds = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
         guard let target = CGDataConsumer(data: output),
@@ -73,12 +97,8 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
         var offset: CGFloat = 0
         var total = 0
         for edge in edges {
-            try Task.checkCancellation()
             let end = CGFloat(edge.doubleValue)
-            guard end.isFinite && end > offset && end - offset <= contentHeight else { throw CocoaError(.coderInvalidValue) }
-            let config = WKPDFConfiguration()
-            config.rect = CGRect(x: 0, y: offset, width: pageWidth, height: end - offset)
-            let data = try await web.pdf(configuration: config)
+            let data = try await capture(from: offset, to: end)
             total += data.count
             guard total <= byteLimit, let source = CGDataProvider(data: data as CFData),
                   let page = CGPDFDocument(source)?.page(at: 1) else { throw CocoaError(.fileReadTooLarge) }
