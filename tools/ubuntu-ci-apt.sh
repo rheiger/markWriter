@@ -21,10 +21,10 @@ ubuntu_apt_install() {
 }
 
 ubuntu_archive_indexes_ready() {
-  local indexes=$1 index_arch=$2 pocket component
+  local indexes=$1$'\n' index_arch=$2 pocket component
   for pocket in resolute resolute-updates resolute-security; do
     for component in main universe; do
-      if [[ "$indexes" != *"o=Ubuntu,a=$pocket,n=resolute,l=Ubuntu,c=$component,b=$index_arch"* ]]; then
+      if [[ "$indexes" != *"o=Ubuntu,a=$pocket,n=resolute,l=Ubuntu,c=$component,b=$index_arch"$'\n'* ]]; then
         return 1
       fi
     done
