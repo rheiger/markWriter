@@ -12,7 +12,7 @@ case "$1" in
   *) echo "Use an absolute bootstrap output path." >&2; exit 2 ;;
 esac
 inputs=(
-  tools/supportos/{build-helper.sh,install-guest.sh,Info.plist,qualification.swift,qualification-runtime.swift,qualification-finder.swift,qualification-capture.swift,qualification-vision.swift}
+  tools/supportos/{build-helper.sh,install-guest.sh,Info.plist,qualification.swift,qualification-runtime.swift,qualification-finder.swift,qualification-capture.swift,qualification-vision.swift,qualification-aggregate.swift}
   tools/{macos-app-acceptance,macos-app-export-verifier}.swift
   native/quicklook/tests/fixtures/components/{components,reverse,fallback,mixed}.md
   tools/fixtures/{plantuml-component,plantuml-component-edited,plantuml-component-tab}.md
@@ -36,6 +36,7 @@ git rev-parse HEAD > "$resources/source-revision.txt"
 (cd "$resources" && /usr/bin/shasum -a 256 finder/*.md editor/*.md) > "$resources/fixture-hashes.txt"
 /usr/bin/xcrun swiftc -O -parse-as-library -target arm64-apple-macos15.0 \
   tools/supportos/qualification.swift tools/supportos/qualification-runtime.swift tools/supportos/qualification-finder.swift tools/supportos/qualification-capture.swift tools/supportos/qualification-vision.swift \
+  tools/supportos/qualification-aggregate.swift \
   tools/macos-app-acceptance.swift tools/macos-app-export-verifier.swift \
   -o "$app/Contents/MacOS/qualify"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"

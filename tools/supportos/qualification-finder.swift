@@ -627,11 +627,9 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
     let reverse = try read("reverse")
     let fallback = try read("fallback")
     let mixed = try read("mixed")
-    // The first two diagrams fill the aggregate budget. Keep the rejected
-    // third fence free of invisible padding so PDFKit can prove its complete text.
-    let padding = String(repeating: " ", count: 8192 - component.utf8.count)
-    let padded = component.replacingOccurrences(of: "@enduml", with: padding + "@enduml")
-    let aggregate = [padded, padded, component].joined(separator: "\n")
+    guard let aggregate = supportOSAggregateFixture(component) else {
+        throw SupportOSError("Could not build the aggregate Finder fixture")
+    }
     let diagram = "PlantUML diagram"
     let cases = [
         FinderFixture(name: "closed-cold", markdown: component, images: [diagram], fallbackCount: 0),
@@ -644,9 +642,15 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
         FinderFixture(name: "controlled-timeout", markdown: component, images: [], fallbackCount: 1, mode: "fallback"),
         FinderFixture(name: "next-request", markdown: reverse, images: [diagram], fallbackCount: 0, warm: true),
     ]
-    let aggregateBytes = cases[4].fences().map { $0.utf8.count }
-    try supportOSRequire(aggregateBytes.count == 3 && aggregateBytes.allSatisfy { $0 < 8192 } &&
-                         aggregateBytes.reduce(0, +) > 16384, "Aggregate fixture does not cross the shared budget")
+    let aggregateSources = cases[4].fences()
+    let aggregateBytes = aggregateSources.map { $0.utf8.count }
+    try supportOSRequire(aggregateBytes.count == 3 && aggregateBytes.allSatisfy { $0 <= 8192 } &&
+                         aggregateBytes.prefix(2).reduce(0, +) <= 16384 && aggregateBytes.reduce(0, +) > 16384,
+                         "Aggregate fixture does not isolate the shared byte budget")
+    try supportOSRequire(aggregateSources.allSatisfy { source in
+        let lines = source.components(separatedBy: "\n")
+        return lines.count <= 200 && lines.allSatisfy { $0.utf8.count <= 139 }
+    }, "Aggregate fixture exceeds its line bounds")
     guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
         throw SupportOSError("The guest console has no Finder process")
     }
