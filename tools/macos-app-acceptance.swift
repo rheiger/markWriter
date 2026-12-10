@@ -1908,11 +1908,11 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     }
     let baselineApp = URL(fileURLWithPath: baselinePath).resolvingSymlinksInPath()
     guard let baselineVersion = Bundle(url: baselineApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-          ["2.28.3", "2.29.3", "2.30.2", "2.31.9", "2.32.3", "2.33.3"].contains(baselineVersion) else {
+          ["2.28.3", "2.29.3", "2.30.2", "2.31.9", "2.32.3", "2.33.3", "2.34.0"].contains(baselineVersion) else {
         throw MacOSAppAcceptanceError("Unexpected public baseline version for the installed rollback")
     }
     let baselineSupportsDetection = baselineVersion != "2.28.3"
-    let saveDuringRollback = ["2.30.2", "2.31.9", "2.32.3", "2.33.3"].contains(baselineVersion)
+    let saveDuringRollback = ["2.30.2", "2.31.9", "2.32.3", "2.33.3", "2.34.0"].contains(baselineVersion)
     let baselineExecutable = baselineApp.appendingPathComponent("Contents/MacOS/markwriter")
     let baselineExecutableSha256 = try macOSAppHash(Data(contentsOf: baselineExecutable, options: .mappedIfSafe))
     let scratch = work.appendingPathComponent("mixed-fence-journey", isDirectory: true)
@@ -2059,7 +2059,7 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     try older.verifyMixedFenceView("Split", containing: editedTitle)
     try verifyWorkspace(older, profile: trial, phase: "baseline-opened", draft: edited)
     #if HOSTED_PREVIEW_GUTTERS
-    try older.expectLineNumbersMenu(checked: baselineVersion != "2.33.3")
+    try older.expectLineNumbersMenu(checked: !["2.33.3", "2.34.0"].contains(baselineVersion))
     try macOSAppRequire(config(trial)[lineNumbersKey] as? Bool == false, "The rollback profile must keep the saved default")
     #endif
     if baselineSupportsDetection {

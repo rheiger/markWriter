@@ -2,7 +2,7 @@ name: Native shell previews
 
 on:
   pull_request:
-    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', '.github/workflows/shell-previews.yml']
+    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', 'tools/test-debian-dolphin-gnome.sh', '.github/workflows/shell-previews.yml']
   push:
     branches: [main, 'codex/2.6.3-shell-previews', 'codex/pi-232-integration', 'codex/pi-233-fix-only', 'codex/pi-233-integration']
     tags: ['v2.*']
@@ -79,7 +79,12 @@ jobs:
           cmake --build "$RUNNER_TEMP/markwriter-dolphin" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/markwriter-dolphin" --output-on-failure
       - name: Exercise the installed Dolphin provider
-        run: tools/test-dolphin-preview-package.sh "$RUNNER_TEMP/markwriter-dolphin"
+        run: |
+          mkdir -p release-assets shell-preview-evidence
+          build="$RUNNER_TEMP/markwriter-dolphin"
+          tools/build-dolphin-preview-deb.sh "$build" release-assets
+          MARKWRITER_DISPOSABLE=1 tools/test-dolphin-preview-package.sh release-assets/*-ubuntu-26.04-x64-dolphin-preview.deb "$build/kio_test" shell-preview-evidence
+          node tools/shell-preview-assets.mjs dolphin release-assets shell-preview-evidence/dolphin-acceptance.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
         with:
           name: shell-preview-dolphin
@@ -89,6 +94,119 @@ jobs:
         if: always() && hashFiles('shell-preview-evidence/**') != ''
         with:
           name: dolphin-desktop-evidence
+          path: shell-preview-evidence/
+
+  dolphin-debian:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      DEBIAN_IMAGE: debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+      - name: Build and test against Debian 13 amd64 libraries
+        shell: bash
+        run: |
+          mkdir -p release-assets shell-preview-evidence "$RUNNER_TEMP/markwriter-dolphin-debian"
+          docker run --rm --platform linux/amd64 \
+            --env "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" \
+            -v "$PWD:/source:ro" -v "$(command -v node):/usr/local/bin/node:ro" \
+            -v "$PWD/release-assets:/assets" -v "$RUNNER_TEMP/markwriter-dolphin-debian:/build" \
+            "$DEBIAN_IMAGE" bash -euo pipefail -c '
+              cat /etc/os-release /etc/apt/sources.list.d/debian.sources
+              apt-get -o Acquire::Retries=3 update
+              apt-get -o Acquire::Retries=3 install --no-install-recommends -y \
+                cmake g++ dpkg-dev extra-cmake-modules qt6-base-dev libkf6coreaddons-dev libkf6kio-dev
+              dpkg-query -W qt6-base-dev libkf6kio-dev libkf6coreaddons-dev
+              cmake -S /source/native/linux-preview/kde -B /build -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_INSTALL_PREFIX=/usr -DKDE_INSTALL_USE_QT_SYS_PATHS=ON -DBUILD_TESTING=ON
+              cmake --build /build --parallel 2
+              ctest --test-dir /build --output-on-failure
+              /source/tools/build-dolphin-preview-deb.sh /build /assets
+              repack=$(mktemp -d)
+              /source/tools/build-dolphin-preview-deb.sh /build "$repack"
+              cmp /assets/*-debian-13-x64-dolphin-preview.deb "$repack"/*-debian-13-x64-dolphin-preview.deb
+            ' 2>&1 | tee shell-preview-evidence/debian-build.log
+      - name: Install and exercise the package on a fresh Debian 13 runtime
+        shell: bash
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD:/source:ro" -v "$PWD/release-assets:/assets:ro" \
+            -v "$RUNNER_TEMP/markwriter-dolphin-debian/kio_test:/kio_test:ro" \
+            -v "$PWD/shell-preview-evidence:/evidence" \
+            "$DEBIAN_IMAGE" bash -euo pipefail -c '
+              cat /etc/os-release /etc/apt/sources.list.d/debian.sources
+              apt-get -o Acquire::Retries=3 update
+              apt-get -o Acquire::Retries=3 install --no-install-recommends -y \
+                sudo xdotool imagemagick python3-opencv xvfb xauth dbus-x11
+              apt-cache policy dolphin kio-extras libqt6core6t64 libkf6kiogui6
+              useradd -m -u "$(stat -c %u /evidence)" tester
+              printf "tester ALL=(root) NOPASSWD: /usr/bin/apt-get\n" > /etc/sudoers.d/tester
+              chmod 0440 /etc/sudoers.d/tester
+              export MARKWRITER_DISPOSABLE=1
+              runuser -u tester -- /source/tools/test-dolphin-preview-package.sh \
+                /assets/*-debian-13-x64-dolphin-preview.deb /kio_test /evidence
+            ' 2>&1 | tee shell-preview-evidence/debian-install.log
+          node tools/shell-preview-assets.mjs dolphin-debian release-assets shell-preview-evidence/dolphin-acceptance.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: shell-preview-dolphin-debian
+          path: release-assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: dolphin-debian-kio-test
+          path: ${{ runner.temp }}/markwriter-dolphin-debian/kio_test
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        if: always() && hashFiles('shell-preview-evidence/**') != ''
+        with:
+          name: dolphin-debian-desktop-evidence
+          path: shell-preview-evidence/
+
+  dolphin-debian-gnome:
+    needs: dolphin-debian
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: shell-preview-dolphin-debian
+          path: release-assets/
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dolphin-debian-kio-test
+          path: ${{ runner.temp }}/dolphin-debian-kio-test
+      - name: Prepare the disposable desktop hypervisor
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils
+      - name: Compare public and candidate DEBs on Debian 13 GNOME
+        shell: bash
+        run: |
+          mkdir -p shell-preview-evidence
+          kio_test="$RUNNER_TEMP/dolphin-debian-kio-test/kio_test"
+          chmod +x "$kio_test"
+          record=release-assets/dolphin-debian.preview.json
+          test "$(jq -r .source "$record")" = "$GITHUB_SHA"
+          jq -r '.asset | "\(.sha256)  release-assets/\(.name)"' "$record" | sha256sum --check
+          tools/test-debian-dolphin-gnome.sh release-assets/*-debian-13-x64-dolphin-preview.deb "$kio_test" shell-preview-evidence 2>&1 | tee shell-preview-evidence/gnome-qualification.log
+          test -s shell-preview-evidence/dolphin-acceptance.json
+          test "$(jq -r .assetSha256 shell-preview-evidence/dolphin-acceptance.json)" = "$(jq -r .asset.sha256 "$record")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        if: always() && hashFiles('shell-preview-evidence/**') != ''
+        with:
+          name: dolphin-debian-gnome-evidence
           path: shell-preview-evidence/
 
   sushi:
@@ -109,8 +227,9 @@ jobs:
           mkdir -p "$XDG_DATA_HOME/sushi/viewers"
           cp native/linux-preview/sushi-46/markwriterMarkdown.js "$XDG_DATA_HOME/sushi/viewers/"
           typelib=$(dpkg-query -L gnome-sushi | grep '/Sushi-1.0.typelib$')
-          export GI_TYPELIB_PATH="$(dirname "$typelib")"
-          export LD_LIBRARY_PATH="$(dirname "$GI_TYPELIB_PATH")"
+          GI_TYPELIB_PATH=$(dirname "$typelib")
+          LD_LIBRARY_PATH=$(dirname "$GI_TYPELIB_PATH")
+          export GI_TYPELIB_PATH LD_LIBRARY_PATH
           xvfb-run -a gjs native/linux-preview/sushi-46/runtime-test.js
       - name: Exercise the extracted Sushi component in Nautilus
         run: tools/test-sushi-preview-package.sh

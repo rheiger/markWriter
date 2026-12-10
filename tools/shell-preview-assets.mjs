@@ -9,6 +9,7 @@ const suffixes = new Map([
   ['explorer', 'windows-x64.exe'],
   ['sushi', 'ubuntu-26.04-x64-sushi-preview.zip'],
   ['dolphin', 'ubuntu-26.04-x64-dolphin-preview.deb'],
+  ['dolphin-debian', 'debian-13-x64-dolphin-preview.deb'],
 ])
 
 function assetName(version, component) {
@@ -44,10 +45,16 @@ export async function recordShellPreviewAsset(directory, { version, source, comp
   await writeFile(join(directory, `${component}.preview.json`), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' })
 }
 
+function requiredComponents(version) {
+  const [major, minor] = version.split('.').map(Number)
+  return [...suffixes.keys()].filter(component =>
+    component !== 'dolphin-debian' || major > 2 || (major === 2 && minor >= 35))
+}
+
 export async function verifyShellPreviewAssets(directory, { version, source }) {
   assert.match(source, /^[0-9a-f]{40}$/, 'Full source SHA required')
   const records = []
-  for (const component of suffixes.keys()) {
+  for (const component of requiredComponents(version)) {
     const record = JSON.parse(await readFile(join(directory, `${component}.preview.json`), 'utf8'))
     assert.equal(record.schemaVersion, 1)
     assert.equal(record.version, version, 'Shell preview version mismatch')
