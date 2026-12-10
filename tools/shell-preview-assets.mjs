@@ -9,6 +9,7 @@ const suffixes = new Map([
   ['explorer', 'windows-x64.exe'],
   ['sushi', 'ubuntu-26.04-x64-sushi-preview.zip'],
   ['dolphin', 'ubuntu-26.04-x64-dolphin-preview.deb'],
+  ['dolphin-debian', 'debian-13-x64-dolphin-preview.deb'],
 ])
 
 function assetName(version, component) {

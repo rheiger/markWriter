@@ -81,7 +81,7 @@ case "$version" in
     mixed_fence_baseline=2.32.3
     baseline_sha256=ea6e14fdec99a8f3ebcc115092e90dbe6b95b17cca0b31a314a9b00976d62e15
     ;;
-  2.34.*)
+  2.35.*)
     baseline=$(
       cd "$tools/.."
       node --input-type=module -e '
@@ -99,24 +99,24 @@ if [[ -n "$mixed_fence_baseline" ]]; then
   flags+=(-D HOSTED_MIXED_FENCE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.3[1234].* ]]; then
+if [[ "$version" == 2.3[12345].* ]]; then
   flags+=(-D HOSTED_SAMPLES_ACCEPTANCE)
 fi
-if [[ "$version" == 2.3[234].* ]]; then
+if [[ "$version" == 2.3[2345].* ]]; then
   flags+=(-D HOSTED_EDITOR_GUTTERS -D HOSTED_NATIVE_SAMPLE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.33.3 || "$version" == 2.34.* ]]; then
+if [[ "$version" == 2.33.3 || "$version" == 2.3[45].* ]]; then
   flags+=(-D HOSTED_PREVIEW_GUTTERS)
 fi
 
-if [[ "$version" == 2.34.* ]]; then
+if [[ "$version" == 2.3[45].* ]]; then
   flags+=(-D HOSTED_ARCHIVE_PREVIEW)
 fi
 
 xcrun swiftc "${flags[@]}" "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
   "$tools/macos-app-acceptance-main.swift" -o "$work/driver"
-if [[ "$version" == 2.3[234].* ]]; then
+if [[ "$version" == 2.3[2345].* ]]; then
   archive="$(dirname "$3")/sample-pack/MarkWriter-$version-samples.zip"
   node "$tools/staged-sample-delivery.mjs" "$version" "$archive" "$work/driver" "$1" "$2" "$3" "$tools/fixtures"
 else
