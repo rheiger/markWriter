@@ -259,6 +259,17 @@ let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample"
 let binaryPlistPage = PreviewRenderer.render(data: binaryPlist, extension: "plist")
 check(binaryPlistPage.contains("Decoded binary property list") && binaryPlistPage.contains("data-language=\"xml\"") &&
       binaryPlistPage.contains("Grüße &amp;amp; 日本語"), "binary plist displays the decoded key/value data as inert XML")
+// Synthetic binary plist dictionary ["ID": UID(42)].
+let keyedArchive = Data([
+    0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x01, 0x02,
+    0x52, 0x49, 0x44, 0x80, 0x2a, 0x08, 0x0b, 0x0e,
+    0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 3,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16,
+])
+let keyedArchivePage = PreviewRenderer.render(data: keyedArchive, extension: "plist")
+check(keyedArchivePage.contains("&lt;key&gt;CF$UID&lt;/key&gt;") &&
+      keyedArchivePage.contains("&lt;integer&gt;42&lt;/integer&gt;"),
+      "a keyed-archive UID is displayed as Foundation's XML dictionary")
 let oversizedPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": Data(repeating: 65, count: 129 * 1024)], format: .binary, options: 0)
 let deepPlist = (0..<35).reduce("bottom" as Any) { value, _ in [value] }
 let deepPlistData = try PropertyListSerialization.data(fromPropertyList: deepPlist, format: .binary, options: 0)

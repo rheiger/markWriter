@@ -73,6 +73,9 @@ enum FinderBinaryPlist {
             default: break
             }
             if kind == 1 { return inlineSize <= 4 && 1 << inlineSize <= end - cursor }
+            // Foundation writes an archived UID as a small CF$UID dictionary
+            // in XML. Account for the extra markup before decoding it.
+            if kind == 8 { return inlineSize < 8 && inlineSize + 1 <= end - cursor && charge(120 + depth * 8) }
             guard [4, 5, 6, 7, 10, 13].contains(kind) else { return false }
 
             let size: Int
