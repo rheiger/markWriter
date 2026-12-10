@@ -130,7 +130,11 @@ APPLESCRIPT
   window_id=$("$work/window-id" "$name.md")
   /usr/sbin/screencapture -x -l "$window_id" "$results/$name.png"
   timestamp > "$results/$name-capture.txt"
-  "$work/accessibility" > "$results/$name-accessibility.json"
+  if [[ "$suite" == plantuml ]]; then
+    "$work/accessibility" "$name.md" > "$results/$name-accessibility.json"
+  else
+    "$work/accessibility" > "$results/$name-accessibility.json"
+  fi
   if [[ "$suite" == dbml ]]; then
     step='verify visible DBML evidence and retain scrolled views'
     "$work/ocr" "$results/$name.png" > "$results/$name-ocr.txt"

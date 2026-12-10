@@ -82,7 +82,7 @@ test "$actual_entitlements" = "$(plutil -p native/quicklook/Preview.entitlements
 # before registration. This is direct WebKit evidence, separate from Finder.
 quicklook_script="$package_extension/Contents/Resources/quicklook-render.js"
 printf '%s\n' "$(shasum -a 256 "$quicklook_script")" >package-acceptance-results/quicklook-plantuml-script.sha256
-xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,QuickLookWebRenderer}.swift \
+xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderPDF,QuickLookWebRenderer}.swift \
   tools/quicklook-plantuml-package-probe.swift -o "$package_work/quicklook-plantuml-probe"
 "$package_work/quicklook-plantuml-probe" "$quicklook_script" native/quicklook/tests/fixtures/components \
   >package-acceptance-results/quicklook-plantuml-package.json
