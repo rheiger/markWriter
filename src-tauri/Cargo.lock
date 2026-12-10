@@ -2060,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "markwriter"
-version = "2.35.5"
+version = "2.35.6"
 dependencies = [
  "chrono",
  "crc32fast",
