@@ -14,7 +14,7 @@ struct FinderGutterPackageProbe {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let args = CommandLine.arguments
-        try require(args.count == 4, "expected packaged script, shared fixtures and layout fixtures")
+        try require(args.count == 5, "expected packaged script, shared fixtures, layout fixtures and sample README")
         let script = URL(fileURLWithPath: args[1])
         let fixtures = URL(fileURLWithPath: args[2])
         func render(_ source: String, numbered: Bool = true) async throws -> String {
@@ -47,7 +47,18 @@ struct FinderGutterPackageProbe {
             guard let pdf = PDFDocument(data: data) else { throw Mismatch(expectation: "readable " + name) }
             return pdf
         }
+        let readme = try String(contentsOfFile: args[4], encoding: .utf8)
+        let controlRows = readme.components(separatedBy: "| Control |").count - 1
+        try require(controlRows > 0, "the archive README includes inventory controls")
         for numbered in [true, false] {
+            let inventory = try await FinderPDF().render(try await render(readme, numbered: numbered))
+            let roles = PDFDocument(data: inventory)?.findString("Control", withOptions: []) ?? []
+            try require(roles.count >= controlRows && roles.allSatisfy {
+                guard let page = $0.pages.first else { return false }
+                let bounds = $0.bounds(for: page)
+                return bounds.width > bounds.height
+            }, "short inventory roles fit on one physical line in the released README")
+
             let table = try await fixturePDF("worksheets", numbered: numbered)
             let first = table.page(at: 0)!
             let heads = ["Worksheet", "Pages", "Source"].compactMap {

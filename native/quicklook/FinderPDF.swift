@@ -109,7 +109,7 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           [data-ql-line] { color:#555 }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
           table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }
-          table.ql-break-words :is(th,td) { overflow-wrap:anywhere } .ql-line-end { background:white }`;
+          table.ql-break-words :is(th,td) { overflow-wrap:anywhere; min-width:var(--ql-column-minimum, 7ch) } .ql-line-end { background:white }`;
         document.head.append(css);
         for (const template of document.querySelectorAll('template[data-ql-equation-source]')) {
           let math=template.previousElementSibling;
@@ -154,7 +154,12 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
         // Preserve short words as column minima. Break within words only for
         // tables whose minimum intrinsic width really exceeds their container.
         for (const table of document.querySelectorAll('table')) {
-          if (table.getBoundingClientRect().right > innerWidth) table.classList.add('ql-break-words');
+          if (table.getBoundingClientRect().right <= innerWidth) continue;
+          table.classList.add('ql-break-words');
+          // A dense numeric table may have more columns than 7ch each can
+          // accommodate. Relax the floor only if the measured table needs it.
+          if (table.getBoundingClientRect().right > innerWidth)
+            table.style.setProperty('--ql-column-minimum', '0px');
         }
         // A printable PDF has no horizontal scrolling. Fall back to the full
         // HTML view if arbitrary input still exceeds the physical page.

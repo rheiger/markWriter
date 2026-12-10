@@ -89,7 +89,9 @@ xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,
 
 xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderPDF,QuickLookWebRenderer}.swift \
   tools/quicklook-gutter-package-probe.swift -o "$package_work/quicklook-gutter-probe"
-"$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" native/quicklook/tests/fixtures/layout >package-acceptance-results/quicklook-gutters.json
+sample_archive=$(node tools/build-samples.mjs "$package_work/samples")
+unzip -p "$sample_archive" README.md > "$package_work/sample-readme.md"
+"$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" native/quicklook/tests/fixtures/layout "$package_work/sample-readme.md" >package-acceptance-results/quicklook-gutters.json
 
 package_icon=$(plutil -extract CFBundleIconFile raw "$package_app/Contents/Info.plist")
 test "$package_icon" = icon.icns
