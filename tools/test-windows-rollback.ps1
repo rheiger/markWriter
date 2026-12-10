@@ -142,6 +142,9 @@ function Remove-EditorFixture {
 }
 
 function Resolve-HistoricalTraceSid([string]$User) {
+    if ([string]::IsNullOrWhiteSpace($User)) { return $null }
+    $User = $User.Trim()
+    if ($User -eq 'S-1-0-0') { return $null }
     if ($User -match '^S-\d+(?:-\d+)+$') { return $User }
     try { ([Security.Principal.NTAccount]::new($User)).Translate([Security.Principal.SecurityIdentifier]).Value }
     catch { return $null }
@@ -154,17 +157,29 @@ function Test-TracePath([string]$Path, $Aliases) {
     return $false
 }
 
+function Read-HistoricalProcessStartIdentities([string]$Subscription) {
+    foreach ($notification in @(Get-Event -SourceIdentifier $Subscription -ErrorAction SilentlyContinue)) {
+        $process = $notification.SourceEventArgs.NewEvent
+        if (!$process -or !$process.Sid -or !$process.TIME_CREATED -or $null -eq $process.SessionID) { continue }
+        try {
+            @{ pid = [int]$process.ProcessID; parentPid = [int]$process.ParentProcessID; sessionId = [int]$process.SessionID;
+               time = [DateTime]::FromFileTimeUtc([long]$process.TIME_CREATED);
+               sid = [Security.Principal.SecurityIdentifier]::new([byte[]]$process.Sid, 0).Value }
+        } catch { continue }
+    }
+}
+
 function Read-HistoricalExplorerDispatch($Activation, $Events, [string]$ExpectedSid,
-    [scriptblock]$ResolveSid = ${function:Resolve-HistoricalTraceSid}) {
+    [scriptblock]$ResolveSid = ${function:Resolve-HistoricalTraceSid}, $ProcessIdentities = @()) {
     $started = [DateTimeOffset]::Parse($Activation.startedAtUtc).UtcDateTime
     $ended = [DateTimeOffset]::Parse($Activation.endedAtUtc).UtcDateTime
     $name = [IO.Path]::GetFileName($Activation.paths[0])
-    $rejected = [ordered]@{ path = 0; accountOrSession = 0; parent = 0 }
+    $rejected = [ordered]@{ path = 0; accountOrSession = 0; accountMismatch = 0; sessionMismatch = 0; identityUnavailable = 0; parent = 0 }
     $candidates = @(foreach ($event in $Events) {
         $time = [DateTimeOffset]::Parse($event.System.TimeCreated.SystemTime).UtcDateTime
         if ($time -lt $started -or $time -gt $ended) { continue }
         $fields = @{}
-        foreach ($field in $event.EventData.Data) { $fields[$field.Name] = [string]$field.'#text' }
+        foreach ($field in $event.EventData.Data) { $fields[$field.Name] = [string]$field.InnerText }
         if ($fields.ImageFileName -notmatch '(?:^|[\\/])markwriter\.exe$' -or
             $fields.CommandLine -notmatch '^"(?<exe>[^"]+)"\s+(?:(?<shell>--open-from-shell)\s+)?"(?<path>[^"]+)"\s*$') { continue }
         if (!(Test-TracePath $Matches.exe $Activation.executablePaths) -or !(Test-TracePath $Matches.path $Activation.fixturePaths)) {
@@ -172,12 +187,49 @@ function Read-HistoricalExplorerDispatch($Activation, $Events, [string]$Expected
             continue
         }
         $shell = [bool]$Matches.shell
-        if ($null -eq $fields.SessionId -or [int]$fields.SessionId -ne $Activation.sessionId -or
-            ![string]::Equals((& $ResolveSid $fields.UserSID), $ExpectedSid, [StringComparison]::OrdinalIgnoreCase)) {
+        $processId = [int]$fields.ProcessID
+        $parentId = [int]$fields.ParentId
+        $session = $null
+        if (![string]::IsNullOrWhiteSpace($fields.SessionId)) {
+            try { $session = [int]$fields.SessionId } catch {}
+        }
+        $account = & $ResolveSid $fields.UserSID
+        if ($account -and ![string]::Equals($account, $ExpectedSid, [StringComparison]::OrdinalIgnoreCase)) {
             $rejected.accountOrSession++
+            $rejected.accountMismatch++
             continue
         }
-        @{ pid = [int]$fields.ProcessID; parentPid = [int]$fields.ParentId; time = $time; shell = $shell }
+        if ($null -ne $session -and $session -ne $Activation.sessionId) {
+            $rejected.accountOrSession++
+            $rejected.sessionMismatch++
+            continue
+        }
+        $identityEvidence = 'ETW'
+        if (!$account -or $null -eq $session) {
+            # The text report can omit or fail to render WBEMSid. The native
+            # process-start indication carries the binary SID and session.
+            $identity = @($ProcessIdentities | Where-Object {
+                $_.pid -eq $processId -and $_.parentPid -eq $parentId -and
+                [Math]::Abs(($_.time - $time).TotalSeconds) -le 1
+            })
+            if ($identity.Count -ne 1) {
+                $rejected.accountOrSession++
+                $rejected.identityUnavailable++
+                continue
+            }
+            if (![string]::Equals($identity[0].sid, $ExpectedSid, [StringComparison]::OrdinalIgnoreCase)) {
+                $rejected.accountOrSession++
+                $rejected.accountMismatch++
+                continue
+            }
+            if ($identity[0].sessionId -ne $Activation.sessionId) {
+                $rejected.accountOrSession++
+                $rejected.sessionMismatch++
+                continue
+            }
+            $identityEvidence = 'CIM process start'
+        }
+        @{ pid = $processId; parentPid = $parentId; time = $time; shell = $shell; identityEvidence = $identityEvidence }
     })
     $direct = @($candidates | Where-Object { $_.shell -and $_.parentPid -in $Activation.validExplorerPids })
     # Version 2.7.5 can start the same installed image using a restricted token.
@@ -193,7 +245,8 @@ function Read-HistoricalExplorerDispatch($Activation, $Events, [string]$Expected
     $validated = $direct + $brokerChildren
     $coldPidMatched = $Activation.phase -ceq 'cold' -and $Activation.editorPid -in $validated.pid
     $dispatch = @($validated | ForEach-Object {
-        @{ pid = $_.pid; parentPid = $_.parentPid; route = if ($_.shell) { 'explorer' } else { 'restricted-child' } }
+        @{ pid = $_.pid; parentPid = $_.parentPid; identityEvidence = $_.identityEvidence;
+           route = if ($_.shell) { 'explorer' } else { 'restricted-child' } }
     })
     @{ phase = $Activation.phase; selected = $name; explorerPid = $Activation.explorerPid;
        verifiedExplorerPids = $Activation.validExplorerPids; editorPid = $Activation.editorPid;
@@ -214,12 +267,19 @@ function Invoke-HistoricalExplorer($PreviewHash) {
     $beforeProfile = $env:MARKWRITER_PROFILE_DIR
     $beforeActivationResult = $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT
     $traceMaxMiB = 16
+    $subscription = 'MarkWriterHistoricalStart-' + [guid]::NewGuid()
+    $identitySubscription = $false
     try {
         & logman.exe query $traceName -ets *> $null
         if (!$LASTEXITCODE) { throw 'The NT Kernel Logger is already in use.' }
         & logman.exe start $traceName -p 'Windows Kernel Trace' '(process)' -f bin -max $traceMaxMiB -o $trace -ets | Out-Host
         if ($LASTEXITCODE) { throw 'Could not start historical Explorer dispatch tracing.' }
         try {
+            try {
+                Register-CimIndicationEvent -Namespace root/cimv2 -SourceIdentifier $subscription -OperationTimeoutSec 10 `
+                    -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'markwriter.exe'" | Out-Null
+                $identitySubscription = $true
+            } catch { Write-Warning "Native process-start identity subscription unavailable: $($_.Exception.GetType().Name)." }
             $env:MARKWRITER_PROFILE_DIR = Join-Path $state 'historical-shell-profile'
             $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT = $activationPath
             $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -233,7 +293,7 @@ function Invoke-HistoricalExplorer($PreviewHash) {
             if ($LASTEXITCODE) { throw 'Could not stop historical Explorer dispatch tracing.' }
         }
         if ((Get-Item -LiteralPath $trace).Length -ge ($traceMaxMiB * 1MB)) { throw 'Historical Explorer trace reached its size limit.' }
-        & tracerpt.exe $trace -o $xmlPath -of XML -summary $summary -y | Out-Host
+        & tracerpt.exe $trace -o $xmlPath -of XML -lr -summary $summary -y | Out-Host
         if ($LASTEXITCODE -or (Get-Content -Raw -LiteralPath $summary) -notmatch '(?im)^Total[ \t]+Events[ \t]+Lost[ \t]+0[ \t\r]*$') {
             throw 'Historical Explorer trace is missing a confirmed zero-loss count.'
         }
@@ -242,10 +302,12 @@ function Invoke-HistoricalExplorer($PreviewHash) {
         $activationRecord = if (Test-Path -LiteralPath $activationPath) {
             Get-Content -Raw -LiteralPath $activationPath | ConvertFrom-Json -AsHashtable -DateKind String
         }
+        $processIdentities = @(if ($identitySubscription) { Read-HistoricalProcessStartIdentities $subscription })
         $observed = @(foreach ($activation in $activationRecord.activation) {
-            Read-HistoricalExplorerDispatch $activation $starts $sid
+            Read-HistoricalExplorerDispatch $activation $starts $sid -ProcessIdentities $processIdentities
         })
-        @{ fixtureExit = $fixtureExit; traceEventsLost = 0; observations = $observed; defaultWorkspace = $activationRecord.defaultWorkspace } |
+        @{ fixtureExit = $fixtureExit; traceEventsLost = 0; observations = $observed;
+           processStartIdentityCount = $processIdentities.Count; defaultWorkspace = $activationRecord.defaultWorkspace } |
             ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$env:MARKWRITER_PREVIEW_RESULT.dispatch.json" -Encoding utf8
         if ($fixtureExit) { throw 'Rolled-back package failed its ordinary Explorer fixture.' }
         if ($observed.Count -ne 2 -or $observed[0].phase -cne 'cold' -or $observed[1].phase -cne 'warm' -or
@@ -267,8 +329,15 @@ function Invoke-HistoricalExplorer($PreviewHash) {
         }
         @{ activations = $observed; defaultWorkspace = $workspaceEvidence }
     } finally {
-        # Process command lines and absolute fixture paths stay inside the runner.
-        Remove-Item -LiteralPath $traceDir -Recurse -Force
+        try {
+            if ($identitySubscription) {
+                Unregister-Event -SourceIdentifier $subscription
+                Get-Event -SourceIdentifier $subscription -ErrorAction SilentlyContinue | Remove-Event
+            }
+        } finally {
+            # Process command lines, account identifiers and absolute paths stay on the runner.
+            Remove-Item -LiteralPath $traceDir -Recurse -Force
+        }
     }
 }
 
