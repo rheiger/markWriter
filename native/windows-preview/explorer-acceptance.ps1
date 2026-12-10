@@ -34,12 +34,15 @@ using System.Text;
 public static class PreviewProcessIntegrity {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [StructLayout(LayoutKind.Sequential)]
   public struct WindowRect { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out WindowRect rect);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
   static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file, StringBuilder name, uint length, uint flags);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  static extern uint GetShortPathNameW(string longName, StringBuilder shortName, uint length);
   public static string CanonicalPath(string path) {
     using (var input = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
         System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)) {
@@ -48,6 +51,11 @@ public static class PreviewProcessIntegrity {
       if (length == 0 || length >= name.Capacity) throw new System.ComponentModel.Win32Exception();
       return name.ToString();
     }
+  }
+  public static string ShortPath(string path) {
+    var name = new StringBuilder(32768);
+    uint length = GetShortPathNameW(path, name, (uint)name.Capacity);
+    return length > 0 && length < name.Capacity ? name.ToString() : null;
   }
   [DllImport("shlwapi.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
   static extern int AssocQueryStringW(uint flags, uint kind, string association, string verb, StringBuilder buffer, ref uint capacity);
@@ -128,8 +136,9 @@ $window = $null
 $appProcess = $null
 $historicalWorkspace = $null
 $historicalActivations = [Collections.Generic.List[object]]::new()
-$fixtureStartedUtc = [DateTime]::UtcNow
+$historicalOwner = @{}
 $historicalEditorsStopped = $false
+$historicalWorkspaceEvidence = @{ restored = $false }
 $existingPreviewHosts = @(Get-Process prevhost -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 $cases = [Collections.Generic.List[string]]::new()
 try {
@@ -139,6 +148,13 @@ try {
       throw 'Historical Explorer ran outside the expected medium-integrity account.'
     }
     . (Join-Path $PSScriptRoot 'explorer-rollback-workspace.ps1')
+    $assertUnowned = {
+      Assert-ExplorerWorkspaceUnowned @(Get-Process markwriter -ErrorAction SilentlyContinue) $ExpectedAccountSid {
+        param($process)
+        [PreviewProcessIntegrity]::UserSid($process)
+      }
+    }
+    & $assertUnowned
     $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     $runnerRoot = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\'
     if (!$localAppData -or $localAppData -ine $env:LOCALAPPDATA -or !$env:MARKWRITER_PROFILE_DIR -or
@@ -150,7 +166,8 @@ try {
       throw 'Historical Explorer requires the expected LocalAppData and a fresh optional override profile.'
     }
     $historicalWorkspace = New-ExplorerWorkspaceIsolation $localAppData
-    Suspend-ExplorerWorkspace $historicalWorkspace
+    $historicalWorkspaceEvidence.before = Get-ExplorerWorkspaceEvidence $historicalWorkspace
+    Suspend-ExplorerWorkspace $historicalWorkspace $assertUnowned
   }
   if (!$Bundled) { & $installer -Action Enable -DllPath $dll }
   $fixtures = @(
@@ -234,6 +251,18 @@ try {
           [PreviewProcessIntegrity]::UserSid($explorerProcess) -cne $ExpectedAccountSid) {
         throw 'Historical Explorer window belongs to an unexpected account, session or integrity level.'
       }
+      $historicalSession = $explorerProcess.SessionId
+      $verifiedExplorerPids = @([int]$explorerPid)
+      [uint32]$desktopShellPid = 0
+      [PreviewProcessIntegrity]::GetWindowThreadProcessId([PreviewProcessIntegrity]::GetShellWindow(), [ref]$desktopShellPid) | Out-Null
+      if ($desktopShellPid -and $desktopShellPid -ne $explorerPid) {
+        $desktopShell = Get-Process -Id $desktopShellPid
+        if ([string]::Equals($desktopShell.Path, (Join-Path $env:WINDIR 'explorer.exe'), [StringComparison]::OrdinalIgnoreCase) -and
+            $desktopShell.SessionId -eq $historicalSession -and [PreviewProcessIntegrity]::Rid($desktopShell) -eq 8192 -and
+            [string]::Equals([PreviewProcessIntegrity]::UserSid($desktopShell), $ExpectedAccountSid, [StringComparison]::OrdinalIgnoreCase)) {
+          $verifiedExplorerPids += [int]$desktopShellPid
+        }
+      }
     }
     # Explorer can launch through a desktop process that predates the runner's
     # profile override. Both possible workspaces belong to this disposable user.
@@ -250,6 +279,13 @@ try {
     function Read-ActiveFixture($workspace) {
       $snapshot = Read-FixtureWorkspace $workspace
       $snapshot.documents | Where-Object { $_.id -eq $snapshot.activeId } | Select-Object -First 1
+    }
+    function Get-FixturePathSpellings([string]$Path) {
+      $canonical = [PreviewProcessIntegrity]::CanonicalPath($Path)
+      $aliases = @($Path, $canonical, [PreviewProcessIntegrity]::ShortPath($Path))
+      if ($canonical.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $aliases += '\\' + $canonical.Substring(8) }
+      elseif ($canonical.StartsWith('\\?\', [StringComparison]::Ordinal)) { $aliases += $canonical.Substring(4) }
+      $aliases | Where-Object { $_ }
     }
     function Invoke-ExplorerOpen($targets, [string]$phase) {
       [PreviewProcessIntegrity]::SetForegroundWindow($explorerHwnd) | Out-Null
@@ -269,7 +305,10 @@ try {
         for ($attempt=0; $attempt -lt 30; $attempt++) {
           $selection = $window.Document.SelectedItems()
           $selected = @($selection | ForEach-Object { $_.Path })
-          if ($selected.Count -eq $paths.Count -and !(Compare-Object $paths $selected)) {
+          if ($HistoricalRollback) {
+            $sameSelection = $selected.Count -eq 1 -and [string]::Equals($paths[0], $selected[0], [StringComparison]::OrdinalIgnoreCase)
+          } else { $sameSelection = $selected.Count -eq $paths.Count -and !(Compare-Object $paths $selected) }
+          if ($sameSelection) {
             $paths = $selected
             $matched = $true
             break
@@ -283,8 +322,9 @@ try {
         Write-Host ("Verified Explorer selected all {0} fixture files." -f $paths.Count)
       }
       if ([PreviewProcessIntegrity]::GetForegroundWindow() -ne $explorerHwnd) { throw 'Explorer was not foreground for file activation' }
-      if ($HistoricalRollback -and [PreviewProcessIntegrity]::CanonicalPath($paths[0]) -ine
-          [PreviewProcessIntegrity]::CanonicalPath((Join-Path $root $targets[0].Name))) {
+      if ($HistoricalRollback -and (![string]::Equals([IO.Path]::GetFileName($paths[0]), $targets[0].Name, [StringComparison]::Ordinal) -or
+          ![string]::Equals([PreviewProcessIntegrity]::CanonicalPath($paths[0]),
+              [PreviewProcessIntegrity]::CanonicalPath((Join-Path $root $targets[0].Name)), [StringComparison]::OrdinalIgnoreCase))) {
         throw 'Historical Explorer selected a different disk path.'
       }
       $startedAt = [DateTime]::UtcNow
@@ -292,6 +332,10 @@ try {
       if ($HistoricalRollback -and $phase) {
         $observation.phase = $phase
         $observation.explorerPid = $explorerPid
+        $observation.sessionId = $historicalSession
+        $observation.validExplorerPids = $verifiedExplorerPids
+        $observation.fixturePaths = @(Get-FixturePathSpellings $paths[0])
+        $observation.executablePaths = @(Get-FixturePathSpellings $resolvedApp)
         $historicalActivations.Add($observation)
       }
       # Enter activates Explorer's default verb for the actual current selection.
@@ -315,7 +359,7 @@ try {
       $expectedPath = Join-Path $root $fixture.Name
       $activation = $null
       if ($HistoricalRollback) {
-        if ($openCommand -ine ('"{0}" --open-from-shell "%1"' -f $resolvedApp)) {
+        if (![string]::Equals($openCommand, ('"{0}" --open-from-shell "%1"' -f $resolvedApp), [StringComparison]::OrdinalIgnoreCase)) {
           throw "Historical Explorer association did not resolve to the verified installed binary for $ext."
         }
         $canonicalExpectedPath = [PreviewProcessIntegrity]::CanonicalPath($expectedPath)
@@ -331,7 +375,9 @@ try {
       $fixtureEditor = $null
       for ($i=0; $i -lt 100; $i++) {
         Start-Sleep -Milliseconds 200
-        $running = @(Get-Process markwriter -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $resolvedApp -and $_.MainWindowHandle })
+        $running = @(Get-Process markwriter -ErrorAction SilentlyContinue | Where-Object {
+          [string]::Equals($_.Path, $resolvedApp, [StringComparison]::OrdinalIgnoreCase) -and $_.MainWindowHandle
+        })
         foreach ($process in $running) {
           $fixtureEditor = $process
           if ($HistoricalRollback -and ($running.Count -ne 1 -or $process.SessionId -ne (Get-Process -Id $PID).SessionId -or
@@ -345,13 +391,18 @@ try {
           foreach ($workspace in $workspaces) {
             $active = Read-ActiveFixture $workspace
             if ($HistoricalRollback) {
-              if (!$active -or $active.title -cne $fixture.Name -or !$active.path -or $active.content -cne $fixture.Text) { continue }
+              if (!$active -or !$active.path -or ![string]::Equals($active.title, $fixture.Name, [StringComparison]::Ordinal) -or
+                  ![string]::Equals($active.content, $fixture.Text, [StringComparison]::Ordinal)) { continue }
               try { $canonicalActivePath = [PreviewProcessIntegrity]::CanonicalPath($active.path) } catch { continue }
-              if ($canonicalActivePath -ine $canonicalExpectedPath) { continue }
+              if (![string]::Equals($canonicalActivePath, $canonicalExpectedPath, [StringComparison]::OrdinalIgnoreCase)) { continue }
               $activation.endedAtUtc = [DateTime]::UtcNow.ToString('o')
               $activation.editorPid = $process.Id
               $activation.editorStartedUtc = $process.StartTime.ToUniversalTime().ToString('o')
               $activation.workspace = if ($workspace -ieq $workspaces[0]) { 'default' } else { 'override' }
+              if ($phase -ceq 'cold') {
+                $historicalOwner.pid = $process.Id
+                $historicalOwner.start = $process.StartTime.ToUniversalTime().Ticks
+              }
               return $process
             }
             if ($active -and $active.title -ceq $fixture.Name -and
@@ -419,7 +470,7 @@ try {
         if ($active) { Write-Host "Active fixture at $workspace is '$($active.title)' with $($active.content.Length) characters." }
         else { Write-Host "Workspace $workspace present: $(Test-Path -LiteralPath $workspace)" }
       }
-      if ($fixtureEditor) {
+      if ($fixtureEditor -and !$HistoricalRollback) {
         Trace-WebView $fixtureEditor
         $fixtureEditor.CloseMainWindow() | Out-Null
         if (!$fixtureEditor.WaitForExit(2000)) { $fixtureEditor.Kill(); $fixtureEditor.WaitForExit() }
@@ -503,13 +554,12 @@ try {
     }
   } finally {
     try {
-      $editors = if ($historicalWorkspace) {
-        Get-Process markwriter -ErrorAction SilentlyContinue | Where-Object {
-          $process = $_
-          try {
-            $process.Path -ieq $resolvedApp -and $process.StartTime.ToUniversalTime() -ge $fixtureStartedUtc -and
-            [PreviewProcessIntegrity]::UserSid($process) -ceq $ExpectedAccountSid
-          } catch { if (!$process.HasExited) { throw } }
+      $editors = if ($historicalWorkspace -and $historicalOwner.pid) {
+        $process = Get-Process -Id $historicalOwner.pid -ErrorAction SilentlyContinue
+        if ($process -and !$process.HasExited -and [string]::Equals($process.Path, $resolvedApp, [StringComparison]::OrdinalIgnoreCase) -and
+            $process.StartTime.ToUniversalTime().Ticks -eq $historicalOwner.start -and
+            [string]::Equals([PreviewProcessIntegrity]::UserSid($process), $ExpectedAccountSid, [StringComparison]::OrdinalIgnoreCase)) {
+          $process
         }
       } elseif (!$HistoricalRollback) { $appProcess }
       foreach ($editor in $editors) {
@@ -528,11 +578,15 @@ try {
           if (!$historicalEditorsStopped) {
             throw "Could not confirm the historical editor stopped. Original workspace files are held at $($historicalWorkspace.archive)."
           }
-          Restore-ExplorerWorkspace $historicalWorkspace
+          & $assertUnowned
+          Restore-ExplorerWorkspace $historicalWorkspace $assertUnowned
+          $historicalWorkspaceEvidence.restored = $true
           if (Test-Path -LiteralPath $env:MARKWRITER_PROFILE_DIR) {
             $fixtureProfile = Get-Item -LiteralPath $env:MARKWRITER_PROFILE_DIR -Force
             if ($fixtureProfile.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Historical fixture profile became a reparse point.' }
-            Remove-Item -LiteralPath $env:MARKWRITER_PROFILE_DIR -Recurse -Force
+            $output = Join-Path $fixtureProfile.Parent.FullName ('historical-shell-output-' + [guid]::NewGuid())
+            [IO.Directory]::Move($fixtureProfile.FullName, $output)
+            Write-Host "Preserved historical override output at $output."
           }
           Write-Host 'Restored the original default workspace state after the historical Explorer fixture.'
         }
@@ -543,7 +597,8 @@ try {
             foreach ($activation in $historicalActivations) {
               if (!$activation.endedAtUtc) { $activation.endedAtUtc = [DateTime]::UtcNow.ToString('o') }
             }
-            ConvertTo-Json -InputObject @($historicalActivations.ToArray()) -Depth 5 |
+            $historicalWorkspaceEvidence.after = Get-ExplorerWorkspaceEvidence $historicalWorkspace
+            @{ activation = @($historicalActivations.ToArray()); defaultWorkspace = $historicalWorkspaceEvidence } | ConvertTo-Json -Depth 6 |
               Set-Content -LiteralPath $env:MARKWRITER_ROLLBACK_ACTIVATION_RESULT -Encoding utf8
           }
         } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

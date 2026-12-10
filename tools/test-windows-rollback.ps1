@@ -141,6 +141,67 @@ function Remove-EditorFixture {
     $script:editorDefaultOwned = $false
 }
 
+function Resolve-HistoricalTraceSid([string]$User) {
+    if ($User -match '^S-\d+(?:-\d+)+$') { return $User }
+    try { ([Security.Principal.NTAccount]::new($User)).Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { return $null }
+}
+
+function Test-TracePath([string]$Path, $Aliases) {
+    foreach ($alias in $Aliases) {
+        if ([string]::Equals($Path, $alias, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Read-HistoricalExplorerDispatch($Activation, $Events, [string]$ExpectedSid,
+    [scriptblock]$ResolveSid = ${function:Resolve-HistoricalTraceSid}) {
+    $started = [DateTimeOffset]::Parse($Activation.startedAtUtc).UtcDateTime
+    $ended = [DateTimeOffset]::Parse($Activation.endedAtUtc).UtcDateTime
+    $name = [IO.Path]::GetFileName($Activation.paths[0])
+    $rejected = [ordered]@{ path = 0; accountOrSession = 0; parent = 0 }
+    $candidates = @(foreach ($event in $Events) {
+        $time = [DateTimeOffset]::Parse($event.System.TimeCreated.SystemTime).UtcDateTime
+        if ($time -lt $started -or $time -gt $ended) { continue }
+        $fields = @{}
+        foreach ($field in $event.EventData.Data) { $fields[$field.Name] = [string]$field.'#text' }
+        if ($fields.ImageFileName -notmatch '(?:^|[\\/])markwriter\.exe$' -or
+            $fields.CommandLine -notmatch '^"(?<exe>[^"]+)"\s+(?:(?<shell>--open-from-shell)\s+)?"(?<path>[^"]+)"\s*$') { continue }
+        if (!(Test-TracePath $Matches.exe $Activation.executablePaths) -or !(Test-TracePath $Matches.path $Activation.fixturePaths)) {
+            $rejected.path++
+            continue
+        }
+        $shell = [bool]$Matches.shell
+        if ($null -eq $fields.SessionId -or [int]$fields.SessionId -ne $Activation.sessionId -or
+            ![string]::Equals((& $ResolveSid $fields.UserSID), $ExpectedSid, [StringComparison]::OrdinalIgnoreCase)) {
+            $rejected.accountOrSession++
+            continue
+        }
+        @{ pid = [int]$fields.ProcessID; parentPid = [int]$fields.ParentId; time = $time; shell = $shell }
+    })
+    $direct = @($candidates | Where-Object { $_.shell -and $_.parentPid -in $Activation.validExplorerPids })
+    # Version 2.7.5 can start the same installed image using a restricted token.
+    # Its child takes the same positional path without --open-from-shell.
+    $brokerChildren = @(foreach ($child in $candidates) {
+        if ($child.shell) { continue }
+        $parent = @($direct | Where-Object { $_.pid -eq $child.parentPid -and $_.time -le $child.time })
+        if ($parent.Count -eq 1) { $child }
+    })
+    foreach ($candidate in $candidates) {
+        if ($candidate -notin $direct -and $candidate -notin $brokerChildren) { $rejected.parent++ }
+    }
+    $validated = $direct + $brokerChildren
+    $coldPidMatched = $Activation.phase -ceq 'cold' -and $Activation.editorPid -in $validated.pid
+    $dispatch = @($validated | ForEach-Object {
+        @{ pid = $_.pid; parentPid = $_.parentPid; route = if ($_.shell) { 'explorer' } else { 'restricted-child' } }
+    })
+    @{ phase = $Activation.phase; selected = $name; explorerPid = $Activation.explorerPid;
+       verifiedExplorerPids = $Activation.validExplorerPids; editorPid = $Activation.editorPid;
+       editorStartedUtc = $Activation.editorStartedUtc; workspace = $Activation.workspace;
+       explorerDispatch = $direct.Count -eq 1; coldPidMatched = $coldPidMatched;
+       dispatch = $dispatch; rejected = $rejected }
+}
+
 function Invoke-HistoricalExplorer($PreviewHash) {
     if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Historical Explorer tracing requires a disposable GitHub-hosted runner.' }
     $traceName = 'NT Kernel Logger'
@@ -178,43 +239,33 @@ function Invoke-HistoricalExplorer($PreviewHash) {
         }
         $xml = [xml](Get-Content -Raw -LiteralPath $xmlPath)
         $starts = $xml.SelectNodes("//*[local-name()='Event'][*[local-name()='System']/*[local-name()='Opcode']='1' and *[local-name()='RenderingInfo']/*[local-name()='EventName']='Process']")
-        $activations = @(if (Test-Path -LiteralPath $activationPath) {
+        $activationRecord = if (Test-Path -LiteralPath $activationPath) {
             Get-Content -Raw -LiteralPath $activationPath | ConvertFrom-Json -AsHashtable -DateKind String
+        }
+        $observed = @(foreach ($activation in $activationRecord.activation) {
+            Read-HistoricalExplorerDispatch $activation $starts $sid
         })
-        $observed = @(foreach ($activation in $activations) {
-            $started = [DateTimeOffset]::Parse($activation.startedAtUtc).UtcDateTime
-            $ended = [DateTimeOffset]::Parse($activation.endedAtUtc).UtcDateTime
-            $target = $activation.paths[0]
-            $name = [IO.Path]::GetFileName($target)
-            $folder = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($target))
-            $dispatch = @(foreach ($event in $starts) {
-                $time = [DateTimeOffset]::Parse($event.System.TimeCreated.SystemTime).UtcDateTime
-                if ($time -lt $started -or $time -gt $ended) { continue }
-                $fields = @{}
-                foreach ($field in $event.EventData.Data) { $fields[$field.Name] = [string]$field.'#text' }
-                if ([IO.Path]::GetFileName($fields.ImageFileName) -ine 'markwriter.exe' -or
-                    $fields.CommandLine -notmatch '\s--open-from-shell\s+"([^"]+)"\s*$') { continue }
-                $path = $Matches[1]
-                if ([IO.Path]::GetFileName($path) -ieq $name -and
-                    [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($path)) -ieq $folder) {
-                    @{ pid = [int]$fields.ProcessID; parentPid = [int]$fields.ParentId }
-                }
-            })
-            @{ phase = $activation.phase; selected = $name; explorerPid = $activation.explorerPid;
-               editorPid = $activation.editorPid; editorStartedUtc = $activation.editorStartedUtc;
-               workspace = $activation.workspace; dispatch = $dispatch }
-        })
-        @{ fixtureExit = $fixtureExit; traceEventsLost = 0; observations = $observed } |
+        @{ fixtureExit = $fixtureExit; traceEventsLost = 0; observations = $observed; defaultWorkspace = $activationRecord.defaultWorkspace } |
             ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$env:MARKWRITER_PREVIEW_RESULT.dispatch.json" -Encoding utf8
         if ($fixtureExit) { throw 'Rolled-back package failed its ordinary Explorer fixture.' }
         if ($observed.Count -ne 2 -or $observed[0].phase -cne 'cold' -or $observed[1].phase -cne 'warm' -or
-            !$observed[0].dispatch.Count -or !$observed[1].dispatch.Count -or !$observed[0].editorPid -or
+            !$observed[0].explorerDispatch -or !$observed[1].explorerDispatch -or !$observed[0].coldPidMatched -or
+            !$observed[0].editorPid -or $observed[1].editorPid -in $observed[1].dispatch.pid -or
             $observed[0].editorPid -ne $observed[1].editorPid -or
             $observed[0].editorStartedUtc -cne $observed[1].editorStartedUtc -or
             $observed[0].workspace -cne $observed[1].workspace) {
             throw 'Historical Explorer trace did not match both activations to one ordinary editor and workspace.'
         }
-        return $observed
+        $workspaceEvidence = $activationRecord.defaultWorkspace
+        if (!$workspaceEvidence.restored) { throw 'Historical Explorer did not confirm workspace restoration.' }
+        foreach ($name in 'workspace.json', 'workspace.previous.json') {
+            $before = $workspaceEvidence.before[$name]; $after = $workspaceEvidence.after[$name]
+            if (!$before -or !$after -or $before.inspectionFailed -or $after.inspectionFailed -or
+                $before.present -ne $after.present -or $before.sha256 -cne $after.sha256) {
+                throw "Historical Explorer did not preserve $name."
+            }
+        }
+        @{ activations = $observed; defaultWorkspace = $workspaceEvidence }
     } finally {
         # Process command lines and absolute fixture paths stay inside the runner.
         Remove-Item -LiteralPath $traceDir -Recurse -Force
