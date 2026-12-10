@@ -109,7 +109,7 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           [data-ql-line] { color:#555 }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
           table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }
-          table.ql-break-words :is(th,td) { overflow-wrap:anywhere; min-width:7ch } .ql-line-end { background:white }`;
+          table.ql-break-words :is(th,td) { overflow-wrap:anywhere } .ql-line-end { background:white }`;
         document.head.append(css);
         for (const template of document.querySelectorAll('template[data-ql-equation-source]')) {
           let math=template.previousElementSibling;

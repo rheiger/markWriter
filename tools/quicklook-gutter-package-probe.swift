@@ -56,6 +56,11 @@ struct FinderGutterPackageProbe {
             try require(heads.count == 3 && heads[1] - heads[0] > 2 * (heads[2] - heads[1]),
                         "wide labels and compact count and source columns")
 
+            let wide = try await fixturePDF("wide-numeric", numbered: numbered)
+            let wideText = (wide.string ?? "").filter { !$0.isWhitespace }
+            try require(wide.pageCount == 1 && wideText.contains("RowIdentifierWithNoNaturalBreakAcrossTheEntirePrintedPage") &&
+                        wideText.contains("9"), "ten columns with a long identifier and compact numeric cells")
+
             let licensing = try await fixturePDF("licensing", numbered: numbered)
             func pagesContaining(_ word: String) -> [Int] {
                 licensing.findString(word, withOptions: []).compactMap { $0.pages.first }.map(licensing.index(for:))
