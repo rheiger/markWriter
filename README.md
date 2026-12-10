@@ -4,7 +4,7 @@ MarkWriter is a cross-platform Markdown editor built with Rust, Tauri 2, React a
 
 ## Download
 
-MarkWriter renders a bounded set of offline PlantUML sequence, class and flat component diagrams in the editor, exported HTML and Finder Quick Look. Download the Apple silicon macOS DMG, Windows x64 installer or Ubuntu 26.04 x64 DEB and verify it against `SHA256SUMS`. The release includes installation and rollback instructions. [Latest release](https://github.com/rheiger/markWriter/releases/latest)
+MarkWriter renders a bounded set of offline PlantUML sequence, class and flat component diagrams in the editor, exported HTML and Finder Quick Look. Download the Apple silicon macOS DMG, Windows x64 installer or Ubuntu 26.04 x64 DEB and verify it against `SHA256SUMS`. Debian 13 amd64 users can install the separate Dolphin thumbnail package. The release includes installation and rollback instructions. [Latest release](https://github.com/rheiger/markWriter/releases/latest)
 
 ## Features
 

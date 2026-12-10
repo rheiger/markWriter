@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.35.3
+
+- Add a Dolphin Markdown thumbnail package built against Debian 13 amd64 libraries.
+- Highlight standalone C, Rust and Swift source and bounded minified CSS when Finder selects the MarkWriter extension.
+- Size Finder table columns to their contents, keep page breaks clear of text, and wrap supported long sums in mathematical notation.
+
+[Release notes](docs/releases/2.35.3.md) · [Installation and rollback](docs/install-2.35.md)
+
 ## 2.34.0
 
 - Finder Quick Look reads the saved Markdown line-number preference while MarkWriter is closed. Highlighted code numbers its own lines. Rendered diagrams and equations leave a gap in document numbering.
