@@ -54,13 +54,15 @@ func run() throws {
         previewTypes = attributes?["QLSupportedContentTypes"] as? [String] ?? []
         try require(declarations?["NSExtensionPointIdentifier"] as? String == "com.apple.quicklook.preview",
                     "Expected the packaged Quick Look preview extension")
-        try require(previewTypes.contains(UTType.xmlPropertyList.identifier),
-                    "Expected the narrow Apple XML property-list declaration")
+        try require([UTType.propertyList, .xmlPropertyList].allSatisfy { previewTypes.contains($0.identifier) },
+                    "Expected the Apple property-list declarations for generic and XML metadata")
         try require(previewTypes.contains(UTType.data.identifier),
                     "Expected the exact-name fallback for otherwise untyped documents")
         try require(previewTypes.contains("public.mpeg-2-transport-stream"), "Missing shared .ts preview type")
+        try require(["public.c-source", "public.swift-source", "com.markwriter.rust-source"].allSatisfy(previewTypes.contains),
+                    "Missing a narrow C, Swift, or Rust Quick Look type")
         let excludedTypes = [UTType.item, .text, .plainText, .script, .movie,
-                             .propertyList, .binaryPropertyList]
+                             .binaryPropertyList, .sourceCode]
         try require(excludedTypes.allSatisfy { !previewTypes.contains($0.identifier) },
                     "Found an excluded type in the packaged preview declarations")
         let hostPlist = try propertyList(app.appendingPathComponent("Contents/Info.plist"))
@@ -114,6 +116,7 @@ func run() throws {
         let matchingPreviewTypes = previewTypes.filter { identifier in
             guard let type, let declared = UTType(identifier) else { return false }
             if declared == .data { return type == .data && ["Dockerfile", ".gitignore", ".dockerignore"].contains(name) }
+            if declared == .propertyList, ext.lowercased() != "plist" { return false }
             return type.conforms(to: declared)
         }
         let current = FileObservation(

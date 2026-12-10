@@ -68,10 +68,10 @@
     "name": "binary.plist",
     "usage": "control",
     "hex": "62706c6973743030d10102536b65795576616c7565080b0f0000000000000101000000000000000300000000000000000000000000000015",
-    "finder": "Binary and generic plist use existing providers",
-    "expected": "Binary plist notice if routed to MarkWriter. no binary decoding.",
+    "finder": "com.apple.property-list",
+    "expected": "Bounded decoding preserves readable binary property list key/value data.",
     "fragments": [
-      "Binary property lists are not supported"
+      "Decoded binary property list"
     ]
   },
   {
@@ -419,10 +419,10 @@
     "name": "example.rs",
     "usage": "control",
     "text": "fn main() { println!(\"Café\"); }\n",
-    "finder": "Rust source fallback",
-    "expected": "Readable literal Rust source.",
+    "finder": "com.markwriter.rust-source",
+    "expected": "Escaped source eligible for Rust syntax colors.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"rust\"",
       "fn main()"
     ]
   },
@@ -463,10 +463,10 @@
     "name": "example.swift",
     "usage": "control",
     "text": "struct Fixture { let title = \"Café\" }\n",
-    "finder": "System Swift source preview",
-    "expected": "Finder displays the Swift source using the existing provider.",
+    "finder": "public.swift-source",
+    "expected": "Escaped source eligible for Swift syntax colors when Finder selects MarkWriter.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"swift\"",
       "struct Fixture"
     ]
   },
@@ -671,7 +671,7 @@
     "name": "xml.plist",
     "usage": "control",
     "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>key</key>\n\t<string>value</string>\n</dict>\n</plist>\n",
-    "finder": "Narrow com.apple.xml-property-list. generic plist may resolve to a competing provider",
+    "finder": "com.apple.property-list or com.apple.xml-property-list",
     "expected": "XML property-list text eligible for colors when routed.",
     "fragments": [
       "data-language=\"xml\"",

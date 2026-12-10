@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // The maintainer authorized this stable release after installed qualification.
-export const releasePolicy = Object.freeze({ version: '2.35.1', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.35.md' })
+export const releasePolicy = Object.freeze({ version: '2.35.2', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.35.md' })
 
 export const rollbackBaseline = Object.freeze({
   version: '2.34.0',

@@ -82,12 +82,12 @@ The published v2.12.2 baseline was restored at the same path and passed strict v
 
 ## Extended format registration and hosted probe
 
-The extension declares Apple's narrow `com.apple.xml-property-list` preview type. Apple defines it as conforming to both XML and property list. An item already resolved to the XML property-list type also matches the extension's existing XML declaration. The bundle leaves the generic property-list and binary-property-list types to the operating system and existing providers. It adds no Open With associations for these formats. The [Apple Quick Look extension documentation](https://developer.apple.com/documentation/quicklookui/) describes type-based selection, and the [XML property-list identifier](https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/xmlpropertylist) describes this specific declaration.
+The extension declares Apple's `com.apple.property-list` and `com.apple.xml-property-list` preview types. Finder may assign the same generic identifier to both text and binary `.plist` files. The extension dispatches the generic type only for files with the `.plist` suffix. It adds no Open With association. [Apple Quick Look extension documentation](https://developer.apple.com/documentation/quicklookui/) · [XML property-list identifier](https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/xmlpropertylist)
 
 | Fixture | Renderer dispatch if selected | Preview registration and Finder evidence |
 | --- | --- | --- |
-| XML `.plist` | Escaped XML with syntax highlighting | Apple XML property-list type declared. Finder selection depends on the item's resolved type. Interactive candidate result pending. |
-| Binary `.plist` | Unsupported format notice if routed to MarkWriter | No explicit binary or generic plist registration. |
+| XML `.plist` | Escaped XML with syntax highlighting | Generic and XML metadata accepted. Interactive candidate result pending. |
+| Binary `.plist` | Bounded decoding to readable XML. An explicit notice on unsupported or over-budget input. | Generic metadata accepted for `.plist` only. Interactive candidate result pending. |
 | `Dockerfile`, `.dockerignore`, `.gitignore` | Exact-name matches | No exact-name registration established. |
 | `.ps1`, `.bat` | UTF-8 PowerShell and batch syntax respectively | Imports `com.microsoft.powershell-script` for `.ps1` and `com.microsoft.batch-file` for `.bat`, with each type declared in the preview extension. Interactive candidate result pending. |
 | `.jsonb` | Valid JSON text only | No specific type declared. PostgreSQL binary JSON is outside the text renderer's support. |

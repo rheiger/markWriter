@@ -1,3 +1,4 @@
+import { quickLookSourceRTF } from './quickLookSourceRTF'
 import mermaid from 'mermaid'
 import { instance } from '@viz-js/viz'
 import { validateDot, sanitizeDotSvg, checkedDotErrors } from './dotSafety'
@@ -125,7 +126,8 @@ export async function quickLookRender(html: string, markdown?: string | null): P
       parsed.body.prepend(notice)
     }
   }
-  const highlight = createQuickLookHighlighter()
+  const standalone = typeof markdown !== 'string'
+  const highlight = createQuickLookHighlighter(standalone)
   const encoder = new TextEncoder()
   const contentLimit = MAX_OUTPUT_BYTES - encoder.encode(tokenCss).length - 128
   let outputBytes = encoder.encode(parsed.documentElement.outerHTML).length
@@ -206,14 +208,27 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         pre.setAttribute('title', SQL_FALLBACK_NOTICE)
         pre.setAttribute('aria-description', SQL_FALLBACK_NOTICE)
       }
-      if (result.fallback) noticeFallback()
+      const noticeCSSFallback = (reason: string) => {
+        const notice = parsed.createElement('p')
+        notice.className = 'notice'
+        notice.textContent = `${reason} Showing the original source without syntax color.`
+        pre.before(notice)
+      }
+      if (result.fallbackReason) noticeCSSFallback(result.fallbackReason)
+      else if (result.fallback) noticeFallback()
       if (result.ranges.length) {
-        const highlighted = highlightedHtml(source, result)
+        let highlighted = highlightedHtml(source, result)
+        if (standalone) {
+          // Keep source line endings through both the fragment and document parses.
+          highlighted = highlighted.replace(/\r/g, '&#13;')
+          if (target === pre && /^[\r\n]/.test(source)) highlighted = '<!---->' + highlighted
+        }
         const addedBytes = encoder.encode(highlighted).length - encoder.encode(target.innerHTML).length
         if (outputBytes + addedBytes <= contentLimit) {
           target.innerHTML = highlighted
           outputBytes += addedBytes
         } else if (language === 'sql') noticeFallback()
+        else if (standalone && language === 'css') noticeCSSFallback('CSS preview output limit exceeded.')
       }
     }
   }
@@ -230,10 +245,15 @@ export async function quickLookRender(html: string, markdown?: string | null): P
     }
   }
   const style = parsed.createElement('style'); style.textContent = tokenCss; parsed.head.append(style)
-  const result = '<!doctype html>' + parsed.documentElement.outerHTML
+  const serialized = parsed.documentElement.outerHTML
+  const result = '<!doctype html>' + (standalone ? serialized.replace(/\r/g, '&#13;') : serialized)
   if (new TextEncoder().encode(result).length > MAX_OUTPUT_BYTES) throw new Error('Quick Look output limit exceeded')
   return result
 }
 
-declare global { var markwriterQuickLookRender: (html: string, markdown?: string | null) => Promise<string> }
+declare global {
+  var markwriterQuickLookRender: (html: string, markdown?: string | null) => Promise<string>
+  var markwriterQuickLookSourceRTF: (source: string, language: string) => string | null
+}
 globalThis.markwriterQuickLookRender = quickLookRender
+globalThis.markwriterQuickLookSourceRTF = quickLookSourceRTF

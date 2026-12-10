@@ -12,6 +12,42 @@ describe('Quick Look static enrichment', () => {
     expect(parsed.querySelector('code span')).not.toBeNull()
     expect(parsed.querySelector('script')).toBeNull()
   })
+  it('colors a minified standalone stylesheet through its middle and final rules, with no live import', async () => {
+    const group = Array.from({ length: 810 }, (_, index) => `.synthetic-${index}{padding:12px;color:#c43259}`).join('')
+    const source = '@import "https://example.test/synthetic.css";/* start */.start{height:10px}' +
+      group + '/* middle */.middle{height:20px}' + group + '/* finish */.finish{height:30px}\n'
+    expect(source.length).toBeGreaterThan(64 * 1024)
+    expect(source.length).toBeLessThan(70 * 1024)
+    const parsed = new DOMParser().parseFromString(await quickLookRender(doc(`<pre data-language="css">${source}</pre>`)), 'text/html')
+    expect(parsed.querySelector('pre')?.textContent).toBe(source)
+    expect(Array.from(parsed.querySelectorAll('.hljs-selector-class'), node => node.textContent)).toEqual(
+      expect.arrayContaining(['.start', '.middle', '.finish']))
+    expect(Array.from(parsed.querySelectorAll('.hljs-number'), node => node.textContent)).toEqual(
+      expect.arrayContaining(['10px', '20px', '30px']))
+    expect(parsed.querySelector('.hljs-string')?.textContent).toBe('"https://example.test/synthetic.css"')
+    expect(parsed.querySelector('style')?.textContent).not.toContain('@import')
+    expect(parsed.querySelector('link, script, iframe')).toBeNull()
+  })
+  it('preserves leading blank lines, indentation, CRLF and trailing whitespace in standalone HTML', async () => {
+    const source = '\r\n\t/* keep spaces */  \r\n\r\n.sample{height:10px} \t \r\n'
+    // This is the Swift renderer's HTML encoding for original CR and an initial blank line.
+    const native = doc('<pre data-language="css"><!---->' + source.replace(/\r/g, '&#13;') + '</pre>')
+    const parsed = new DOMParser().parseFromString(await quickLookRender(native), 'text/html')
+    expect(parsed.querySelector('pre')?.textContent).toBe(source)
+    expect(parsed.querySelector('.hljs-selector-class')?.textContent).toBe('.sample')
+  })
+  it('reports the standalone CSS byte and token bounds with all original text', async () => {
+    const fixtures = [
+      { source: '/*' + 'a'.repeat(128 * 1024 - 3) + '*/', reason: 'source size limit' },
+      { source: '.x{color:#abc}'.repeat(9_000), reason: 'token limit' },
+    ]
+    for (const { source, reason } of fixtures) {
+      const parsed = new DOMParser().parseFromString(await quickLookRender(doc(`<pre data-language="css">${source}</pre>`)), 'text/html')
+      expect(parsed.querySelector('pre')?.textContent).toBe(source)
+      expect(parsed.querySelector('pre span')).toBeNull()
+      expect(parsed.querySelector('p.notice')?.textContent).toContain(reason)
+    }
+  })
   it('leaves unsafe mermaid directives as inert text', async () => {
     const source = '%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\nA--&gt;B'
     const parsed = new DOMParser().parseFromString(await quickLookRender(doc(`<pre><code data-language="mermaid">${source}</code></pre>`)), 'text/html')
