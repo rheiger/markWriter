@@ -12,6 +12,7 @@ private struct Fixture: Decodable {
     let digest: String
     let tokens: [[String]]
     let fallback: String?
+    let nativeMarkers: [String]?
 }
 
 private struct Manifest: Decodable {
@@ -126,6 +127,36 @@ private func pdfEvidence(_ bytes: Data, fixture: Fixture, output: URL) -> [Strin
     return ["bytes": bytes.count, "pages": document.pageCount, "tokenLocations": locations]
 }
 
+@MainActor
+private func textViewEvidence(_ richText: Data, source: Data, tokens: [[String]]) throws -> [String: Any] {
+    let rendered = try NSAttributedString(data: richText, options: [
+        .documentType: NSAttributedString.DocumentType.rtf,
+    ], documentAttributes: nil)
+    let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 540, height: 700))
+    view.textStorage?.setAttributedString(rendered)
+    view.setSelectedRange(NSRange(location: 0, length: rendered.length))
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.markwriter.finder-color-probe." + UUID().uuidString))
+    defer { pasteboard.releaseGlobally() }
+    let copied = view.writeSelection(to: pasteboard, types: view.writablePasteboardTypes)
+    let selection = pasteboard.string(forType: .string).map { Data($0.utf8) }
+    var colors: [String: [[Int]]] = [:]
+    for token in tokens.map({ $0[1] }) {
+        let text = rendered.string as NSString
+        var next = 0
+        while next < text.length {
+            let hit = text.range(of: token, range: NSRange(location: next, length: text.length - next))
+            guard hit.location != NSNotFound else { break }
+            next = NSMaxRange(hit)
+            if let color = (rendered.attribute(.foregroundColor, at: hit.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB) {
+                colors[token, default: []].append([color.redComponent, color.greenComponent, color.blueComponent]
+                    .map { Int(($0 * 255).rounded()) })
+            }
+        }
+    }
+    return ["exactText": Data(rendered.string.utf8) == source, "exactSelection": copied && selection == source,
+            "bytes": richText.count, "tokenColors": colors]
+}
+
 @main
 private struct Probe {
     @MainActor static func main() async throws {
@@ -152,6 +183,9 @@ private struct Probe {
                 let source = String(data: data, encoding: .utf8)
                 let native = PreviewRenderer.render(data: data, extension: file.pathExtension,
                                                     filename: fixture.filename, lineNumbers: markdown)
+                for marker in fixture.nativeMarkers ?? [] where !native.contains(marker) {
+                    failures.append("\(fixture.filename) native preview lost expected data: \(marker)")
+                }
                 let start = ProcessInfo.processInfo.systemUptime
                 let enriched = await QuickLookWebRenderer.enrich(native, markdown: markdown ? source : nil, scriptURL: script)
                 let elapsedEnrichment = elapsed(start)
@@ -181,6 +215,30 @@ private struct Probe {
                             failures.append("\(fixture.filename) missing the expected fallback")
                         }
                     }
+                }
+                if let source, let language = PreviewRenderer.richSourceLanguage(file.pathExtension, text: source) {
+                    let started = ProcessInfo.processInfo.systemUptime
+                    if let richText = await QuickLookWebRenderer.richSource(data, language: language, scriptURL: script) {
+                        try richText.write(to: prefix.appendingPathExtension("rtf"))
+                        let evidence = try textViewEvidence(richText, source: data, tokens: fixture.tokens)
+                        row["richSource"] = evidence
+                        if evidence["exactText"] as? Bool != true || evidence["exactSelection"] as? Bool != true {
+                            failures.append("\(fixture.filename) TextKit lost original text or selection")
+                        }
+                        let tokenColors = evidence["tokenColors"] as? [String: [[Int]]] ?? [:]
+                        let light = row["light"] as? [String: Any] ?? [:]
+                        for wanted in light["tokens"] as? [[String: Any]] ?? [] {
+                            let token = wanted["value"] as? String ?? ""
+                            let rgb = (wanted["color"] as? String ?? "")
+                                .components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init)
+                            if !((tokenColors[token] ?? []).contains(rgb)) {
+                                failures.append("\(fixture.filename) RTF lost the WebKit token color: \(token)")
+                            }
+                        }
+                    } else if fixture.fallback == nil {
+                        failures.append("\(fixture.filename) missing rich source reply")
+                    }
+                    row["richSourceMilliseconds"] = elapsed(started)
                 }
                 let pdfStart = ProcessInfo.processInfo.systemUptime
                 do {

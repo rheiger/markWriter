@@ -245,13 +245,29 @@ for (ext, filename, content) in [("lock", "other.lock", validJSONB), ("lock", "f
     check(!page.contains("data-language="), "\(filename) has no speculative language")
 }
 
+let plistType = [UTType.propertyList.identifier]
+check(FinderFileRoute.accepts(.propertyList, filename: "fixture.PLIST", declarations: plistType),
+      "generic metadata is eligible for the exact .plist suffix")
+check(!FinderFileRoute.accepts(.propertyList, filename: "fixture.other", declarations: plistType) &&
+      !FinderFileRoute.accepts(.binaryPropertyList, filename: "fixture.other", declarations: plistType),
+      "generic registration does not extend dispatch to other suffixes")
 let plistXML = "<?xml version=\"1.0\"?><!DOCTYPE plist SYSTEM \"https://example.test/untrusted.dtd\"><plist version=\"1.0\"><string>Grüße &amp; 日本語</string></plist>"
 let plistPage = PreviewRenderer.render(data: Data(plistXML.utf8), extension: "plist")
 check(plistPage.contains("data-language=\"xml\"") && plistPage.contains("&lt;!DOCTYPE plist") &&
       plistPage.contains("Grüße &amp;amp; 日本語") && !plistPage.contains("<!DOCTYPE plist"), "XML plist remains inert escaped source")
-let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": "secret"], format: .binary, options: 0)
+let binaryPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": "Grüße & 日本語"], format: .binary, options: 0)
 let binaryPlistPage = PreviewRenderer.render(data: binaryPlist, extension: "plist")
-check(binaryPlistPage.contains("Binary property lists") && !binaryPlistPage.contains("secret"), "binary plist reports an explicit unsupported variant")
+check(binaryPlistPage.contains("Decoded binary property list") && binaryPlistPage.contains("data-language=\"xml\"") &&
+      binaryPlistPage.contains("Grüße &amp;amp; 日本語"), "binary plist displays the decoded key/value data as inert XML")
+let oversizedPlist = try PropertyListSerialization.data(fromPropertyList: ["sample": Data(repeating: 65, count: 129 * 1024)], format: .binary, options: 0)
+let deepPlist = (0..<35).reduce("bottom" as Any) { value, _ in [value] }
+let deepPlistData = try PropertyListSerialization.data(fromPropertyList: deepPlist, format: .binary, options: 0)
+let arrayPlist = try PropertyListSerialization.data(fromPropertyList:
+        [String](repeating: String(repeating: "&", count: 1000), count: 500), format: .binary, options: 0)
+for failed in [oversizedPlist, deepPlistData, arrayPlist, binaryPlist.dropLast()] {
+    check(PreviewRenderer.render(data: failed, extension: "plist").contains("Binary property list could not be displayed within the preview limits."),
+          "binary plist input size, object nesting, expansion and malformed trailers are bounded")
+}
 print("Additional source format dispatch tests passed")
 
 // Feed the fallback renderer the exact inputs used by the package type probe

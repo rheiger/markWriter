@@ -52,7 +52,7 @@ const fixtures = [
     [['.hljs-keyword', 'struct'], ['.hljs-string', '"MARKWRITER_SWIFT"'], ['.hljs-number', '42']]],
   ['xml.plist', 'xml', 'com.apple.property-list', textRecord.text,
     [['.hljs-name', 'plist'], ['.hljs-name', 'key'], ['.hljs-string', '"1.0"']]],
-  ['binary.plist', null, 'com.apple.property-list', Buffer.from(binaryRecord.hex, 'hex'), []],
+  ['binary.plist', null, 'com.apple.property-list', Buffer.from(binaryRecord.hex, 'hex'), [], undefined, ['Decoded binary property list', '&lt;key&gt;key&lt;/key&gt;', '&lt;string&gt;value&lt;/string&gt;']],
   ['formatted.css', 'css', 'public.css',
     '/* FORMATTED CONTROL */\n.fixture {\n  padding: 12px;\n  color: #c43259;\n}\n',
     [['.hljs-comment', '/* FORMATTED CONTROL */'], ['.hljs-selector-class', '.fixture'], ['.hljs-number', '12px']]],
@@ -85,10 +85,10 @@ const bounds = [
 const folder = async (name, inputs) => {
   await mkdir(join(output, name))
   const rows = []
-  for (const [filename, language, expectedUTType, source, tokens, fallback] of inputs) {
+  for (const [filename, language, expectedUTType, source, tokens, fallback, nativeMarkers] of inputs) {
     const bytes = Buffer.from(source)
     await writeFile(join(output, name, filename), bytes)
-    rows.push({ filename, language, expectedUTType, digest: sha256(bytes), bytes: bytes.length, tokens, fallback })
+    rows.push({ filename, language, expectedUTType, digest: sha256(bytes), bytes: bytes.length, tokens, fallback, nativeMarkers })
   }
   return rows
 }

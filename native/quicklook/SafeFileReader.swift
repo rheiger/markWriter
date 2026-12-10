@@ -8,6 +8,11 @@ enum FinderFileRoute {
     static func accepts(_ type: UTType?, filename: String, declarations: [String]) -> Bool {
         guard let type else { return false }
         if type == .data { return exactNames.contains(filename) }
+        // The generic plist declaration also matches metadata for binary
+        // and ASCII plists. Keep other suffixes with their providers, except
+        // the XML subtype that is already covered by the XML declaration.
+        if type.conforms(to: .propertyList), type != .xmlPropertyList,
+           (filename as NSString).pathExtension.lowercased() != "plist" { return false }
         // public.data is present solely to receive extensionless names. Its many
         // subtypes are eligible only through a separately supported declaration.
         return declarations.lazy.filter { $0 != UTType.data.identifier }.contains {

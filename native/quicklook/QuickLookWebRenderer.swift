@@ -6,9 +6,13 @@ import os
 // the resulting static document. The fallback is built before WebKit is started.
 @MainActor
 final class QuickLookWebRenderer: NSObject, WKNavigationDelegate {
+    private enum Content: Hashable {
+        case html(Data, markdown: Data?)
+        case richSource(Data, language: String)
+    }
+
     private struct Input: Hashable {
-        let html: Data
-        let markdown: Data?
+        let content: Content
         let scriptURL: URL
     }
 
@@ -22,27 +26,45 @@ final class QuickLookWebRenderer: NSObject, WKNavigationDelegate {
     private var ruleDirectory: URL?
     private let requestID = UUID().uuidString
     private let startedAt = ProcessInfo.processInfo.systemUptime
-    private let html: String
-    private let markdown: String?
+    private let content: Content
 
-    private init(html: String, markdown: String?) {
-        self.html = html
-        self.markdown = markdown
+    private init(content: Content) {
+        self.content = content
     }
 
-    static func enrich(_ html: String, markdown: String? = nil, scriptURL: URL? = Bundle(for: QuickLookWebRenderer.self).url(forResource: "quicklook-render", withExtension: "js")) async -> String? {
+    private static var bundledScript: URL? {
+        Bundle(for: QuickLookWebRenderer.self).url(forResource: "quicklook-render", withExtension: "js")
+    }
+
+    static func enrich(_ html: String, markdown: String? = nil, scriptURL: URL? = nil) async -> String? {
         guard html.utf8.count <= 1_500_000 else { log.notice("Fallback: document exceeds enrichment limit"); return nil }
         guard markdown != nil || html.contains("data-language=") else { return nil }
-        guard let scriptURL else { log.error("Fallback: renderer resource unavailable"); return nil }
-        // Finder's preview pane and Space can ask for the same preview concurrently.
-        let input = Input(html: Data(html.utf8), markdown: markdown.map { Data($0.utf8) }, scriptURL: scriptURL)
+        return await render(.html(Data(html.utf8), markdown: markdown.map { Data($0.utf8) }), scriptURL: scriptURL)
+    }
+
+    static func richSource(_ source: Data, language: String, scriptURL: URL? = nil) async -> Data? {
+        guard !source.isEmpty, source.count <= 128 * 1024,
+              !source.contains(where: { $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 }) else { return nil }
+        guard let result = await render(.richSource(source, language: language), scriptURL: scriptURL),
+              result.hasPrefix("{\\rtf1") else { return nil }
+        return Data(result.utf8)
+    }
+
+    private static func render(_ content: Content, scriptURL: URL?) async -> String? {
+        guard let scriptURL = scriptURL ?? bundledScript else {
+            log.error("Fallback: renderer resource unavailable")
+            return nil
+        }
+        // Two Finder surfaces may ask for the same preview concurrently. Key on
+        // bytes so canonically equivalent Unicode spellings remain distinct.
+        let input = Input(content: content, scriptURL: scriptURL)
         if let task = active[input] { return await task.value }
         guard active.count < 2 else { log.notice("Fallback: renderer busy"); return nil }
         guard let script = try? String(contentsOf: scriptURL, encoding: .utf8), script.utf8.count <= 12_000_000 else {
             log.error("Fallback: renderer resource unavailable or oversized"); return nil
         }
         let task = Task {
-            await QuickLookWebRenderer(html: html, markdown: markdown).run(script)
+            await QuickLookWebRenderer(content: content).run(script)
         }
         active[input] = task
         defer { active.removeValue(forKey: input) }
@@ -125,8 +147,22 @@ final class QuickLookWebRenderer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        webView.callAsyncJavaScript("return await globalThis.markwriterQuickLookRender(html, markdown)",
-                                     arguments: ["html": html, "markdown": markdown as Any? ?? NSNull()], in: nil, in: .defaultClient) { [weak self] result in
+        let call: String
+        let arguments: [String: Any]
+        switch content {
+        case let .html(html, markdown):
+            call = "return await globalThis.markwriterQuickLookRender(html, markdown)"
+            arguments = ["html": String(decoding: html, as: UTF8.self),
+                         "markdown": markdown.map { String(decoding: $0, as: UTF8.self) } as Any? ?? NSNull()]
+        case let .richSource(source, language):
+            call = "return globalThis.markwriterQuickLookSourceRTF(source, language)"
+            arguments = ["source": String(decoding: source, as: UTF8.self), "language": language]
+        }
+        webView.callAsyncJavaScript(call, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
+            if case let .success(value) = result, value is NSNull {
+                self?.finish(nil)
+                return
+            }
             guard case let .success(value) = result, let page = value as? String,
                   page.utf8.count <= 4_500_000 else {
                 Self.log.error("Fallback: renderer script failed or exceeded output limit"); self?.finish(nil); return

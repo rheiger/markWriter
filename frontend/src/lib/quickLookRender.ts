@@ -1,3 +1,4 @@
+import { quickLookSourceRTF } from './quickLookSourceRTF'
 import mermaid from 'mermaid'
 import { instance } from '@viz-js/viz'
 import { validateDot, sanitizeDotSvg, checkedDotErrors } from './dotSafety'
@@ -250,5 +251,9 @@ export async function quickLookRender(html: string, markdown?: string | null): P
   return result
 }
 
-declare global { var markwriterQuickLookRender: (html: string, markdown?: string | null) => Promise<string> }
+declare global {
+  var markwriterQuickLookRender: (html: string, markdown?: string | null) => Promise<string>
+  var markwriterQuickLookSourceRTF: (source: string, language: string) => string | null
+}
 globalThis.markwriterQuickLookRender = quickLookRender
+globalThis.markwriterQuickLookSourceRTF = quickLookSourceRTF
