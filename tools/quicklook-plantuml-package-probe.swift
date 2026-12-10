@@ -123,6 +123,14 @@ struct QuickLookPlantUmlPackageProbe {
                 guard let document = PDFDocument(data: pdf), let source = fixture.sources.first else {
                     throw failure("Missing fallback document or source")
                 }
+                guard document.pageCount == 1, let page = document.page(at: 0) else {
+                    throw failure("Expected one numbered PDF fallback page")
+                }
+                // The qualified macOS 26/27 fixture is 651 pt high. An extra
+                // seam changes Finder's fit-to-window scale and its copy order.
+                let pageHeight = page.bounds(for: .mediaBox).height
+                try require(abs(pageHeight - 651) <= 2, "Unexpected numbered fallback page height: " + String(describing: pageHeight))
+                result["numberedPDFPageHeight"] = pageHeight
                 let view = PDFView()
                 view.document = document
                 view.selectAll(nil)
