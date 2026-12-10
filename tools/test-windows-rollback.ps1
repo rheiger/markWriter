@@ -276,7 +276,8 @@ function Invoke-HistoricalExplorer($PreviewHash) {
         if ($LASTEXITCODE) { throw 'Could not start historical Explorer dispatch tracing.' }
         try {
             try {
-                Register-CimIndicationEvent -Namespace root/cimv2 -SourceIdentifier $subscription -OperationTimeoutSec 10 `
+                # Keep the subscription active through idle time in the fixture. The finally block unregisters it.
+                Register-CimIndicationEvent -Namespace root/cimv2 -SourceIdentifier $subscription `
                     -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'markwriter.exe'" | Out-Null
                 $identitySubscription = $true
             } catch { Write-Warning "Native process-start identity subscription unavailable: $($_.Exception.GetType().Name)." }
