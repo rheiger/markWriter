@@ -14,7 +14,7 @@ struct FinderGutterPackageProbe {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let args = CommandLine.arguments
-        try require(args.count == 3, "expected packaged script and shared fixture directory")
+        try require(args.count == 5, "expected packaged script, shared fixtures, layout fixtures and sample README")
         let script = URL(fileURLWithPath: args[1])
         let fixtures = URL(fileURLWithPath: args[2])
         func render(_ source: String, numbered: Bool = true) async throws -> String {
@@ -27,9 +27,68 @@ struct FinderGutterPackageProbe {
         let source = try String(contentsOf: fixtures.appendingPathComponent("editor-gutters.md"), encoding: .utf8)
         let technical = try String(contentsOf: fixtures.appendingPathComponent("technical-writing.md"), encoding: .utf8)
         let page = try await render(technical)
-        try require(page.components(separatedBy: "<math ").count - 1 == 4 && page.contains("Equation is wider"),
-                    "four offline MathML blocks and a readable wide equation")
+        try require(page.components(separatedBy: "data-ql-equation-source").count - 1 == 5 &&
+                    page.contains("∑") && !page.contains("Equation is wider"),
+                    "all five equations, including the typeset long sum")
+        let technicalPDF = try await FinderPDF().render(page)
+        let technicalText = PDFDocument(data: technicalPDF)?.string ?? ""
+        try require(technicalText.contains("∑") && !technicalText.contains("Equation is wider"),
+                    "long sum fits the narrower PDF in notation")
         try require(page.contains("Mermaid diagram") && page.contains("DOT diagram"), "both technical-writing diagrams")
+
+        let sum = technicalText.components(separatedBy: "∑").last?.components(separatedBy: "Ordinary dollars").first ?? ""
+        try require(sum.components(separatedBy: "𝑥𝑖").count - 1 == 140 && sum.filter({ $0 == "+" }).count == 139,
+                    "every term and addition remains selectable in the PDF")
+
+        let layoutFixtures = URL(fileURLWithPath: args[3])
+        func fixturePDF(_ name: String, numbered: Bool) async throws -> PDFDocument {
+            let input = try String(contentsOf: layoutFixtures.appendingPathComponent(name + ".md"), encoding: .utf8)
+            let data = try await FinderPDF().render(try await render(input, numbered: numbered))
+            guard let pdf = PDFDocument(data: data) else { throw Mismatch(expectation: "readable " + name) }
+            return pdf
+        }
+        let readme = try String(contentsOfFile: args[4], encoding: .utf8)
+        let controlRows = readme.components(separatedBy: "| Control |").count - 1
+        try require(controlRows > 0, "the archive README includes inventory controls")
+        for numbered in [true, false] {
+            let inventory = try await FinderPDF().render(try await render(readme, numbered: numbered))
+            let roles = PDFDocument(data: inventory)?.findString("Control", withOptions: []) ?? []
+            try require(roles.count >= controlRows && roles.allSatisfy {
+                guard let page = $0.pages.first else { return false }
+                let bounds = $0.bounds(for: page)
+                return bounds.width > bounds.height
+            }, "short inventory roles fit on one physical line in the released README")
+
+            let table = try await fixturePDF("worksheets", numbered: numbered)
+            let first = table.page(at: 0)!
+            let heads = ["Worksheet", "Pages", "Source"].compactMap {
+                table.findString($0, withOptions: []).first(where: { $0.bounds(for: first).width > 0 })?.bounds(for: first).midX
+            }
+            try require(heads.count == 3 && heads[1] - heads[0] > 2 * (heads[2] - heads[1]),
+                        "wide labels and compact count and source columns")
+
+            let wide = try await fixturePDF("wide-numeric", numbered: numbered)
+            let wideText = (wide.string ?? "").filter { !$0.isWhitespace }
+            try require(wide.pageCount == 1 && wideText.contains("RowIdentifierWithNoNaturalBreakAcrossTheEntirePrintedPage") &&
+                        wideText.contains("9"), "ten columns with a long identifier and compact numeric cells")
+
+            let licensing = try await fixturePDF("licensing", numbered: numbered)
+            func pagesContaining(_ word: String) -> [Int] {
+                licensing.findString(word, withOptions: []).compactMap { $0.pages.first }.map(licensing.index(for:))
+            }
+            try require(licensing.pageCount > 1 && pagesContaining("Library").count == 2 &&
+                        pagesContaining("Library") == pagesContaining("operator."),
+                        "ordinary rows stay on a single page")
+
+            let tall = try await fixturePDF("tall-row", numbered: numbered)
+            let text = tall.string ?? ""
+            let pattern = try NSRegularExpression(pattern: "Log[0-9]{3}")
+            let labels = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).map {
+                (text as NSString).substring(with: $0.range)
+            }
+            try require(tall.pageCount > 1 && labels == (1...300).map { String(format: "Log%03d", $0) },
+                        "all 300 oversized-row entries remain selectable in order")
+        }
 
         // Fits the 800-point HTML reply but crosses the actual numbered PDF content width.
         let mediumFormula = #"\text{"# + String(repeating: "m", count: 44) + "}"
@@ -85,7 +144,7 @@ struct FinderGutterPackageProbe {
         try require(geometry as? Bool == true, "same-row suppression and newly wrapped continuation")
         let hash = SHA256.hash(data: try Data(contentsOf: script)).map { String(format: "%02x", $0) }.joined()
         let receipt: [String: Any] = ["passed": true, "rendererSha256": hash, "numberedPDFPages": on, "unnumberedPDFPages": off,
-                                      "technicalWritingMath": 4, "technicalWritingWideFallback": 1, "softWrapGeometry": true]
+                                      "technicalWritingMath": 5, "technicalWritingWideFallback": 0, "softWrapGeometry": true]
         print(String(decoding: try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), as: UTF8.self))
     }
 }

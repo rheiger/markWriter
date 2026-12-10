@@ -82,14 +82,16 @@ test "$actual_entitlements" = "$(plutil -p native/quicklook/Preview.entitlements
 # before registration. This is direct WebKit evidence, separate from Finder.
 quicklook_script="$package_extension/Contents/Resources/quicklook-render.js"
 printf '%s\n' "$(shasum -a 256 "$quicklook_script")" >package-acceptance-results/quicklook-plantuml-script.sha256
-xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderBinaryPlist,QuickLookWebRenderer}.swift \
+xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderBinaryPlist,FinderPDF,QuickLookWebRenderer}.swift \
   tools/quicklook-plantuml-package-probe.swift -o "$package_work/quicklook-plantuml-probe"
 "$package_work/quicklook-plantuml-probe" "$quicklook_script" native/quicklook/tests/fixtures/components \
   >package-acceptance-results/quicklook-plantuml-package.json
 
 xcrun swiftc native/quicklook/{PreviewRenderer,SimpleXMLFormatter,JSONFormatter,FinderBinaryPlist,FinderPDF,QuickLookWebRenderer}.swift \
   tools/quicklook-gutter-package-probe.swift -o "$package_work/quicklook-gutter-probe"
-"$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" >package-acceptance-results/quicklook-gutters.json
+sample_archive=$(node tools/build-samples.mjs "$package_work/samples")
+unzip -p "$sample_archive" README.md > "$package_work/sample-readme.md"
+"$package_work/quicklook-gutter-probe" "$quicklook_script" "$registration_fixtures" native/quicklook/tests/fixtures/layout "$package_work/sample-readme.md" >package-acceptance-results/quicklook-gutters.json
 
 package_icon=$(plutil -extract CFBundleIconFile raw "$package_app/Contents/Info.plist")
 test "$package_icon" = icon.icns

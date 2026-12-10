@@ -24,12 +24,40 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 // The static HTML fallback is 800 points wide. FinderPDF also measures at the
 // actual location in its narrower page, including gutter, list and table insets.
 const FINDER_REPLY_WIDTH = 800
+// Let WebKit wrap between additive terms. Subscripts, fractions, limits and
+// nested rows stay in a single native MathML tree. Restrict splitting to
+// unambiguous top-level sums without explicit delimiters.
+function finderEquation(formula: Element): Element {
+  const row = formula.querySelector(':scope > semantics > mrow')
+  if (!row) return formula
+  const terms = [...row.children]
+  if (terms.some(el => el.localName === 'mo' && !['+', '−', '='].includes(el.textContent ?? ''))) return formula
+  const lines = document.createElement('div')
+  lines.className = 'ql-equation-terms'
+  let group: Element | undefined
+  for (const [index, term] of terms.entries()) {
+    if (!group || index > 0 && term.localName === 'mo' && ['+', '−'].includes(term.textContent ?? '') &&
+        terms[index - 1].localName !== 'mo' && index + 1 < terms.length) {
+      const part = formula.cloneNode(false) as Element
+      group = document.createElementNS(formula.namespaceURI, 'mrow')
+      part.append(group)
+      lines.append(part)
+    }
+    group.append(term.cloneNode(true))
+  }
+  return lines.children.length > 1 ? lines : formula
+}
+
+const equationCss = '.ql-equation-terms{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:.25em .28em;margin:.5em 0}.ql-equation-terms>math{flex:none;margin:0}'
 function fitsFinderPreview(formula: Element) {
   const measure = document.createElement('div')
   measure.style.cssText = 'position:absolute;visibility:hidden;width:max-content;font-size:16px'
   measure.append(formula)
   document.body.append(measure)
-  try { return measure.getBoundingClientRect().width <= FINDER_REPLY_WIDTH }
+  try {
+    const boxes = formula.matches('.ql-equation-terms') ? [...formula.children] : [measure]
+    return boxes.every(box => box.getBoundingClientRect().width <= FINDER_REPLY_WIDTH)
+  }
   finally { measure.remove() }
 }
 
@@ -153,7 +181,10 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
         if (!formula) continue
         formula.setAttribute('display', 'block')
-        if (!fitsFinderPreview(formula)) {
+        const wrapped = finderEquation(formula)
+        const fullWidthFits = fitsFinderPreview(formula)
+        const equation = fullWidthFits ? formula : wrapped
+        if (!fullWidthFits && (wrapped === formula || !fitsFinderPreview(wrapped))) {
           notice.textContent = 'Equation is wider than the Finder preview. Showing the original equation.'
           pre.before(notice)
           continue
@@ -165,9 +196,12 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         const block = pre.cloneNode(true) as HTMLElement
         addFinderCodeLines(block, 'block')
         original.content.append(block)
-        const delta = encoder.encode(formula.outerHTML + original.outerHTML).length - encoder.encode(pre.outerHTML).length
+        // Keep short equations as a single MathML tree. If the PDF is
+        // narrower, it can use the same wrapping as the static HTML reply.
+        if (equation === formula && wrapped !== formula) original.content.append(wrapped)
+        const delta = encoder.encode(equation.outerHTML + original.outerHTML).length - encoder.encode(pre.outerHTML).length
         if (outputBytes + delta > contentLimit) continue
-        pre.replaceWith(formula, original)
+        pre.replaceWith(equation, original)
         outputBytes += delta
       } catch { pre.before(notice) }
     } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
@@ -244,7 +278,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
       if (/^on/i.test(attribute.name) || /^(?:href|src|srcset|action|formaction)$/i.test(attribute.name) && !(node.localName === 'img' && attribute.name === 'src' && attribute.value.startsWith('data:image/png;base64,'))) node.removeAttribute(attribute.name)
     }
   }
-  const style = parsed.createElement('style'); style.textContent = tokenCss; parsed.head.append(style)
+  const style = parsed.createElement('style'); style.textContent = tokenCss + equationCss; parsed.head.append(style)
   const serialized = parsed.documentElement.outerHTML
   const result = '<!doctype html>' + (standalone ? serialized.replace(/\r/g, '&#13;') : serialized)
   if (new TextEncoder().encode(result).length > MAX_OUTPUT_BYTES) throw new Error('Quick Look output limit exceeded')

@@ -2,6 +2,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import PDFKit
 
 @objc(PreviewProvider)
 final class PreviewProvider: NSObject {}
@@ -114,6 +115,30 @@ struct QuickLookPlantUmlPackageProbe {
                 result["dependencies"] = dependencies.map(\.receipt)
                 result["geometryRasterMatchedPackagedOutput"] = true
             }
+            if fixture.name == "fallback" {
+                // Match the installed Finder gate's numbered layout. PDFKit's actual
+                // selection must preserve the undeclared-endpoint block across runs.
+                let numbered = try await render(fixture, script: script, lineNumbers: true)
+                let pdf = try await FinderPDF().render(numbered)
+                guard let document = PDFDocument(data: pdf), let source = fixture.sources.first else {
+                    throw failure("Missing fallback document or source")
+                }
+                guard document.pageCount == 1, let page = document.page(at: 0) else {
+                    throw failure("Expected one numbered PDF fallback page")
+                }
+                // The qualified macOS 26/27 fixture is 651 pt high. An extra
+                // seam changes Finder's fit-to-window scale and its copy order.
+                let pageHeight = page.bounds(for: .mediaBox).height
+                try require(abs(pageHeight - 651) <= 2, "Unexpected numbered fallback page height: " + String(describing: pageHeight))
+                result["numberedPDFPageHeight"] = pageHeight
+                let view = PDFView()
+                view.document = document
+                view.selectAll(nil)
+                let selected = view.currentSelection?.string ?? ""
+                try require(("\n" + selected + "\n").contains("\n" + source),
+                            "Native PDFKit selection changed the first fallback block: " + selected)
+                result["numberedPDFSelectionSha256"] = SHA256.hash(data: Data(selected.utf8)).map { String(format: "%02x", $0) }.joined()
+            }
             if fixture.name == "mixed" {
                 result["sharedDiagramSlots"] = 4
                 result["fifthSourceRendersAlone"] = true
@@ -134,9 +159,9 @@ struct QuickLookPlantUmlPackageProbe {
         print(String(decoding: json, as: UTF8.self))
     }
 
-    @MainActor private static func render(_ fixture: Fixture, script: URL) async throws -> String {
+    @MainActor private static func render(_ fixture: Fixture, script: URL, lineNumbers: Bool = false) async throws -> String {
         let bytes = Data(fixture.markdown.utf8)
-        let fallback = PreviewRenderer.render(data: bytes, extension: "md", filename: fixture.name + ".md")
+        let fallback = PreviewRenderer.render(data: bytes, extension: "md", filename: fixture.name + ".md", lineNumbers: lineNumbers)
         guard let enriched = await QuickLookWebRenderer.enrich(fallback, markdown: fixture.markdown, scriptURL: script) else {
             throw failure("\(fixture.name): script did not complete native enrichment")
         }

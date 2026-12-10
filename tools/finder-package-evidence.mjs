@@ -19,7 +19,7 @@ function staticText(element) {
   return element.AXValue || element.AXTitle || ''
 }
 
-function verifyPdf(pages, source, fences, expectedImageCount, ocr) {
+function verifyPdf(pages, source, fences, expectedImageCount, ocr, selectedPDFText) {
   const text = pages.flatMap(page => [...walk(page)]
     .filter(element => element.AXRole === 'AXStaticText').map(staticText))
   const captions = text.filter(value => value.trim() === 'PlantUML diagram')
@@ -35,7 +35,8 @@ function verifyPdf(pages, source, fences, expectedImageCount, ocr) {
       assert.ok(graphic.includes(label), 'Missing rendered component in Finder screenshot: ' + label)
     }
   }
-  const blocks = [...text.join('\n').matchAll(/^@startuml\n[\s\S]*?^@enduml$/gm)].map(match => match[0])
+  assert.ok(typeof selectedPDFText === 'string' && selectedPDFText.length, 'Actual Finder PDF selection is required')
+  const blocks = [...selectedPDFText.replace(/\r\n?|\f/g, '\n').matchAll(/^@startuml\n[\s\S]*?^@enduml$/gm)].map(match => match[0])
   // PDFKit inserts additional line breaks when a source line wraps, even inside a URL.
   // Reassemble each original line. A missing original line break must still fail.
   assert.equal(blocks.length, fences.length, 'Complete selectable PlantUML fence count')
@@ -53,10 +54,10 @@ function verifyPdf(pages, source, fences, expectedImageCount, ocr) {
     return lines.join('\n')
   })
   return { format: 'pdf', pages: pages.length, diagramCaptions: captions, visibleFallbackCount: blocks.length - expectedImageCount,
-    selectableTextSha256: reconstructed.map(sha256) }
+    selectionSHA256: sha256(selectedPDFText), selectableTextSha256: reconstructed.map(sha256) }
 }
 
-export function verifyPlantUmlFinder(tree, filename, source, expectedImageCount, expectedFallbackCount, ocr = '') {
+export function verifyPlantUmlFinder(tree, filename, source, expectedImageCount, expectedFallbackCount, ocr = '', selectedPDFText) {
   assert.equal(tree.AXRole, 'AXWindow', 'Finder Quick Look accessibility window')
   const caption = tree.children?.filter(element => element.AXRole === 'AXStaticText' && staticText(element) === filename)
   assert.equal(caption?.length, 1, 'Finder Quick Look caption identifies the selected fixture')
@@ -67,7 +68,7 @@ export function verifyPlantUmlFinder(tree, filename, source, expectedImageCount,
     assert.equal(containers.length, 1, 'One PDF document in the Finder window')
     const pages = [...walk(containers[0])].filter(element => element.AXRole === 'AXPage')
     assert.ok(pages.length, 'Finder exposes native PDF pages')
-    return verifyPdf(pages, source, fences, expectedImageCount, ocr)
+    return verifyPdf(pages, source, fences, expectedImageCount, ocr, selectedPDFText)
   }
   const webAreas = [...walk(tree)].filter(element => element.AXRole === 'AXWebArea')
   assert.equal(webAreas.length, 1, 'One Finder Quick Look web preview')
@@ -131,9 +132,10 @@ function writeCase(results, suite, name, fixture, executable, failureReason = ''
       scope: 'Scheduled desktop observation after the renderer deadline',
     }
     if (suite === 'plantuml') {
-      const { tree } = JSON.parse(readFileSync(artifact('-accessibility.json'), 'utf8'))
+      const { tree, selectedPDFText, pdfSelectionError } = JSON.parse(readFileSync(artifact('-accessibility.json'), 'utf8'))
+      assert.ok(!pdfSelectionError, 'Finder PDF copy failed: ' + pdfSelectionError)
       const rejected = name === 'fallback'
-      receipt.accessibility = verifyPlantUmlFinder(tree, name + '.md', source.toString('utf8'), rejected ? 0 : 1, rejected ? 3 : 0, readFileSync(artifact('-ocr.txt'), 'utf8'))
+      receipt.accessibility = verifyPlantUmlFinder(tree, name + '.md', source.toString('utf8'), rejected ? 0 : 1, rejected ? 3 : 0, readFileSync(artifact('-ocr.txt'), 'utf8'), selectedPDFText)
       receipt.assertions.push('Verified the selected Finder fixture and the expected rendered diagram count')
       if (rejected) receipt.assertions.push('The selected Finder document exposes the complete source of all three rejected fences')
     } else {
