@@ -71,7 +71,7 @@ jobs:
         run: |
           source tools/ubuntu-ci-apt.sh
           prepare_ubuntu_apt
-          ubuntu_apt install --no-install-recommends -y \
+          ubuntu_apt_install --no-install-recommends -y \
             cmake g++ dpkg-dev extra-cmake-modules qt6-base-dev libkf6coreaddons-dev libkf6kio-dev \
             dolphin kio-extras xdotool imagemagick python3-opencv xvfb xauth dbus-x11
       - name: Build and test the Dolphin thumbnail provider
@@ -188,7 +188,7 @@ jobs:
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           source tools/ubuntu-ci-apt.sh
           prepare_ubuntu_apt
-          ubuntu_apt install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils
+          ubuntu_apt_install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils
       - name: Compare public and candidate DEBs on Debian 13 GNOME
         shell: bash
         run: |
@@ -218,7 +218,7 @@ jobs:
         run: |
           source tools/ubuntu-ci-apt.sh
           prepare_ubuntu_apt
-          ubuntu_apt install --no-install-recommends -y gnome-sushi nautilus xvfb xauth xdotool dbus-x11 at-spi2-core python3-pyatspi zip unzip imagemagick
+          ubuntu_apt_install --no-install-recommends -y gnome-sushi nautilus xvfb xauth xdotool dbus-x11 at-spi2-core python3-pyatspi zip unzip imagemagick
           dpkg-query -W gnome-sushi
       - name: Test the distro Sushi renderer dispatch
         run: |

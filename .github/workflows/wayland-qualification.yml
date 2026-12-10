@@ -23,7 +23,7 @@ jobs:
         run: |
           source tools/ubuntu-ci-apt.sh
           prepare_ubuntu_apt
-          ubuntu_apt install --no-install-recommends -y gnome-shell nautilus at-spi2-core python3-pyatspi python3-pil gir1.2-gtk-3.0 desktop-file-utils tesseract-ocr mesa-utils
+          ubuntu_apt_install --no-install-recommends -y gnome-shell nautilus at-spi2-core python3-pyatspi python3-pil gir1.2-gtk-3.0 desktop-file-utils tesseract-ocr mesa-utils
       - name: Qualify the exact installed DEB
         env:
           GH_TOKEN: ${{ github.token }}
