@@ -246,7 +246,6 @@ private func verifyFinderPDFDiagram(_ screenshot: URL, viewport: FinderPDFViewpo
                        "windowBounds": xywh(viewport.window), "viewportBounds": xywh(viewport.viewport), "cropPixels": xywh(crop),
                        "windowSha256": supportOSHex(SHA256.hash(data: data)), "viewportSha256": supportOSHex(SHA256.hash(data: png))],
                       to: directory.appendingPathComponent("pdf-viewport.json"))
-    try Data(fixture.markdown.utf8).write(to: directory.appendingPathComponent("pdf-fixture.md"), options: .withoutOverwriting)
     if capture == .guest { try FinderDiagramOCR.verify(components, in: target) }
 }
 
@@ -719,6 +718,7 @@ func runSupportOSFinder(installed: SupportOSInstall, fixtures: URL, evidence: UR
             try Data(fixture.markdown.utf8).write(to: file, options: .withoutOverwriting)
             let caseEvidence = results.appendingPathComponent(fixture.name, isDirectory: true)
             try supportOSLocalDirectory(caseEvidence)
+            try finderFM.copyItem(at: file, to: caseEvidence.appendingPathComponent("fixture.md"))
             do {
                 let report = try await runFinderCase(fixture, file: file, application: application, finder: finder,
                     window: ownedWindow, installed: installed, directory: caseEvidence,
@@ -937,13 +937,13 @@ private func runFinderCase(_ fixture: FinderFixture, file: URL, application: AXU
         "previewFormat": pdf ? "pdf" : "html", "completeFallbackCount": fixture.fallbackCount,
         "visibleFallbackSha256": fallbackHashes,
         "artifacts": [fixture.name + "/selection.json", fixture.name + "/accessibility.json", fixture.name + "/close.json",
-                      fixture.name + "/preview.png", fixture.name + "/renderer.ndjson"],
+                      fixture.name + "/preview.png", fixture.name + "/renderer.ndjson", fixture.name + "/fixture.md"],
     ]
     report[pdf ? "diagramCaptions" : "accessibilityImages"] = fixture.images
     if viewport != nil {
         report["diagramVerification"] = capture == .utm ? "requires-host-accurate" : "verified-in-guest"
         report["artifacts"] = (report["artifacts"] as? [String] ?? []) +
-            ["pdf-viewport.png", "pdf-viewport.json", "pdf-fixture.md"].map { fixture.name + "/" + $0 }
+            ["pdf-viewport.png", "pdf-viewport.json"].map { fixture.name + "/" + $0 }
     }
     if let resume { report["watchdog"] = resume }
     return report

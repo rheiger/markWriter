@@ -38,7 +38,7 @@ struct ViewportTests {
         let ax = scratch.appendingPathComponent("tree.json")
         try JSONSerialization.data(withJSONObject: node("AXWindow","",window,[scroll, nav])).write(to: ax)
         let labels = ["Gateway","Service","Storage"]
-        for (index, main) in [labels, ["Gateway","Servic8","Storage"], ["Service","Storage"], []].enumerated() {
+        for (index, main) in [labels, ["Gateway","Servic8","Storage"], ["Service","Storage"], [], labels, labels].enumerated() {
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1000, pixelsHigh: 700,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                 bytesPerRow: 0, bitsPerPixel: 0)!
@@ -58,19 +58,29 @@ struct ViewportTests {
             let frame = scratch.appendingPathComponent("frame-\(index).png")
             let out = scratch.appendingPathComponent("pane-\(index).png")
             try bitmap.representation(using: .png, properties: [:])!.write(to: frame)
+            let guestWindow = scratch.appendingPathComponent("guest-window-\(index).png")
+            let guestPane = scratch.appendingPathComponent("guest-pane-\(index).png")
+            // Substitutions retain the expected dimensions and image format.
+            // The verifier must compare pixels even when the real original graph passes.
+            let windowInput = index == 4 ? scratch.appendingPathComponent("frame-1.png") : frame
+            let paneInput = index == 5 ? scratch.appendingPathComponent("frame-1.png") : frame
+            try FileManager.default.copyItem(at: windowInput, to: guestWindow)
+            let decoded = NSBitmapImageRep(data: try Data(contentsOf: paneInput))!.cgImage!
+            let expectedPane = decoded.cropping(to: pane)!
+            try NSBitmapImageRep(cgImage: expectedPane).representation(using: .png, properties: [:])!.write(to: guestPane)
             let input = Pipe()
             try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(labels))
             try input.fileHandleForWriting.close()
             let run = Process()
             run.executableURL = replay
-            run.arguments = [frame.path,ax.path,out.path,"0","0","1000","700"]
+            run.arguments = [frame.path,ax.path,out.path,"0","0","1000","700",guestWindow.path,guestPane.path]
             run.standardInput = input
             run.standardOutput = FileHandle.nullDevice
             run.standardError = FileHandle.nullDevice
             try run.run()
             run.waitUntilExit()
             precondition((run.terminationStatus == 0) == (index == 0), "Host visual control \(index) failed")
-            precondition(FileManager.default.fileExists(atPath: out.path))
+            precondition(FileManager.default.fileExists(atPath: out.path) == (index < 4))
         }
     }
 
