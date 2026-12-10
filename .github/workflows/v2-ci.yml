@@ -89,7 +89,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cat native/quicklook/PreviewRenderer.swift native/quicklook/SimpleXMLFormatter.swift \
-            native/quicklook/JSONFormatter.swift native/quicklook/SafeFileReader.swift \
+            native/quicklook/JSONFormatter.swift native/quicklook/FinderBinaryPlist.swift native/quicklook/SafeFileReader.swift \
             native/quicklook/tests/main.swift | xcrun swift -
       - name: Select stable Rust
         run: |

@@ -22,7 +22,7 @@ git -C "$root" rev-parse HEAD > "$output/native-source-commit.txt"
 sw_vers > "$output/system.txt"
 shasum -a 256 "$package" "$extension/Contents/MacOS/QuickLookPrototype" "$script" > "$output/package-sha256.txt"
 src="$root/native/quicklook"
-xcrun swiftc "$src/PreviewRenderer.swift" "$src/SimpleXMLFormatter.swift" "$src/JSONFormatter.swift" \
+xcrun swiftc "$src/PreviewRenderer.swift" "$src/SimpleXMLFormatter.swift" "$src/JSONFormatter.swift" "$src/FinderBinaryPlist.swift" \
   "$src/SafeFileReader.swift" "$src/QuickLookWebRenderer.swift" "$src/FinderPDF.swift" \
   "$root/tools/quicklook-color-package-probe.swift" -o "$work/probe"
 if [[ $# == 5 ]]; then

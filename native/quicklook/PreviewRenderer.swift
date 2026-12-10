@@ -47,7 +47,10 @@ enum PreviewRenderer {
         }
         let suffix = ext.lowercased()
         if suffix == "plist" && data.starts(with: "bplist00".utf8) {
-            return page("<p>Binary property lists are not supported.</p>")
+            guard let xml = FinderBinaryPlist.xml(data) else {
+                return page("<p>Binary property list could not be displayed within the preview limits.</p>")
+            }
+            return literal(xml, notice: "Decoded binary property list", language: "xml")
         }
         let exactTextName = filename.map { ["Dockerfile", ".gitignore", ".dockerignore"].contains($0) } ?? false
         if exactTextName || ["jsonb", "lock", "spec", "plist", "ps1", "bat"].contains(suffix),
@@ -65,6 +68,7 @@ enum PreviewRenderer {
             return literal(text, notice: "Unrecognized uv.lock format; showing literal text.")
         default: break
         }
+        if let language = richSourceLanguage(suffix, text: text) { return source(text, language: language) }
         switch suffix {
         case "json":
             guard let result = JSONFormatter.format(text) else { return literal(text, notice: "Invalid JSON or formatting limit exceeded; showing Literal text.") }
@@ -97,7 +101,6 @@ enum PreviewRenderer {
             }
             return literal(text, notice: "Literal text; XML is invalid or outside the supported element-only subset.", language: "xml")
         case "plist":
-            if hasXMLPlistHeader(text) { return source(text, language: "xml") }
             return literal(text, notice: "Unrecognized XML property list; showing literal text.")
         case "yaml", "yml":
             if let formatted = formatSimpleYAML(text) {
@@ -105,14 +108,10 @@ enum PreviewRenderer {
             }
             return literal(text, notice: "Literal text; quotes, block scalars, anchors, aliases, flow collections and other YAML constructs are not formatted.", language: "yaml")
         // Headers are ambiguous; treat .h as C without inferring its contents.
-        case "c", "h": return source(text, language: "c")
-        case "rs": return source(text, language: "rust")
-        case "swift": return source(text, language: "swift")
+        case "h": return source(text, language: "c")
         case "cpp": return source(text, language: "cpp")
         case "js", "mjs": return source(text, language: "javascript")
         case "ts", "tsx": return source(text, language: "typescript")
-        case "css": return source(text, language: "css")
-        case "sh", "bash": return source(text, language: "bash")
         case "ps1": return source(text, language: "powershell")
         case "bat": return source(text, language: "dos")
         case "py": return source(text, language: "python")
@@ -122,6 +121,18 @@ enum PreviewRenderer {
         case "" where ["makefile", "gnumakefile"].contains(filename?.lowercased() ?? ""):
             return source(text, language: "makefile")
         default: return literal(text, notice: "Unsupported file type; showing literal text.")
+        }
+    }
+
+    static func richSourceLanguage(_ ext: String, text: String) -> String? {
+        switch ext.lowercased() {
+        case "c": return "c"
+        case "rs": return "rust"
+        case "swift": return "swift"
+        case "sh", "bash": return "bash"
+        case "css": return "css"
+        case "plist" where hasXMLPlistHeader(text): return "xml"
+        default: return nil
         }
     }
 
@@ -136,7 +147,10 @@ enum PreviewRenderer {
     }
 
     private static func source(_ text: String, language: String) -> String {
-        page("<pre data-language=\"\(language)\">\(escape(text))</pre>")
+        let preserved = escape(text).replacingOccurrences(of: "\r", with: "&#13;")
+        // An HTML parser otherwise drops the first newline immediately after <pre>.
+        let firstLine = text.utf8.first.map { $0 == 10 || $0 == 13 } == true ? "<!---->" : ""
+        return page("<pre data-language=\"\(language)\">\(firstLine)\(preserved)</pre>")
     }
 
     private static func jsonSource(_ text: String, accepting: (Any) -> Bool = { _ in true }) -> String {

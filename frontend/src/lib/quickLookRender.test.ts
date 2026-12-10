@@ -28,6 +28,14 @@ describe('Quick Look static enrichment', () => {
     expect(parsed.querySelector('style')?.textContent).not.toContain('@import')
     expect(parsed.querySelector('link, script, iframe')).toBeNull()
   })
+  it('preserves leading blank lines, indentation, CRLF and trailing whitespace in standalone HTML', async () => {
+    const source = '\r\n\t/* keep spaces */  \r\n\r\n.sample{height:10px} \t \r\n'
+    // This is the Swift renderer's HTML encoding for original CR and an initial blank line.
+    const native = doc('<pre data-language="css"><!---->' + source.replace(/\r/g, '&#13;') + '</pre>')
+    const parsed = new DOMParser().parseFromString(await quickLookRender(native), 'text/html')
+    expect(parsed.querySelector('pre')?.textContent).toBe(source)
+    expect(parsed.querySelector('.hljs-selector-class')?.textContent).toBe('.sample')
+  })
   it('reports the standalone CSS byte and token bounds with all original text', async () => {
     const fixtures = [
       { source: '/*' + 'a'.repeat(128 * 1024 - 3) + '*/', reason: 'source size limit' },
