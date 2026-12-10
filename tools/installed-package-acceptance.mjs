@@ -445,7 +445,7 @@ async function verifyInstalledPackage(){
   open: openDocument, close: closeCurrentDocument, screenshot: () => request('GET', `/session/${session}/screenshot`),
   saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
  }))
- if (/^2\.3[34]\./.test(version)) cases.push(await verifyNewRenderedBlockInput())
+ if (/^2\.3[345]\./.test(version)) cases.push(await verifyNewRenderedBlockInput())
  await menu('File','Open...');await dialog(original);await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes("original.md")'),'native document after OS Open');await mode(true);await diagrams();cases.push('ordinary OS Open dialog and offline diagrams')
  workerPolicy=await verifyNativeWorkerResponse(request,session,join(root,'frontend/dist/assets'));cases.push('installed production worker response bytes, MIME and exact CSP')
  await run(`const text=document.querySelector('[data-active=true] .markwriter-preview [data-mw-text]').firstChild,range=document.createRange();range.setStart(text,0);range.setEnd(text,3);getSelection().removeAllRanges();getSelection().addRange(range)`)

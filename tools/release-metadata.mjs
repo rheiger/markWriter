@@ -235,7 +235,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && /^2\.(30|31|32|33|34)\./.test(version)) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && /^2\.(30|31|32|33|34|35)\./.test(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -245,10 +245,14 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (/^2\.(30|31|32|33|34)\./.test(version)) {
-   const baseline = version.startsWith('2.34.') ? {
+  if (/^2\.(30|31|32|33|34|35)\./.test(version)) {
+   const baseline = version.startsWith('2.35.') ? {
     version: rollbackBaseline.version,
     ...rollbackBaseline.packages['macos-arm64'],
+   } : version.startsWith('2.34.') ? {
+    version: '2.33.3',
+    packageSha256: 'e3e9853eacf5ca35b06c9141f0ce544693bb96bc7dd587e031e00cc802025bca',
+    executableSha256: '2259097226dd3d0e7800d18d662456d67b5fa92425ccebb2856ccacd80e23318',
    } : version.startsWith('2.33.') ? {
     version: '2.32.3',
     packageSha256: 'ea6e14fdec99a8f3ebcc115092e90dbe6b95b17cca0b31a314a9b00976d62e15',
@@ -344,7 +348,7 @@ if(args.includes('--collect')){
     html:{path:'editor-export/export.html',sha256:exportSha256},
    },
   }
-  if (/^2\.34\./.test(version)) {
+  if (/^2\.3[45]\./.test(version)) {
    acceptance.hostedMacOS.coldOpen = await verifyReceipt('cold-open.json', {packageSha256, executableSha256: binaryInspection.sha256})
    const path = 'editor-export/sample-markdown-previews.json'
    const receipt = await readFile(join(root, 'package-acceptance-results', path))
@@ -397,10 +401,10 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30|31|32|33|34)\./.test(version)) {
+ if (/^2\.(29|30|31|32|33|34|35)\./.test(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.(31|32|33|34)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (/^2\.(31|32|33|34|35)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
  if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
