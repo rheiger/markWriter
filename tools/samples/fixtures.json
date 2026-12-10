@@ -419,10 +419,10 @@
     "name": "example.rs",
     "usage": "control",
     "text": "fn main() { println!(\"Café\"); }\n",
-    "finder": "Rust source fallback",
-    "expected": "Readable literal Rust source.",
+    "finder": "com.markwriter.rust-source",
+    "expected": "Escaped source eligible for Rust syntax colors.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"rust\"",
       "fn main()"
     ]
   },
@@ -463,10 +463,10 @@
     "name": "example.swift",
     "usage": "control",
     "text": "struct Fixture { let title = \"Café\" }\n",
-    "finder": "System Swift source preview",
-    "expected": "Finder displays the Swift source using the existing provider.",
+    "finder": "public.swift-source",
+    "expected": "Escaped source eligible for Swift syntax colors when Finder selects MarkWriter.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"swift\"",
       "struct Fixture"
     ]
   },

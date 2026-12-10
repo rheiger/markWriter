@@ -68,7 +68,7 @@ const DOCUMENT_LIMIT = 16 * 1024
 const LONG_DOCUMENT_LIMIT = 32 * 1024
 const SPAN_LIMIT = 4096
 export interface CodeRange { from: number; to: number; className: string }
-export interface CodeHighlight { language: string | null; ranges: readonly CodeRange[]; fallback?: boolean }
+export interface CodeHighlight { language: string | null; ranges: readonly CodeRange[]; fallback?: boolean; fallbackReason?: string }
 export const SQL_FALLBACK_NOTICE = 'SQL highlighting unavailable for this block; the original text is preserved.'
 export const TOML_FALLBACK_NOTICE = 'TOML highlighting unavailable for this block; the original text is preserved.'
 const plain: CodeHighlight = { language: null, ranges: [] }
@@ -230,22 +230,35 @@ export function createCodeHighlighter(enabled: boolean, surface: 'editor' | 'ren
 }
 // Finder uses a disposable WebKit renderer with its own deadline. Only explicit
 // grammars use the larger budget, and long JSON Lines streams share one budget.
-export function createQuickLookHighlighter() {
+const FINDER_CSS_SIZE_LIMIT = 128 * 1024
+const cssTokenFallback: CodeHighlight = {
+  language: 'css', ranges: [], fallback: true, fallbackReason: 'CSS token limit exceeded or tokenization failed.',
+}
+const cssSizeFallback: CodeHighlight = { ...cssTokenFallback, fallbackReason: 'CSS source size limit exceeded.' }
+
+export function createQuickLookHighlighter(standalone = false) {
   let remaining = 256 * 1024
   let jsonRemaining = 768 * 1024
   let spansRemaining = 64 * 1024
   return (code: string, info: string): CodeHighlight => {
     const language = codeLanguage(info)
+    // Minified CSS may be one long line. Keep the byte and token bounds, and
+    // retain the per-line limit for other grammars and Markdown fences.
+    const standaloneCSS = standalone && language === 'css'
+    if (standaloneCSS && (code.length > FINDER_CSS_SIZE_LIMIT || encoder.encode(code).length > FINDER_CSS_SIZE_LIMIT)) {
+      return cssSizeFallback
+    }
     // Pretty-printed JSON can be several times larger than the input file.
     const json = language === 'json'
+    const fallback = standaloneCSS ? cssTokenFallback : language === 'sql' ? sqlFallback : plain
     if (!language || !lowlight.registered(language) || !code.length ||
         code.length > (json ? 512 : 128) * 1024 ||
         code.length > (json ? jsonRemaining : remaining) || spansRemaining === 0 ||
-        code.split(/\r\n?|\n/).some(line => line.length > 16 * 1024)) return language === 'sql' && code.length ? sqlFallback : plain
+        (!standaloneCSS && code.split(/\r\n?|\n/).some(line => line.length > 16 * 1024))) return code.length ? fallback : plain
     if (json) jsonRemaining -= code.length
     else remaining -= code.length
-    const result = highlightEligibleCode(code, language, (json ? 64 : 24) * 1024)
-    if (result.ranges.length > spansRemaining) return language === 'sql' ? sqlFallback : plain
+    const result = highlightEligibleCode(code, language, (json ? 64 : 24) * 1024, fallback)
+    if (result.ranges.length > spansRemaining) return fallback
     spansRemaining -= result.ranges.length
     return result
   }

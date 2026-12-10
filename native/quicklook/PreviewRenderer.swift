@@ -105,7 +105,9 @@ enum PreviewRenderer {
             }
             return literal(text, notice: "Literal text; quotes, block scalars, anchors, aliases, flow collections and other YAML constructs are not formatted.", language: "yaml")
         // Headers are ambiguous; treat .h as C without inferring its contents.
-        case "h": return source(text, language: "c")
+        case "c", "h": return source(text, language: "c")
+        case "rs": return source(text, language: "rust")
+        case "swift": return source(text, language: "swift")
         case "cpp": return source(text, language: "cpp")
         case "js", "mjs": return source(text, language: "javascript")
         case "ts", "tsx": return source(text, language: "typescript")
