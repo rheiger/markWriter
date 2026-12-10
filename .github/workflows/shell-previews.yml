@@ -2,7 +2,7 @@ name: Native shell previews
 
 on:
   pull_request:
-    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', 'tools/test-debian-dolphin-gnome.sh', '.github/workflows/shell-previews.yml']
+    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', 'tools/test-debian-dolphin-gnome.sh', 'tools/ubuntu-ci-apt.sh', '.github/workflows/shell-previews.yml']
   push:
     branches: [main, 'codex/2.6.3-shell-previews', 'codex/pi-232-integration', 'codex/pi-233-fix-only', 'codex/pi-233-integration']
     tags: ['v2.*']
@@ -69,8 +69,9 @@ jobs:
           persist-credentials: false
       - name: Install distribution KF6 build dependencies
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y \
+          source tools/ubuntu-ci-apt.sh
+          prepare_ubuntu_apt
+          ubuntu_apt install --no-install-recommends -y \
             cmake g++ dpkg-dev extra-cmake-modules qt6-base-dev libkf6coreaddons-dev libkf6kio-dev \
             dolphin kio-extras xdotool imagemagick python3-opencv xvfb xauth dbus-x11
       - name: Build and test the Dolphin thumbnail provider
@@ -185,8 +186,9 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils
+          source tools/ubuntu-ci-apt.sh
+          prepare_ubuntu_apt
+          ubuntu_apt install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils
       - name: Compare public and candidate DEBs on Debian 13 GNOME
         shell: bash
         run: |
@@ -214,8 +216,9 @@ jobs:
           persist-credentials: false
       - name: Install the Ubuntu Sushi baseline
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y gnome-sushi nautilus xvfb xauth xdotool dbus-x11 at-spi2-core python3-pyatspi zip unzip imagemagick
+          source tools/ubuntu-ci-apt.sh
+          prepare_ubuntu_apt
+          ubuntu_apt install --no-install-recommends -y gnome-sushi nautilus xvfb xauth xdotool dbus-x11 at-spi2-core python3-pyatspi zip unzip imagemagick
           dpkg-query -W gnome-sushi
       - name: Test the distro Sushi renderer dispatch
         run: |
@@ -223,8 +226,9 @@ jobs:
           mkdir -p "$XDG_DATA_HOME/sushi/viewers"
           cp native/linux-preview/sushi-46/markwriterMarkdown.js "$XDG_DATA_HOME/sushi/viewers/"
           typelib=$(dpkg-query -L gnome-sushi | grep '/Sushi-1.0.typelib$')
-          export GI_TYPELIB_PATH="$(dirname "$typelib")"
-          export LD_LIBRARY_PATH="$(dirname "$GI_TYPELIB_PATH")"
+          GI_TYPELIB_PATH=$(dirname "$typelib")
+          LD_LIBRARY_PATH=$(dirname "$GI_TYPELIB_PATH")
+          export GI_TYPELIB_PATH LD_LIBRARY_PATH
           xvfb-run -a gjs native/linux-preview/sushi-46/runtime-test.js
       - name: Exercise the extracted Sushi component in Nautilus
         run: tools/test-sushi-preview-package.sh
