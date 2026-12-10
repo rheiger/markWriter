@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.35.4
+## 2.35.5
 
 - Add a Dolphin Markdown thumbnail package built against Debian 13 amd64 libraries.
 - Highlight standalone C, Rust, Swift, Bash, XML plist and bounded minified CSS in Finder. Preserve exact source text when copying from Quick Look and show decoded values for supported binary plists.
 - Size Finder table columns to their contents, keep page breaks clear of text, and wrap supported long sums in mathematical notation.
 
-[Release notes](docs/releases/2.35.4.md) · [Installation and rollback](docs/install-2.35.md)
+[Release notes](docs/releases/2.35.5.md) · [Installation and rollback](docs/install-2.35.md)
 
 ## 2.34.0
 
