@@ -128,7 +128,10 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           body { margin:0; padding-top:14px; padding-bottom:18px; overflow-wrap:anywhere; background:white; color:#171717 }
           /* The narrow Finder pane masks the page edge. Move both the number and its soft-wrap mask inside the existing gutter. */
           [data-ql-line], .ql-line-end { left:1.25em }
-          [data-ql-line] { color:#555 }
+          /* Keep the original marker line box for page breaks, independent of its artwork. */
+          [data-ql-line] { color:#555; height:1.8em }
+          [data-ql-line]::before { content:var(--ql-printed-label); position:absolute; right:0; top:50%;
+            font-size:0; line-height:0; transform:translateY(-50%) }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
           table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }
           table.ql-break-words :is(th,td) { overflow-wrap:anywhere; min-width:var(--ql-column-minimum, 7ch) } .ql-line-end { background:white }`;
@@ -171,6 +174,33 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
         if (count) {
           const title = document.createElement('h2'); title.textContent = 'Diagram source';
           appendix.prepend(title); document.body.append(appendix);
+        }
+        // CSS user-select does not carry into a PDF. Print gutter numbers
+        // as artwork so PDFKit cannot interleave them with the copied source.
+        const labels = document.querySelectorAll('[data-ql-line]');
+        if (labels.length) {
+          const font = getComputedStyle(labels[0]);
+          const canvas = document.createElement('canvas'), ink = canvas.getContext('2d');
+          const face = font.fontSize + ' ' + font.fontFamily;
+          ink.font = face;
+          const metrics = ink.measureText('0'), scale = 4;
+          const ascent = Math.ceil(metrics.fontBoundingBoxAscent), descent = Math.ceil(metrics.fontBoundingBoxDescent);
+          canvas.width = Math.round(metrics.width * scale);
+          canvas.height = (ascent + descent) * scale;
+          ink.scale(scale, scale); ink.font = face; ink.fillStyle = font.color;
+          const ready = [];
+          for (let n = 0; n < 10; n++) {
+            ink.clearRect(0, 0, canvas.width / scale, canvas.height / scale);
+            ink.fillText(String(n), 0, ascent);
+            const image = new Image();
+            image.src = canvas.toDataURL();
+            ready.push(image.decode());
+            document.body.style.setProperty('--ql-digit-' + n, 'image-set(url(' + image.src + ') ' + scale + 'x)');
+          }
+          await Promise.all(ready);
+          for (const label of labels) {
+            label.style.setProperty('--ql-printed-label', Array.from(label.dataset.qlLine, n => 'var(--ql-digit-' + n + ')').join(' '));
+          }
         }
         await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
         // Preserve short words as column minima. Break within words only for

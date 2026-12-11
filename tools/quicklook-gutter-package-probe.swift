@@ -11,6 +11,36 @@ struct FinderGutterPackageProbe {
         if !condition { throw Mismatch(expectation: expectation) }
     }
 
+    // Rasterize only the gutter next to the authored line. PDFKit selection
+    // measures the body, while actual ink proves that its label still prints.
+    static func printedLabel(_ digits: Int, beside text: String, in document: PDFDocument) throws -> ClosedRange<CGFloat> {
+        guard let anchor = document.findString(text, withOptions: []).first, let page = anchor.pages.first,
+              let ref = page.pageRef else { throw Mismatch(expectation: "label anchor: " + text) }
+        let row = anchor.bounds(for: page).insetBy(dx: 0, dy: -3)
+        let scale = 3, width = (24 + 8 * digits) * scale, height = Int(ceil(row.height)) * scale
+        var gray = [UInt8](repeating: 255, count: width * height)
+        try gray.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+                throw Mismatch(expectation: "gutter raster context")
+            }
+            context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            context.translateBy(x: 0, y: -row.minY)
+            context.drawPDFPage(ref)
+        }
+        // Exclude isolated antialiasing and the one-point dashed underline.
+        let ink = (0..<width).filter { x in
+            (0..<height).lazy.filter { gray[$0 * width + x] < 175 }.prefix(6).count == 6
+        }
+        guard let left = ink.first, let right = ink.last else { throw Mismatch(expectation: "visible code label") }
+        let bounds = CGFloat(left) / CGFloat(scale)...CGFloat(right) / CGFloat(scale)
+        try require(bounds.lowerBound >= 20 && right - left >= ((digits - 1) * 7 + 3) * scale &&
+                    anchor.bounds(for: page).minX - bounds.upperBound >= 8,
+                    "inset, complete glyph width and clear body gap beside " + text)
+        return bounds
+    }
+
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let args = CommandLine.arguments
@@ -54,25 +84,33 @@ struct FinderGutterPackageProbe {
         // page image, or just over 12 points of the 540-point PDF. Check the
         // printed glyphs, including some clearance for rounding at small scales.
         var minimumGutterInset = CGFloat.greatestFiniteMagnitude
-        func requireSafeLabel(_ number: String, in document: PDFDocument) throws -> CGRect {
-            let matches = document.findString(number, withOptions: [])
-            guard matches.count == 1, let selection = matches.first, let page = selection.pages.first else {
-                throw Mismatch(expectation: "unique selectable gutter label " + number)
-            }
-            let bounds = selection.bounds(for: page)
-            try require(bounds.minX >= 20, "gutter label \(number) at \(bounds.minX) is outside the safe inset")
-            minimumGutterInset = min(minimumGutterInset, bounds.minX)
-            return bounds
-        }
         for line in [1, 10, 100, 1000] {
             let sample = String(repeating: "\n", count: line - 1) + "Gutter width control"
             let data = try await FinderPDF().render(try await render(sample))
-            guard let document = PDFDocument(data: data), document.pageCount == 1, let page = document.page(at: 0),
-                  let body = document.findString("Gutter width control", withOptions: []).first else {
+            guard let document = PDFDocument(data: data), document.pageCount == 1 else {
                 throw Mismatch(expectation: "one-page gutter width control")
             }
-            let label = try requireSafeLabel(String(line), in: document)
-            try require(body.bounds(for: page).minX - label.maxX >= 8, "clear space between gutter and body")
+            try require(document.string == "Gutter width control", "only the authored prose is selectable")
+            let ink = try printedLabel(String(line).count, beside: "Gutter width control", in: document)
+            minimumGutterInset = min(minimumGutterInset, ink.lowerBound)
+        }
+        for line in [2, 10, 100, 1000] {
+            let sample = String(repeating: "\n", count: line - 2) + "```plantuml\n19\n```"
+            let data = try await FinderPDF().render(try await render(sample))
+            guard let document = PDFDocument(data: data) else { throw Mismatch(expectation: "code gutter PDF") }
+            try require(document.string == "19", "authored numeric source survives without a decorative code number")
+            _ = try printedLabel(String(line).count, beside: "19", in: document)
+        }
+        for language in ["text", "plantuml"] {
+            let lines = (0..<400).map { "Step " + String($0) }
+            let fenced = (["```" + language] + lines + ["```"]).joined(separator: "\n")
+            let data = try await FinderPDF().render(try await render(fenced))
+            guard let document = PDFDocument(data: data), document.pageCount > 1 else {
+                throw Mismatch(expectation: "paginated " + language + " source")
+            }
+            let copied = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }
+                .flatMap { $0.components(separatedBy: .newlines) }.filter { !$0.isEmpty }
+            try require(copied == lines, "every authored line once and in order across " + language + " page boundaries")
         }
         for numbered in [true, false] {
             let inventory = try await FinderPDF().render(try await render(readme, numbered: numbered))
@@ -85,7 +123,10 @@ struct FinderGutterPackageProbe {
 
             let table = try await fixturePDF("worksheets", numbered: numbered)
             if numbered {
-                for label in ["10", "12", "14", "15"] { _ = try requireSafeLabel(label, in: table) }
+                for anchor in ["Worksheet details", "Section", "Handover", "Inventory"] {
+                    let ink = try printedLabel(2, beside: anchor, in: table)
+                    minimumGutterInset = min(minimumGutterInset, ink.lowerBound)
+                }
             }
             let first = table.page(at: 0)!
             let heads = ["Worksheet", "Pages", "Source"].compactMap {
@@ -123,9 +164,11 @@ struct FinderGutterPackageProbe {
         try require(medium.contains("<math ") && medium.contains("data-ql-equation-source"),
                     "intermediate equation fits the HTML reply")
         let narrowData = try await FinderPDF().render(medium)
-        let narrowText = PDFDocument(data: narrowData)?.string ?? ""
-        try require(narrowText.contains("Equation is wider") && narrowText.replacingOccurrences(of: "\n", with: "").contains(mediumFormula)
-                    && narrowText.components(separatedBy: .newlines).contains("2"), "wrapped intermediate equation and source gutter on PDF")
+        guard let narrowDocument = PDFDocument(data: narrowData) else { throw Mismatch(expectation: "equation fallback PDF") }
+        let narrowText = narrowDocument.string ?? ""
+        try require(narrowText.contains("Equation is wider") && narrowText.replacingOccurrences(of: "\n", with: "").contains(mediumFormula),
+                    "wrapped intermediate equation source on PDF")
+        _ = try printedLabel(1, beside: #"\text{"#, in: narrowDocument)
 
         func verifyPDF(_ numbered: Bool) async throws -> Int {
             let html = try await render(source, numbered: numbered)
@@ -136,7 +179,12 @@ struct FinderGutterPackageProbe {
             try require(pdf.pageCount > 1 && text.contains("Editor gutter sample") && text.contains("The final text follows"),
                         "complete multi-page Markdown")
             try require(text.contains("Diagram source") && text.contains("Draft --> Review"), "visible diagram source appendix")
-            try require(text.components(separatedBy: .newlines).contains("19") == numbered, "saved preference in PDF text")
+            try require(pdf.findString("19", withOptions: []).isEmpty, "the decorative heading number is excluded from copy")
+            guard let heading = pdf.findString("After the diagram", withOptions: []).first, let page = heading.pages.first else {
+                throw Mismatch(expectation: "heading after the diagram")
+            }
+            if numbered { _ = try printedLabel(2, beside: "After the diagram", in: pdf) }
+            else { try require(heading.bounds(for: page).minX < 20, "disabled gutter restores the left body margin") }
             for index in 0..<pdf.pageCount {
                 let bounds = pdf.page(at: index)!.bounds(for: .mediaBox)
                 try require(bounds.width == 540 && bounds.height > 0 && bounds.height <= 701, "bounded PDF page")
