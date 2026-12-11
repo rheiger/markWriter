@@ -126,6 +126,8 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
         const css = document.createElement('style');
         css.textContent = `:root { color-scheme:light only } html { overflow:hidden }
           body { margin:0; padding-top:14px; padding-bottom:18px; overflow-wrap:anywhere; background:white; color:#171717 }
+          /* The narrow Finder pane masks the page edge. Move both the number and its soft-wrap mask inside the existing gutter. */
+          [data-ql-line], .ql-line-end { left:1.25em }
           [data-ql-line] { color:#555 }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
           table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }

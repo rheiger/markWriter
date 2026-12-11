@@ -50,6 +50,30 @@ struct FinderGutterPackageProbe {
         let readme = try String(contentsOfFile: args[4], encoding: .utf8)
         let controlRows = readme.components(separatedBy: "| Control |").count - 1
         try require(controlRows > 0, "the archive README includes inventory controls")
+        // In a 280-point Finder pane the card can mask 6 points of a 266-point
+        // page image, or just over 12 points of the 540-point PDF. Check the
+        // printed glyphs, including some clearance for rounding at small scales.
+        var minimumGutterInset = CGFloat.greatestFiniteMagnitude
+        func requireSafeLabel(_ number: String, in document: PDFDocument) throws -> CGRect {
+            let matches = document.findString(number, withOptions: [])
+            guard matches.count == 1, let selection = matches.first, let page = selection.pages.first else {
+                throw Mismatch(expectation: "unique selectable gutter label " + number)
+            }
+            let bounds = selection.bounds(for: page)
+            try require(bounds.minX >= 20, "gutter label \(number) at \(bounds.minX) is outside the safe inset")
+            minimumGutterInset = min(minimumGutterInset, bounds.minX)
+            return bounds
+        }
+        for line in [1, 10, 100, 1000] {
+            let sample = String(repeating: "\n", count: line - 1) + "Gutter width control"
+            let data = try await FinderPDF().render(try await render(sample))
+            guard let document = PDFDocument(data: data), document.pageCount == 1, let page = document.page(at: 0),
+                  let body = document.findString("Gutter width control", withOptions: []).first else {
+                throw Mismatch(expectation: "one-page gutter width control")
+            }
+            let label = try requireSafeLabel(String(line), in: document)
+            try require(body.bounds(for: page).minX - label.maxX >= 8, "clear space between gutter and body")
+        }
         for numbered in [true, false] {
             let inventory = try await FinderPDF().render(try await render(readme, numbered: numbered))
             let roles = PDFDocument(data: inventory)?.findString("Control", withOptions: []) ?? []
@@ -60,6 +84,9 @@ struct FinderGutterPackageProbe {
             }, "short inventory roles fit on one physical line in the released README")
 
             let table = try await fixturePDF("worksheets", numbered: numbered)
+            if numbered {
+                for label in ["10", "12", "14", "15"] { _ = try requireSafeLabel(label, in: table) }
+            }
             let first = table.page(at: 0)!
             let heads = ["Worksheet", "Pages", "Source"].compactMap {
                 table.findString($0, withOptions: []).first(where: { $0.bounds(for: first).width > 0 })?.bounds(for: first).midX
@@ -144,7 +171,8 @@ struct FinderGutterPackageProbe {
         try require(geometry as? Bool == true, "same-row suppression and newly wrapped continuation")
         let hash = SHA256.hash(data: try Data(contentsOf: script)).map { String(format: "%02x", $0) }.joined()
         let receipt: [String: Any] = ["passed": true, "rendererSha256": hash, "numberedPDFPages": on, "unnumberedPDFPages": off,
-                                      "technicalWritingMath": 5, "technicalWritingWideFallback": 0, "softWrapGeometry": true]
+                                      "minimumGutterInsetPt": minimumGutterInset, "technicalWritingMath": 5,
+                                      "technicalWritingWideFallback": 0, "softWrapGeometry": true]
         print(String(decoding: try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), as: UTF8.self))
     }
 }
