@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { codeFixtureCases } from './code-fixtures.mjs'
 import { spawn } from 'node:child_process'
 import { stopOwnedApplication, processInventory, ownedDescendants } from './owned-process.mjs'
+import { clickInstalledLinuxMenu } from './linux-installed-menu-input.mjs'
 import { verifyNativeWorkerResponse } from './worker-response-acceptance.mjs'
 import { appendFile, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -66,8 +67,9 @@ async function closeMenu(){
 }
 async function clickLinuxMenu(xpath, label) {
  let initial, observed
+ const native = {}
  try {
-  const point = await wait(async () => {
+  const observe = (requireHover = false) => wait(async () => {
    observed = await run(`
     const target = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue;
     const inert = !!target?.closest('[inert]');
@@ -82,19 +84,21 @@ async function clickLinuxMenu(xpath, label) {
       .some(animation => animation.pending || animation.playState === 'running');
     const ready = !!target && !inert && !dialogOpen && !target.disabled &&
       rect.width > 0 && rect.height > 0 && hitTarget && !animating;
-    return { x, y, ready, inert, modal, dialogOpen, animating, hitTarget,
+    return { x, y, width: innerWidth, height: innerHeight, scale: devicePixelRatio,
+      title: [...(document.querySelector('.document-title .title')?.textContent || 'MarkWriter')].slice(0, 240).join(''),
+      hovered: !!target?.matches(':hover'), ready, inert, modal, dialogOpen, animating, hitTarget,
       found: !!target, disabled: target?.disabled, focus: document.hasFocus(),
       hitClass: hit?.getAttribute('class'), activeTab: document.querySelector('[role=tab][aria-selected=true]')?.textContent.trim(),
       openMenu: document.querySelector('.menu-trigger.active')?.textContent.trim() };`, xpath)
    initial ??= observed
-   return observed.ready && observed
+   return observed.ready && (!requireHover || observed.hovered) && observed
   }, 'ready Ubuntu menu control: ' + label, 5000)
-  // WebKitGTK's element-click rejected the File trigger across modal teardown
-  // and restart. Use real pointer input once the exact control can be hit.
-  await clickViewport('ubuntu-menu', point)
-  if (!initial.ready) await appendFile(join(diagnostics, 'ubuntu-menu-readiness.jsonl'), JSON.stringify({ label, initial, ready: point }) + '\n')
+  await clickInstalledLinuxMenu({ driverPid: driver.pid, binary, observe, evidence: native })
+  if (!initial.ready || !initial.focus || native.activeBefore !== native.window) {
+   await appendFile(join(diagnostics, 'ubuntu-menu-readiness.jsonl'), JSON.stringify({ label, initial, observed, native }) + '\n')
+  }
  } catch (error) {
-  await writeFile(join(diagnostics, 'ubuntu-menu-failure.json'), JSON.stringify({ label, xpath, initial, observed }, null, 2))
+  await writeFile(join(diagnostics, 'ubuntu-menu-failure.json'), JSON.stringify({ label, xpath, initial, observed, native }, null, 2))
   throw error
  }
 }

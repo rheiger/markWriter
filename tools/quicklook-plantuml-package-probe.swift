@@ -116,12 +116,11 @@ struct QuickLookPlantUmlPackageProbe {
                 result["geometryRasterMatchedPackagedOutput"] = true
             }
             if fixture.name == "fallback" {
-                // Match the installed Finder gate's numbered layout. PDFKit's actual
-                // selection must preserve the undeclared-endpoint block across runs.
+                // Exercise all three fences in the installed Finder gate's numbered layout.
                 let numbered = try await render(fixture, script: script, lineNumbers: true)
                 let pdf = try await FinderPDF().render(numbered)
-                guard let document = PDFDocument(data: pdf), let source = fixture.sources.first else {
-                    throw failure("Missing fallback document or source")
+                guard let document = PDFDocument(data: pdf) else {
+                    throw failure("Missing fallback document")
                 }
                 guard document.pageCount == 1, let page = document.page(at: 0) else {
                     throw failure("Expected one numbered PDF fallback page")
@@ -131,12 +130,43 @@ struct QuickLookPlantUmlPackageProbe {
                 let pageHeight = page.bounds(for: .mediaBox).height
                 try require(abs(pageHeight - 651) <= 2, "Unexpected numbered fallback page height: " + String(describing: pageHeight))
                 result["numberedPDFPageHeight"] = pageHeight
-                let view = PDFView()
+                // The hosted Finder Space window for this fixture is 590 by 720.
+                let view = PDFView(frame: CGRect(x: 0, y: 0, width: 590, height: 720))
+                view.autoScales = true
                 view.document = document
                 view.selectAll(nil)
                 let selected = view.currentSelection?.string ?? ""
-                try require(("\n" + selected + "\n").contains("\n" + source),
-                            "Native PDFKit selection changed the first fallback block: " + selected)
+                let expected = fixture.sources.map { $0.trimmingCharacters(in: .newlines) }
+                let lines = selected.components(separatedBy: "\n")
+                let starts = lines.indices.filter { lines[$0] == "@startuml" }
+                try require(starts.count == expected.count, "Expected all fallback fences in PDF selection")
+                for (start, source) in zip(starts, expected) {
+                    var index = start
+                    for authored in source.components(separatedBy: "\n") {
+                        // PDFKit can add a line break inside a long URL. Consume
+                        // only consecutive prefixes of this single authored line.
+                        try require(index < lines.count, "Missing fallback source line: " + authored)
+                        var line = lines[index]
+                        index += 1
+                        while line != authored && authored.hasPrefix(line) && index < lines.count {
+                            line += lines[index]
+                            index += 1
+                        }
+                        try require(line == authored, "Fallback source line changed: " + line)
+                    }
+                }
+                // Different PDFKit builds either group numbers as one column or
+                // interleave them with source. A full-width selection spanning the
+                // third block must never pick up the decorative numbers 18–22.
+                let sourceStarts = document.findString("@startuml", withOptions: [])
+                let ends = document.findString("@enduml", withOptions: [])
+                try require(sourceStarts.count == 3 && ends.count == 3, "Expected all fallback fence boundaries")
+                let block = sourceStarts[2].bounds(for: page).union(ends[2].bounds(for: page))
+                let width = page.bounds(for: .mediaBox).width
+                let region = CGRect(x: 0, y: block.minY, width: width, height: block.height)
+                let selectedBlock = page.selection(for: region)?.string ?? ""
+                try require(selectedBlock == expected[2], "Gutter interleaved in selected third fallback block: " + selectedBlock)
+                result["verifiedPDFSourceBlocks"] = expected.count
                 result["numberedPDFSelectionSha256"] = SHA256.hash(data: Data(selected.utf8)).map { String(format: "%02x", $0) }.joined()
             }
             if fixture.name == "mixed" {
