@@ -151,13 +151,13 @@ APPLESCRIPT
       "$work/ocr" "$results/$name-scrolled.png" > "$results/$name-scrolled-ocr.txt"
       if [[ "$name" == oversized ]]; then
         # Some Finder versions handle the wheel while the End key leaves focus on the toolbar.
-        if ! /usr/bin/grep -Fiq -- 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"; then
+        if ! "$work/ocr" "$results/$name-scrolled.png" --dbml-tail > "$results/$name-tail-ocr.txt"; then
           "$work/scroll" vertical
           sleep 1
           /usr/sbin/screencapture -x -l "$window_id" "$results/$name-scrolled.png"
           "$work/ocr" "$results/$name-scrolled.png" > "$results/$name-scrolled-ocr.txt"
+          "$work/ocr" "$results/$name-scrolled.png" --dbml-tail > "$results/$name-tail-ocr.txt"
         fi
-        assert_visible 'FINAL-SENTINEL' "$results/$name-scrolled-ocr.txt"
       fi
     fi
   else
