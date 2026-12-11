@@ -2,11 +2,15 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { readlink, realpath } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { ownedDescendants, processInventory } from './owned-process.mjs'
 
 const execute = promisify(execFile)
 const xdotool = async (...args) => (await execute('xdotool', args, { encoding: 'utf8', timeout: 3000 })).stdout.replace(/\r?\n$/, '')
+const pointerPath = fileURLToPath(new URL('./linux-installed-menu-pointer.py', import.meta.url))
+const nativePointer = async client => JSON.parse((await execute('/usr/bin/python3', ['-B', pointerPath, client],
+ { encoding: 'utf8', timeout: 3000 })).stdout)
 const numbers = text => Object.fromEntries(text.split('\n').map(line => {
  const [key, value] = line.split('=')
  return [key, /^-?\d+$/.test(value) ? Number(value) : NaN]
@@ -14,6 +18,7 @@ const numbers = text => Object.fromEntries(text.split('\n').map(line => {
 
 export async function clickInstalledLinuxMenu({ driverPid, binary, observe, evidence = {} }, {
  x11 = xdotool, inventory = processInventory, canonicalPath = realpath, executable = pid => readlink(`/proc/${pid}/exe`),
+ readPointer = nativePointer,
 } = {}) {
  const expected = await canonicalPath(binary)
  const owned = ownedDescendants(await inventory(), driverPid).filter(row => row.path === expected)
@@ -73,23 +78,20 @@ export async function clickInstalledLinuxMenu({ driverPid, binary, observe, evid
  assert.ok(geometry.WINDOW === Number(client) && geometry.WIDTH === Math.round(width * scale) &&
    geometry.HEIGHT === Math.round(height * scale), 'Installed WebView does not match its X11 client geometry')
  await x11('mousemove', '--window', client, String(localX), String(localY))
- // With decorations, legacy xdotool can report frame-offset-adjusted X/Y
- // from getwindowgeometry. The relative move and actual pointer readback
- // establish the client and point without relying on that reported origin.
- const moved = numbers(await x11('getmouselocation', '--shell'))
- assert.ok(moved.WINDOW === Number(client) && moved.SCREEN === geometry.SCREEN &&
-   Number.isInteger(moved.X) && Number.isInteger(moved.Y), 'Native pointer is outside the verified X11 editor')
  // The native move must hover the same live button that the WebDriver
  // hit-test identified. A title bar or a different window cannot satisfy it.
  const hovered = await observe(true)
  assert.deepEqual([hovered.x, hovered.y, hovered.width, hovered.height, hovered.scale, hovered.title], [x, y, width, height, scale, title],
    'Menu or viewport moved under the native pointer')
  await verifyOwner()
- const pointer = numbers(await x11('getmouselocation', '--shell'))
- evidence.pointer = pointer
- assert.deepEqual(pointer, moved, 'Native pointer moved away from the verified menu point')
  assert.equal(await x11('getactivewindow'), client, 'Active X11 client changed before the menu click')
  assert.equal(await x11('getwindowfocus'), client, 'X11 input focus changed before the menu click')
+ // xdotool's mouse-location window can be an Openbox frame. Read through
+ // the real X11 hit path and require the exact client-relative native point.
+ const pointer = await readPointer(client)
+ evidence.pointer = pointer
+ assert.equal(pointer.client, Number(client), 'Native pointer is outside the verified X11 editor')
+ assert.deepEqual([pointer.x, pointer.y], [localX, localY], 'Native pointer moved away from the verified menu point')
  // No target-window option: xdotool uses XTEST for the actual press and
  // release. Never attempt a second click after dispatch starts.
  await x11('click', '--clearmodifiers', '1')

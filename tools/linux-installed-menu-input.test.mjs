@@ -13,12 +13,13 @@ function fixture({ foreign = false, ambiguous = false, focusedDocument = false, 
  let focus = active
  let moved = false
  let ownerReads = 0
- let pointerReads = 0
  const point = { x: 31, y: 26, width: 1024, height: 768, scale: 1, focus: focusedDocument, title }
  if (ambiguous && focusedDocument) active = focus = client
  const io = {
   canonicalPath: async path => path,
   executable: async () => binary,
+  readPointer: async () => ({ client: wrongPointer ? null : 111, x: movedPointer ? 35 : 31, y: 26,
+   rootX: 131, rootY: 106, ancestors: wrongPointer ? [1, 888] : [1, 100, 111] }),
   inventory: async () => [{ pid: 20, parent: 1, path: '/usr/bin/WebKitWebDriver' },
    { pid, parent: foreign ? 1 : 20, path: binary }],
   x11: async (...args) => {
@@ -38,7 +39,6 @@ function fixture({ foreign = false, ambiguous = false, focusedDocument = false, 
    case 'getwindowname': return title
    case 'getwindowgeometry': return `WINDOW=111\nX=101\nY=99\nWIDTH=1024\nHEIGHT=${wrongGeometry ? 720 : 768}\nSCREEN=0`
    case 'mousemove': moved = true; return ''
-   case 'getmouselocation': return `WINDOW=${wrongPointer ? 999 : 111}\nX=${movedPointer && ++pointerReads === 2 ? 135 : 131}\nY=106\nSCREEN=0`
    case 'click': if (failedClick) throw Error('click transport lost'); return ''
    default: throw Error('Unexpected X11 command ' + command)
    }
