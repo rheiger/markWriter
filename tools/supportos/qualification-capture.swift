@@ -29,7 +29,7 @@ func supportOSUTMCapture(claimed: URL, bounds: CGRect, filename: String, to path
         try? FileManager.default.removeItem(at: response)
         try? FileManager.default.removeItem(at: request)
     }
-    let deadline = ProcessInfo.processInfo.systemUptime + 18
+    let deadline = ProcessInfo.processInfo.systemUptime + 65
     while supportOSFileType(response) == nil && ProcessInfo.processInfo.systemUptime < deadline {
         try await Task.sleep(for: .milliseconds(75))
     }
