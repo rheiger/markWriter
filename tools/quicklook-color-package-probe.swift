@@ -20,6 +20,20 @@ private struct Manifest: Decodable {
     let limits: [Fixture]
 }
 
+// Use the source palette contract for RTF. HTML may flatten the same token
+// classes, so its computed color is an independent HTML/PDF control.
+private func richSourceColor(_ selector: String) -> [Int]? {
+    switch selector {
+    case ".hljs-keyword", ".hljs-type": [123, 37, 133]
+    case ".hljs-string": [33, 97, 39]
+    case ".hljs-number", ".hljs-built_in": [21, 91, 155]
+    case ".hljs-comment": [98, 106, 114]
+    case ".hljs-name", ".hljs-attr", ".hljs-selector-class": [140, 59, 13]
+    case ".hljs-meta": [108, 66, 18]
+    default: nil
+    }
+}
+
 private func digest(_ bytes: Data) -> String {
     SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
@@ -140,6 +154,7 @@ private func textViewEvidence(_ richText: Data, source: Data, tokens: [[String]]
     let copied = view.writeSelection(to: pasteboard, types: view.writablePasteboardTypes)
     let selection = pasteboard.string(forType: .string).map { Data($0.utf8) }
     var colors: [String: [[Int]]] = [:]
+    var italicTokens = Set<String>()
     for token in tokens.map({ $0[1] }) {
         let text = rendered.string as NSString
         var next = 0
@@ -147,14 +162,21 @@ private func textViewEvidence(_ richText: Data, source: Data, tokens: [[String]]
             let hit = text.range(of: token, range: NSRange(location: next, length: text.length - next))
             guard hit.location != NSNotFound else { break }
             next = NSMaxRange(hit)
-            if let color = (rendered.attribute(.foregroundColor, at: hit.location, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB) {
+            var painted = NSRange()
+            if let color = (rendered.attribute(.foregroundColor, at: hit.location, effectiveRange: &painted) as? NSColor)?.usingColorSpace(.sRGB),
+               NSMaxRange(painted) >= NSMaxRange(hit) {
                 colors[token, default: []].append([color.redComponent, color.greenComponent, color.blueComponent]
                     .map { Int(($0 * 255).rounded()) })
+            }
+            var styled = NSRange()
+            if let font = rendered.attribute(.font, at: hit.location, effectiveRange: &styled) as? NSFont,
+               NSMaxRange(styled) >= NSMaxRange(hit), NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
+                italicTokens.insert(token)
             }
         }
     }
     return ["exactText": Data(rendered.string.utf8) == source, "exactSelection": copied && selection == source,
-            "bytes": richText.count, "tokenColors": colors]
+            "bytes": richText.count, "tokenColors": colors, "italicTokens": italicTokens.sorted()]
 }
 
 @main
@@ -220,21 +242,34 @@ private struct Probe {
                     let started = ProcessInfo.processInfo.systemUptime
                     if let richText = await QuickLookWebRenderer.richSource(data, language: language, scriptURL: script) {
                         try richText.write(to: prefix.appendingPathExtension("rtf"))
-                        let evidence = try textViewEvidence(richText, source: data, tokens: fixture.tokens)
-                        row["richSource"] = evidence
+                        // Check the attribute name and the declaration's unstyled
+                        // prefix too. Both "1.0" strings have their own nested scope.
+                        let xmlControls = fixture.filename == "xml.plist" ? [
+                            [".hljs-attr", "version"],
+                            [".hljs-meta", "<?xml version="],
+                        ] : []
+                        let richTokens = fixture.tokens + xmlControls
+                        var evidence = try textViewEvidence(richText, source: data, tokens: richTokens)
                         if evidence["exactText"] as? Bool != true || evidence["exactSelection"] as? Bool != true {
                             failures.append("\(fixture.filename) TextKit lost original text or selection")
                         }
                         let tokenColors = evidence["tokenColors"] as? [String: [[Int]]] ?? [:]
-                        let light = row["light"] as? [String: Any] ?? [:]
-                        for wanted in light["tokens"] as? [[String: Any]] ?? [] {
-                            let token = wanted["value"] as? String ?? ""
-                            let rgb = (wanted["color"] as? String ?? "")
-                                .components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap(Int.init)
-                            if !((tokenColors[token] ?? []).contains(rgb)) {
-                                failures.append("\(fixture.filename) RTF lost the WebKit token color: \(token)")
+                        var expectedColors: [String: [Int]] = [:]
+                        for wanted in richTokens {
+                            guard wanted.count == 2, let rgb = richSourceColor(wanted[0]) else {
+                                failures.append("\(fixture.filename) has no RTF palette expectation for \(wanted)")
+                                continue
+                            }
+                            let (selector, token) = (wanted[0], wanted[1])
+                            expectedColors[token] = rgb
+                            let observed = tokenColors[token] ?? []
+                            let bothXMLQuotes = fixture.filename == "xml.plist" && selector == ".hljs-string" && token == "\"1.0\""
+                            if bothXMLQuotes ? observed != [rgb, rgb] : !observed.contains(rgb) {
+                                failures.append("\(fixture.filename) RTF token \(token) lacks \(selector) color \(rgb)")
                             }
                         }
+                        evidence["expectedTokenColors"] = expectedColors
+                        row["richSource"] = evidence
                     } else if fixture.fallback == nil {
                         failures.append("\(fixture.filename) missing rich source reply")
                     }
@@ -269,8 +304,19 @@ private struct Probe {
                 print("\(fixture.filename) html=\(html.utf8.count) enrichment=\(elapsedEnrichment)ms pdf=\(row["pdfMilliseconds"] ?? "?")ms")
             }
         }
+        let comment = Data("/* FIXME: note */\n".utf8)
+        var inheritance: [String: Any] = [:]
+        if let rich = await QuickLookWebRenderer.richSource(comment, language: "c", scriptURL: script) {
+            inheritance = try textViewEvidence(rich, source: comment, tokens: [[".hljs-doctag", "FIXME:"]])
+        }
+        let inheritedColors = inheritance["tokenColors"] as? [String: [[Int]]] ?? [:]
+        if inheritance["exactText"] as? Bool != true || inheritance["exactSelection"] as? Bool != true ||
+            !(inheritedColors["FIXME:"] ?? []).contains([108, 66, 18]) ||
+            !(inheritance["italicTokens"] as? [String] ?? []).contains("FIXME:") {
+            failures.append("RTF nested C doctag lost its own color or inherited italic")
+        }
         let summary: [String: Any] = ["rendererSHA256": digest(try Data(contentsOf: script)),
-                                     "results": results, "assertionFailures": failures]
+                                     "results": results, "inheritanceControl": inheritance, "assertionFailures": failures]
         try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("results.json"))
         if !failures.isEmpty && arguments.count == 3 {

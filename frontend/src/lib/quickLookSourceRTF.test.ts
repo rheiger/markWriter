@@ -1,7 +1,46 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createQuickLookHighlighter, highlightedHtml } from './codeHighlight'
 import { quickLookSourceRTF } from './quickLookSourceRTF'
 
+// jsdom has no full CSS custom property and font inheritance engine. Inspect
+// the real probe ancestry here and let the native package probe verify styling.
+function observedClassPaths(source: string, language: string) {
+  const styles = getComputedStyle
+  const paths: string[][] = []
+  const spy = vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const path: string[] = []
+    for (let layer: Element | null = element; layer?.tagName === 'SPAN'; layer = layer.parentElement) {
+      path.unshift(layer.className)
+    }
+    paths.push(path)
+    return styles(element, pseudo)
+  })
+  try {
+    expect(quickLookSourceRTF(source, language)).not.toBeNull()
+    return paths
+  } finally {
+    spy.mockRestore()
+  }
+}
+
 describe('Finder rich source replies', () => {
+  it('colors nested XML literals while leaving HTML highlighting unchanged, even on a warmed cache', () => {
+    const source = '<plist version="1.0">'
+    const highlight = createQuickLookHighlighter(true)
+    const html = highlightedHtml(source, highlight(source, 'xml'))
+    expect(html).toContain('<span class="hljs-tag hljs-string">&quot;1.0&quot;</span>')
+    const paths = observedClassPaths(source, 'xml')
+    expect(paths).toContainEqual(['hljs-tag', 'hljs-attr'])
+    expect(paths).toContainEqual(['hljs-tag', 'hljs-string'])
+    expect(highlightedHtml(source, highlight(source, 'xml'))).toBe(html)
+  })
+
+  it('retains the ancestors providing inherited style through two or more layers', () => {
+    expect(observedClassPaths('/* FIXME: note */', 'c')).toContainEqual(['hljs-comment', 'hljs-doctag'])
+    expect(observedClassPaths('let x = "abc \\(1+count)"', 'swift'))
+      .toContainEqual(['hljs-string', 'hljs-subst', 'hljs-number'])
+  })
+
   it('encodes original line endings, spaces, tabs and UTF-16 without allowing source RTF controls', () => {
     const source = '\r\n\t/* café 🧪 {\\rtf1} */  \r\n\r\n.start{height:10px} \t \r\n'
     const result = quickLookSourceRTF(source, 'css')

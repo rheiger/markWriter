@@ -67,7 +67,12 @@ const LINE_LIMIT = 2 * 1024
 const DOCUMENT_LIMIT = 16 * 1024
 const LONG_DOCUMENT_LIMIT = 32 * 1024
 const SPAN_LIMIT = 4096
-export interface CodeRange { from: number; to: number; className: string }
+export interface CodeRange {
+  from: number
+  to: number
+  className: string
+  classPath?: readonly string[]
+}
 export interface CodeHighlight { language: string | null; ranges: readonly CodeRange[]; fallback?: boolean; fallbackReason?: string }
 export const SQL_FALLBACK_NOTICE = 'SQL highlighting unavailable for this block; the original text is preserved.'
 export const TOML_FALLBACK_NOTICE = 'TOML highlighting unavailable for this block; the original text is preserved.'
@@ -79,23 +84,27 @@ let cacheSize = 0
 const encoder = new TextEncoder()
 const automaticGrammars = Object.keys(grammars)
 
-function rangesFor(tree: Root, spanLimit: number): CodeRange[] | null {
+function rangesFor(tree: Root, spanLimit: number, preserveClassHierarchy: boolean): CodeRange[] | null {
   const ranges: CodeRange[] = []
   let offset = 0
-  const visit = (nodes: RootContent[], inherited: string[]) => {
+  const visit = (nodes: RootContent[], inherited: string[], classPath?: readonly string[]) => {
     for (const node of nodes) {
       if (ranges.length > spanLimit) return
       if (node.type === 'text') {
         const to = offset + node.value.length
-        if (to > offset && inherited.length) ranges.push({ from: offset, to, className: inherited.join(' ') })
+        if (to > offset && inherited.length) {
+          const range: CodeRange = { from: offset, to, className: inherited.join(' ') }
+          if (classPath) range.classPath = classPath
+          ranges.push(range)
+        }
         offset = to
       } else if (node.type === 'element') {
         const classes = Array.isArray(node.properties.className) ? node.properties.className.filter((name): name is string => typeof name === 'string' && /^[\w-]+$/.test(name)) : []
-        visit(node.children, [...inherited, ...classes])
+        visit(node.children, [...inherited, ...classes], classPath && [...classPath, classes.join(' ')])
       }
     }
   }
-  visit(tree.children, [])
+  visit(tree.children, [], preserveClassHierarchy ? [] : undefined)
   return ranges.length > spanLimit ? null : ranges
 }
 
@@ -134,8 +143,8 @@ export function highlightCode(code: string, info = ''): CodeHighlight {
 }
 
 function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_LIMIT,
-  fallback = language === 'sql' ? sqlFallback : plain): CodeHighlight {
-  const key = spanLimit + '\0' + language + '\0' + (fallback.language ?? '') + '\0' + code
+  fallback = language === 'sql' ? sqlFallback : plain, preserveClassHierarchy = false): CodeHighlight {
+  const key = (preserveClassHierarchy ? 'nested\0' : '') + spanLimit + '\0' + language + '\0' + (fallback.language ?? '') + '\0' + code
   const cached = cache.get(key)
   if (cached) { cache.delete(key); cache.set(key, cached); return cached }
   let result: CodeHighlight = plain
@@ -159,7 +168,7 @@ function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_
       if (best >= 5 && best - second >= 2 && best >= second * 1.25) tree = candidate
     }
     if (tree) {
-      const ranges = rangesFor(tree, spanLimit)
+      const ranges = rangesFor(tree, spanLimit, preserveClassHierarchy)
       if (language || ranges?.length) {
         result = ranges === null && fallback.fallback ? fallback : { language: String(tree.data?.language ?? language), ranges: ranges ?? [] }
       }
@@ -236,7 +245,7 @@ const cssTokenFallback: CodeHighlight = {
 }
 const cssSizeFallback: CodeHighlight = { ...cssTokenFallback, fallbackReason: 'CSS source size limit exceeded.' }
 
-export function createQuickLookHighlighter(standalone = false) {
+export function createQuickLookHighlighter(standalone = false, { preserveClassHierarchy = false } = {}) {
   let remaining = 256 * 1024
   let jsonRemaining = 768 * 1024
   let spansRemaining = 64 * 1024
@@ -257,7 +266,7 @@ export function createQuickLookHighlighter(standalone = false) {
         (!standaloneCSS && code.split(/\r\n?|\n/).some(line => line.length > 16 * 1024))) return code.length ? fallback : plain
     if (json) jsonRemaining -= code.length
     else remaining -= code.length
-    const result = highlightEligibleCode(code, language, (json ? 64 : 24) * 1024, fallback)
+    const result = highlightEligibleCode(code, language, (json ? 64 : 24) * 1024, fallback, preserveClassHierarchy)
     if (result.ranges.length > spansRemaining) return fallback
     spansRemaining -= result.ranges.length
     return result
