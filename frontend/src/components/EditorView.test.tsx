@@ -12,13 +12,16 @@ import { toWysiwygHtml } from '../lib/markdown'
 import { saveWithDialog, useAppStore } from '../store/useAppStore'
 import mermaid from 'mermaid'
 
-it('keeps a malformed fence readable across views and preserves the mixed document through Undo', async () => {
+it('keeps malformed and oversized fences readable across views and preserves the mixed document through Undo', async () => {
   useAppStore.setState({ documents: [], currentDocument: null, error: null })
-  const source = readFileSync('../tools/fixtures/mixed-fences/adversarial.md', 'utf8').replaceAll('\n', '\r\n')
+  const oversized = 'flowchart LR\n  A["LEFTBOUNDARY' + 'x'.repeat(50_000) + 'RIGHTBOUNDARY"] --> B\n'
+  const fixture = readFileSync('../tools/fixtures/mixed-fences/adversarial.md', 'utf8')
+  const source = fixture.replace('## Late Mermaid', '```mermaid\n' + oversized + '```\n\n## Late Mermaid').replaceAll('\n', '\r\n')
   const before = vi.mocked(mermaid.render).getMockImplementation()
   vi.mocked(mermaid.render).mockImplementation(async (_id, chart) => {
     if (chart.includes('Draft --> [')) throw new Error('Invalid diagram')
-    return { svg: '<svg><text>Recovered diagram</text></svg>', diagramType: 'flowchart' }
+    const label = chart.includes('Recovered --> Complete') ? 'Final recovered diagram' : 'Other diagram'
+    return { svg: `<svg><text>${label}</text></svg>`, diagramType: 'flowchart' }
   })
   try {
     const { ref, editor, container } = await mount(source)
@@ -27,9 +30,14 @@ it('keeps a malformed fence readable across views and preserves the mixed docume
       // Raw source is visible while the async renderer is still pending.
       // Require the final diagnostic, fallback and later SVG in the same render.
       await waitFor(() => {
-        expect(container.querySelector(`${bad} pre`)?.textContent).toBe('flowchart LR\n  Draft --> [\n')
-        expect(container.querySelector(`${bad} [role=status]`)?.textContent).toContain('Invalid diagram')
-        expect(container.querySelector(`${bad} svg`)?.textContent).toBe('Recovered diagram')
+        const [malformed, middle, tooLarge, final] = container.querySelectorAll(bad)
+        expect(malformed?.querySelector('pre')?.textContent).toBe('flowchart LR\n  Draft --> [\n')
+        expect(malformed?.querySelector('[role=status]')?.textContent).toContain('Invalid diagram')
+        expect(middle?.querySelector('svg')?.textContent).toBe('Other diagram')
+        expect(tooLarge?.querySelector('[role=status]')?.textContent).toContain('50,000 UTF-16 code units')
+        expect(tooLarge?.querySelector('pre code')?.textContent).toBe(oversized)
+        expect(tooLarge?.querySelector('svg')).toBeNull()
+        expect(final?.querySelector('svg')?.textContent).toBe('Final recovered diagram')
       })
       expect(ref.current!.getMarkdown()).toBe(source)
     }
@@ -39,13 +47,14 @@ it('keeps a malformed fence readable across views and preserves the mixed docume
     await markdown(ref)
     await check('.markwriter-preview')
     act(() => ref.current!.setMode('preview'))
-    await check('.markwriter-preview')
+    await check('.standalone-preview .markwriter-preview')
     expect(container.querySelector('.markwriter-preview a')?.getAttribute('title')).toBe('https://example.com/')
     expect(container.querySelector('.markwriter-preview a')?.hasAttribute('href')).toBe(false)
     await markdown(ref)
     act(() => ref.current!.selectAll())
     expect(ref.current!.getSelection()).toBe(source)
     expect(useAppStore.getState().currentDocument).toMatchObject({ content: source, isDirty: false })
+    expect(vi.mocked(mermaid.render).mock.calls.some(([, chart]) => chart === oversized)).toBe(false)
   } finally {
     if (before) vi.mocked(mermaid.render).mockImplementation(before)
     else vi.mocked(mermaid.render).mockReset()

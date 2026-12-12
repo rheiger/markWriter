@@ -36,6 +36,7 @@ import { PlantUmlBudget } from '../lib/plantumlBudget'
 import { dotRenderer } from '../lib/dotRenderer'
 import { mathRenderer, createMathBudget } from '../lib/mathRenderer'
 import { showFenceSourceFallback } from '../lib/fenceFallback'
+import { MERMAID_INPUT_LIMIT, validateMermaidInput } from '../lib/mermaidInput'
 import { FindReplace } from './FindReplace'
 import { sourceSearchDecorations } from '../lib/editorSearch'
 import { synchronizePreview } from '../lib/previewSync'
@@ -1102,12 +1103,14 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         syncRef.current?.invalidate()
       })
     }
-    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: isDark ? 'dark' : 'default' })
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+      maxTextSize: MERMAID_INPUT_LIMIT, theme: isDark ? 'dark' : 'default' })
     requestAnimationFrame(async () => {
       for (const [index, element] of elements.entries()) {
         if (!ownsPreview(element)) return
         const chart = element.getAttribute('data-chart') ?? ''
         try {
+          validateMermaidInput(chart)
           const { svg } = await mermaid.render(`preview-${generation}-${index}-${Date.now()}`, chart)
           if (!ownsPreview(element)) return
           element.innerHTML = svg
