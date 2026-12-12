@@ -9,7 +9,7 @@ import { renderMathSource } from './mathEngine'
 import { MATH_LIMITS, mathBytes, validateMathOutput } from './mathSafety'
 import { renderQuickLookMarkdown, anchorFinderSoftBreaks, FINDER_NUMBERED_LINES } from './quickLookMarkdown'
 import { renderToString } from '@plantuml/core'
-import { checkPlantUmlSvg, validatePlantUml } from './plantUmlSafety'
+import { checkPlantUmlSvg, plantUmlSourceBytes, validatePlantUml } from './plantUmlSafety'
 import { sanitizePlantUmlSvg } from './plantumlSvg'
 import tokenCss from './codeHighlight.css?inline'
 
@@ -159,6 +159,15 @@ export async function quickLookRender(html: string, markdown?: string | null): P
   const encoder = new TextEncoder()
   const contentLimit = MAX_OUTPUT_BYTES - encoder.encode(tokenCss).length - 128
   let outputBytes = encoder.encode(parsed.documentElement.outerHTML).length
+  const showNotice = (pre: HTMLElement, message: string) => {
+    const notice = parsed.createElement('p')
+    notice.className = 'notice'
+    notice.textContent = message
+    const noticeBytes = encoder.encode(notice.outerHTML).length
+    if (outputBytes + noticeBytes > contentLimit) return
+    pre.before(notice)
+    outputBytes += noticeBytes
+  }
   let diagrams = 0, diagramChars = 0, mathBlocks = 0, mathInput = 0
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, htmlLabels: false, maxTextSize: MERMAID_BLOCK_CHARS, maxEdges: 160 })
   for (const pre of Array.from(parsed.querySelectorAll('pre'))) {
@@ -167,26 +176,25 @@ export async function quickLookRender(html: string, markdown?: string | null): P
     const language = (target.getAttribute('data-language') ?? '').toLowerCase()
     const source = target.textContent ?? ''
     if (language === 'math' && typeof markdown === 'string') {
-      const bytes = mathBytes(source)
-      const notice = parsed.createElement('p')
-      notice.className = 'notice'
-      notice.textContent = 'Math preview unavailable. Showing the original equation.'
-      if (++mathBlocks > MATH_LIMITS.documentBlocks || (mathInput += bytes) > MATH_LIMITS.documentInputBytes) {
-        pre.before(notice)
+      const bytes = source.length <= MATH_LIMITS.inputBytes ? mathBytes(source) : source.length
+      const fallback = 'Math preview unavailable. Showing the original equation.'
+      if (bytes > MATH_LIMITS.inputBytes || mathBlocks >= MATH_LIMITS.documentBlocks || mathInput + bytes > MATH_LIMITS.documentInputBytes) {
+        showNotice(pre, 'Math preview limit exceeded. Showing the original equation.')
         continue
       }
+      mathBlocks++
+      mathInput += bytes
       try {
         // WebKit lays out native MathML offline using system fonts.
         const safe = validateMathOutput(renderMathSource(source))
         const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
-        if (!formula) continue
+        if (!formula) { showNotice(pre, fallback); continue }
         formula.setAttribute('display', 'block')
         const wrapped = finderEquation(formula)
         const fullWidthFits = fitsFinderPreview(formula)
         const equation = fullWidthFits ? formula : wrapped
         if (!fullWidthFits && (wrapped === formula || !fitsFinderPreview(wrapped))) {
-          notice.textContent = 'Equation is wider than the Finder preview. Showing the original equation.'
-          pre.before(notice)
+          showNotice(pre, 'Equation is wider than the Finder preview. Showing the original equation.')
           continue
         }
         // Preserve this escaped block for the narrower paginated reply. Template
@@ -200,17 +208,25 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         // narrower, it can use the same wrapping as the static HTML reply.
         if (equation === formula && wrapped !== formula) original.content.append(wrapped)
         const delta = encoder.encode(equation.outerHTML + original.outerHTML).length - encoder.encode(pre.outerHTML).length
-        if (outputBytes + delta > contentLimit) continue
+        if (outputBytes + delta > contentLimit) { showNotice(pre, fallback); continue }
         pre.replaceWith(equation, original)
         outputBytes += delta
-      } catch { pre.before(notice) }
+      } catch { showNotice(pre, fallback) }
     } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
-      if (++diagrams > MERMAID_BLOCKS || (diagramChars += source.length) > MERMAID_TOTAL_CHARS || source.length > MERMAID_BLOCK_CHARS) continue
+      const fallback = 'Diagram preview unavailable. Showing the original source.'
+      if (source.length > MERMAID_BLOCK_CHARS || diagrams >= MERMAID_BLOCKS || diagramChars + source.length > MERMAID_TOTAL_CHARS ||
+          language === 'plantuml' && plantUmlSourceBytes(source) === undefined) {
+        showNotice(pre, 'Diagram preview limit exceeded. Showing the original source.')
+        continue
+      }
+      // Only admitted inputs consume work. Failed render attempts still count.
+      diagrams++
+      diagramChars += source.length
       try {
         let svg: string
         if (language === 'mermaid') {
           const safeSource = safeMermaid(source)
-          if (!safeSource) continue
+          if (!safeSource) { showNotice(pre, fallback); continue }
           svg = (await mermaid.render(`mwql-${diagrams}`, safeSource)).svg
         } else if (language === 'plantuml') {
           const input = validatePlantUml(source)
@@ -232,9 +248,9 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         summary.textContent = 'Diagram source'; details.append(summary, pre.cloneNode(true))
         pre.replaceWith(img, details)
         const diagramBytes = encoder.encode(parsed.documentElement.outerHTML).length
-        if (diagramBytes > contentLimit) { img.replaceWith(pre); details.remove() }
+        if (diagramBytes > contentLimit) { img.replaceWith(pre); details.remove(); showNotice(pre, fallback) }
         else outputBytes = diagramBytes
-      } catch { /* Keep the escaped source. */ }
+      } catch { showNotice(pre, fallback) }
     } else if (language && language !== 'dot' && language !== 'graphviz') {
       const result = highlight(source, language)
       const noticeFallback = () => {

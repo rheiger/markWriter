@@ -32,9 +32,10 @@ import { parseInlineCodeDocument, createInlineCodeClipboardParser } from '../lib
 import { TableTools } from './TableTools'
 import { dbmlRenderer } from '../lib/dbmlRenderer'
 import { plantumlRenderer } from '../lib/plantumlRenderer'
-import { addPlantUmlBytes, PLANTUML_DOCUMENT_LIMITS } from '../lib/plantumlBudget'
+import { PlantUmlBudget } from '../lib/plantumlBudget'
 import { dotRenderer } from '../lib/dotRenderer'
 import { mathRenderer, createMathBudget } from '../lib/mathRenderer'
+import { showFenceSourceFallback } from '../lib/fenceFallback'
 import { FindReplace } from './FindReplace'
 import { sourceSearchDecorations } from '../lib/editorSearch'
 import { synchronizePreview } from '../lib/previewSync'
@@ -156,13 +157,7 @@ function restoreScroll(scroller: HTMLElement, content: HTMLElement, top: number)
 }
 
 function showPreviewFenceFallback(element: HTMLElement, message: string, chart: string) {
-  const status = element.ownerDocument.createElement('div')
-  status.setAttribute('role', 'status')
-  status.textContent = message
-  const source = element.ownerDocument.createElement('pre')
-  source.setAttribute('data-preview-fence-fallback', '')
-  source.textContent = chart
-  element.replaceChildren(status, source)
+  showFenceSourceFallback(element, message, chart).setAttribute('data-preview-fence-fallback', '')
 }
 
 const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeChange, documentId, active, reloadCount = 0, lineNumbers = true }, ref) => {
@@ -1063,19 +1058,19 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
     const elements = Array.from(container.querySelectorAll<HTMLElement>('[data-type="mermaid"]'))
     const diagrams = Array.from(container.querySelectorAll<HTMLElement>('[data-type="dot"], [data-type="dbml"], [data-type="plantuml"]'))
     setDiagramCount(elements.length + diagrams.length)
-    let plantUmlBlocks = 0, plantUmlBytes = 0
+    const plantUmlBudget = new PlantUmlBudget()
     for (const element of diagrams) {
       const chart = element.getAttribute('data-chart') ?? ''
       const isDbml = element.dataset.type === 'dbml'
       const isPlantUml = element.dataset.type === 'plantuml'
       const label = isPlantUml ? 'PlantUML' : isDbml ? 'DBML' : 'DOT'
       const renderer = isPlantUml ? plantumlRenderer : isDbml ? dbmlRenderer : dotRenderer
-      if (isPlantUml) { plantUmlBlocks++; plantUmlBytes = addPlantUmlBytes(plantUmlBytes, chart) }
+      const budgetError = isPlantUml ? plantUmlBudget.admit(chart) : undefined
       element.textContent = `Rendering ${label}…`
       if (isPlantUml) { const source = document.createElement('pre'); source.textContent = chart; element.append(source) }
       const owner = `${documentId}:${map.owner.revision}:${generation}`
-      const rendered = isPlantUml && (plantUmlBlocks > PLANTUML_DOCUMENT_LIMITS.blocks || plantUmlBytes > PLANTUML_DOCUMENT_LIMITS.inputBytes)
-        ? Promise.reject(new Error('PlantUML document budget exceeded'))
+      const rendered = budgetError
+        ? Promise.reject(new Error(budgetError))
         : renderer.render(chart, owner, abort.signal)
       rendered.then(svg => {
         if (!ownsPreview(element)) return
@@ -1084,12 +1079,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       }).catch(error => {
         if (!ownsPreview(element)) return
         const message = `${label} error: ${error instanceof Error ? error.message : String(error)}`
-        if (standalonePreview) showPreviewFenceFallback(element, message, chart)
-        else {
-          element.textContent = message
-          if (isPlantUml) { const source = document.createElement('pre'); source.textContent = chart; element.append(source) }
-          element.setAttribute('role', 'status')
-        }
+        showPreviewFenceFallback(element, message, chart)
         syncRef.current?.invalidate()
       })
     }
@@ -1108,11 +1098,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
       }).catch(error => {
         if (!ownsPreview(element)) return
         const message = `Math error: ${error.message}`
-        if (standalonePreview) showPreviewFenceFallback(element, message, chart)
-        else {
-          element.textContent = `${message}\n${chart}`
-          element.setAttribute('role', 'status')
-        }
+        showPreviewFenceFallback(element, message, chart)
         syncRef.current?.invalidate()
       })
     }
@@ -1128,13 +1114,12 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         } catch (error) {
           if (!ownsPreview(element)) return
           const message = `Mermaid error: ${String(error)}`
-          if (standalonePreview) showPreviewFenceFallback(element, message, chart)
-          else element.textContent = message
+          showPreviewFenceFallback(element, message, chart)
         }
         syncRef.current?.invalidate()
       }
     })
-  }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, reloadCount, showPreview, standalonePreview, viewMode])
+  }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, reloadCount, showPreview, viewMode])
 
   useLayoutEffect(() => {
     const root = previewRef.current, scroller = previewScrollRef.current, overlay = previewGutterRef.current

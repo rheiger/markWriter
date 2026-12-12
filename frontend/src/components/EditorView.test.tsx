@@ -1,4 +1,5 @@
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { readFileSync } from 'node:fs'
 import { foldedRanges } from '@codemirror/language'
 import { EditorView as CMView } from '@codemirror/view'
 import { SearchQuery, setSearchQuery, findNext, openSearchPanel } from '@codemirror/search'
@@ -9,6 +10,43 @@ import type { Editor } from '@tiptap/core'
 import { EditorView, restoreSourcePatch, type EditorViewRef } from './EditorView'
 import { toWysiwygHtml } from '../lib/markdown'
 import { saveWithDialog, useAppStore } from '../store/useAppStore'
+import mermaid from 'mermaid'
+
+it('keeps a malformed fence readable across views and preserves the mixed document through Undo', async () => {
+  useAppStore.setState({ documents: [], currentDocument: null, error: null })
+  const source = readFileSync('../tools/fixtures/mixed-fences/adversarial.md', 'utf8').replaceAll('\n', '\r\n')
+  const before = vi.mocked(mermaid.render).getMockImplementation()
+  vi.mocked(mermaid.render).mockImplementation(async (_id, chart) => {
+    if (chart.includes('Draft --> [')) throw new Error('Invalid diagram')
+    return { svg: '<svg><text>Recovered diagram</text></svg>', diagramType: 'flowchart' }
+  })
+  try {
+    const { ref, editor, container } = await mount(source)
+    const check = async (surface: string) => {
+      const bad = `${surface} [data-type="mermaid"]`
+      await waitFor(() => expect(container.querySelector(`${bad} pre`)?.textContent).toBe('flowchart LR\n  Draft --> [\n'))
+      expect(container.querySelector(`${bad} [role=status]`)?.textContent).toContain('Invalid diagram')
+      await waitFor(() => expect(container.querySelector(`${bad} svg`)?.textContent).toBe('Recovered diagram'))
+      expect(ref.current!.getMarkdown()).toBe(source)
+    }
+    await check('.tiptap')
+    act(() => editor.commands.insertContentAt(1, 'Edited '))
+    act(() => ref.current!.undo())
+    await markdown(ref)
+    await check('.markwriter-preview')
+    act(() => ref.current!.setMode('preview'))
+    await check('.markwriter-preview')
+    expect(container.querySelector('.markwriter-preview a')?.getAttribute('title')).toBe('https://example.com/')
+    expect(container.querySelector('.markwriter-preview a')?.hasAttribute('href')).toBe(false)
+    await markdown(ref)
+    act(() => ref.current!.selectAll())
+    expect(ref.current!.getSelection()).toBe(source)
+    expect(useAppStore.getState().currentDocument).toMatchObject({ content: source, isDirty: false })
+  } finally {
+    if (before) vi.mocked(mermaid.render).mockImplementation(before)
+    else vi.mocked(mermaid.render).mockReset()
+  }
+})
 
 const chart = 'flowchart TD\n  A["<b>Start</b> & finish"] --> B[End]'
 const fixture = '# Document\n\nA paragraph.\n\n```mermaid\n' + chart + '\n```\n\n| Name | Value |\n| --- | --- |\n| **Bold** | a \\| b |\n\n- [x] Done\n- [ ] Pending\n'
@@ -457,13 +495,17 @@ describe('document fidelity with real editors', () => {
     const { plantumlRenderer } = await import('../lib/plantumlRenderer')
     const spy = vi.spyOn(plantumlRenderer, 'render').mockResolvedValue('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>rendered</text></svg>')
     try {
-      const source = Array.from({ length: 5 }, (_, i) => `\`\`\`plantuml\n@startuml\nAlice -> Bob : ${i}\n@enduml\n\`\`\``).join('\n\n')
+      const oversized = '```plantuml\n' + '漢'.repeat(6000) + '\n```'
+      const controls = Array.from({ length: 5 }, (_, i) => `\`\`\`plantuml\n@startuml\nAlice -> Bob : ${i}\n@enduml\n\`\`\``)
+      const source = [oversized, ...controls].join('\n\n')
       const { ref, container } = await mount(source)
       await waitFor(() => expect(container.querySelectorAll('.tiptap [data-type="plantuml"] svg')).toHaveLength(4))
-      expect(container.querySelectorAll('.tiptap [data-type="plantuml"]')[4].querySelector('pre')?.textContent).toContain('Alice -> Bob : 4')
+      expect(container.querySelector('.tiptap [data-type="plantuml"] [role=status]')?.textContent).toContain('PlantUML input limit exceeded')
+      expect(container.querySelectorAll('.tiptap [data-type="plantuml"]')[5].querySelector('pre')?.textContent).toContain('Alice -> Bob : 4')
       await markdown(ref)
       await waitFor(() => expect(container.querySelectorAll('.markwriter-preview [data-type="plantuml"] svg')).toHaveLength(4))
-      expect(container.querySelectorAll('.markwriter-preview [data-type="plantuml"]')[4].querySelector('pre')?.textContent).toContain('Alice -> Bob : 4')
+      expect(container.querySelector('.markwriter-preview [data-type="plantuml"] [role=status]')?.textContent).toContain('PlantUML input limit exceeded')
+      expect(container.querySelectorAll('.markwriter-preview [data-type="plantuml"]')[5].querySelector('pre')?.textContent).toContain('Alice -> Bob : 4')
       await wysiwyg(ref)
       await waitFor(() => expect(container.querySelectorAll('.tiptap [data-type="plantuml"] svg')).toHaveLength(4))
       expect(ref.current!.getMarkdown()).toBe(source)

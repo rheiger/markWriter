@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react'
 import mermaid from 'mermaid'
 import { useAppStore } from '../store/useAppStore'
 import { useResolvedDark } from '../lib/theme'
+import { showFenceSourceFallback } from '../lib/fenceFallback'
 
 interface MermaidRendererProps {
   chart: string
@@ -66,8 +67,9 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
         if (cancelled) return
         console.error('[MERMAID] Error rendering diagram:', error)
         
-        // Show error message to user
-        container.textContent = `Mermaid Diagram Error: ${String(error)}`
+        const fallback = container.ownerDocument.createElement('div')
+        showFenceSourceFallback(fallback, `Mermaid Diagram Error: ${String(error)}`, chart)
+        container.replaceChildren(fallback)
       }
     }
 

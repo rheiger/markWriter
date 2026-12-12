@@ -60,6 +60,12 @@ describe('static Finder Markdown with the editor closed', () => {
       expect(labels(doc)).toEqual([[2,'block']])
     }
   })
+  it('keeps a later math block eligible after a single oversized fence', async () => {
+    const oversized = 'x'.repeat(256 * 1024 + 1)
+    const doc = await render(['```math', oversized, '```', '', '```math', String.raw`\frac{1}{2}`, '```'].join('\n'))
+    expect(doc.querySelector('pre code')?.textContent).toBe(oversized + '\n')
+    expect(doc.querySelector('math mfrac')).not.toBeNull()
+  })
   it('preserves multiline highlight spans, indented code and nested block line origins', async () => {
     const doc = await render('> - one\n>   - two\n\n```js\n/* one\n  two */ const y = 1\n```\n\n    raw\n    next')
     expect(labels(doc)).toEqual([[1,'source'],[2,'source'],[1,'snippet'],[2,'snippet'],[9,'source'],[10,'source']])
