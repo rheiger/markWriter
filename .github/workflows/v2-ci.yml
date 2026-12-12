@@ -79,6 +79,11 @@ jobs:
       - name: Install Linux WebKit and desktop dependencies
         if: runner.os == 'Linux'
         run: bash tools/setup-linux-packages.sh native
+      - name: Test Windows file dialog lookup and failure handling
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./tools/test-package-dialog-windows-filename.ps1
       - name: Qualify reversible macOS bundle replacement
         if: runner.os == 'macOS'
         timeout-minutes: 3

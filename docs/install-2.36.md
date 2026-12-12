@@ -1,8 +1,8 @@
-# Install, upgrade and roll back MarkWriter 2.36.11
+# Install, upgrade and roll back MarkWriter 2.36.12
 
 **Upgrading from MarkWriter 2.32–2.35?** If Check for Updates fails, open the [official GitHub release page](https://github.com/rheiger/markWriter/releases/latest) in your browser, download the installer for your system and verify it against that release’s `SHA256SUMS`. Save your work and quit the editor before upgrading. Older installations need this manual step to receive the repaired checker.
 
-These installation instructions apply to the MarkWriter 2.36.11 GitHub Release packages. Download the package for your system from that release. Before installing, compare your package's SHA-256 digest with the corresponding entry in `SHA256SUMS`. Keep the previous installer and back up your MarkWriter profile before upgrading.
+These installation instructions apply to the MarkWriter 2.36.12 GitHub Release packages. Download the package for your system from that release. Before installing, compare your package's SHA-256 digest with the corresponding entry in `SHA256SUMS`. Keep the previous installer and back up your MarkWriter profile before upgrading.
 
 Before rolling back, save any drafts you want to keep and quit MarkWriter. Keep
 a separate copy of your Markdown files and the entire current profile, including
@@ -16,7 +16,7 @@ guesses for unlabeled fences. **View → Syntax highlighting** controls
 highlighting as a whole. After restoring v2.35.10, confirm the version in
 **About MarkWriter**, open a known saved document, review any recovered draft
 and check the detection setting before making further edits. Quit v2.35.10
-before reinstalling v2.36.11. Review any external-change warnings on documents
+before reinstalling v2.36.12. Review any external-change warnings on documents
 changed during the downgrade.
 
 ## Choose a default editor
@@ -25,7 +25,7 @@ To open a Markdown file once, right-click it and choose **Open With → MarkWrit
 
 ## Download the sample documents
 
-Choose **Help → Download Sample Files…**. MarkWriter proposes the `MarkWriter Samples` subfolder of the system Downloads folder. Choose a different destination if needed. The app downloads `MarkWriter-2.36.11-samples.zip` from the matching GitHub release and verifies the ZIP before saving. A cancelled or failed transfer leaves any previously saved sample pack in place. The User Guide remains available offline.
+Choose **Help → Download Sample Files…**. MarkWriter proposes the `MarkWriter Samples` subfolder of the system Downloads folder. Choose a different destination if needed. The app downloads `MarkWriter-2.36.12-samples.zip` from the matching GitHub release and verifies the ZIP before saving. A cancelled or failed transfer leaves any previously saved sample pack in place. The User Guide remains available offline.
 
 Compare the saved ZIP with `SHA256SUMS`, extract it to a writable folder, and start with the archive’s `README.md` for filenames, expected output, and platform coverage. Open copies of any samples you want to edit.
 
@@ -121,7 +121,7 @@ used a location other than the default shown above.
 
 ## macOS on Apple silicon
 
-Mount `MarkWriter-2.36.11-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
+Mount `MarkWriter-2.36.12-macos-arm64.dmg` and copy `MarkWriter.app` to a staging folder. Eject the image, then run `codesign --verify --deep --strict` with the path to the staged app. The released app and bundled Quick Look extension carry ad hoc integrity seals. See the release manifest for their trust and notarization status. For a fresh install, move the verified app to Applications and open it. When replacing an older copy, use the upgrade and rollback procedure below before moving the verified app into place.
 
 MarkWriter registers as a default-rank editor for `.md`, `.markdown`, `.mdown` and `.mkd`. To choose it for an account with another Markdown editor, select a Markdown file in Finder, choose **File → Get Info → Open with → MarkWriter**, click **Change All…** and confirm. Double-click another Markdown file to verify. [Apple’s Finder instructions](https://support.apple.com/guide/mac-help/mh35597/mac)
 
@@ -148,24 +148,24 @@ The Windows installer, editor and Explorer preview DLL are unsigned. Check the i
 
 ## Ubuntu 26.04 x64
 
-Close any running MarkWriter before replacing the editor package. Install with `sudo apt install ./MarkWriter-2.36.11-ubuntu-26.04-x64.deb`. In GNOME Files, right-click a Markdown file (`.md`, `.markdown` or `.mkd`), select **Open With…**, and choose **MarkWriter**. Enable **Always use for this file type** only if you want to change the default Markdown editor. Manage the optional Sushi and Dolphin preview providers separately and remove or disable them before replacing their files during rollback. See the [Files preview instructions](#gnome-files-preview-on-debian-13-and-ubuntu-2604-amd64) and [Dolphin instructions](#dolphin-thumbnails-on-debian-13-and-ubuntu-2604-amd64) below. To remove the editor, close it and run `sudo apt remove mark-writer`. For rollback, keep the profile backup and reinstall the [previous verified DEB](https://github.com/rheiger/markWriter/releases/tag/v2.35.10) with `sudo apt install --allow-downgrades ./MarkWriter-2.35.10-ubuntu-26.04-x64.deb`. Open a saved document from the editor and verify your recovery drafts.
+Close any running MarkWriter before replacing the editor package. Install with `sudo apt install ./MarkWriter-2.36.12-ubuntu-26.04-x64.deb`. In GNOME Files, right-click a Markdown file (`.md`, `.markdown` or `.mkd`), select **Open With…**, and choose **MarkWriter**. Enable **Always use for this file type** only if you want to change the default Markdown editor. Manage the optional Sushi and Dolphin preview providers separately and remove or disable them before replacing their files during rollback. See the [Files preview instructions](#gnome-files-preview-on-debian-13-and-ubuntu-2604-amd64) and [Dolphin instructions](#dolphin-thumbnails-on-debian-13-and-ubuntu-2604-amd64) below. To remove the editor, close it and run `sudo apt remove mark-writer`. For rollback, keep the profile backup and reinstall the [previous verified DEB](https://github.com/rheiger/markWriter/releases/tag/v2.35.10) with `sudo apt install --allow-downgrades ./MarkWriter-2.35.10-ubuntu-26.04-x64.deb`. Open a saved document from the editor and verify your recovery drafts.
 
 MarkWriter can check for stable updates at startup and every 24 hours while it is running. Automatic checks can be turned off in Settings. Choose **Skip This Release** to suppress automatic notices for that version, or **Remind Me Later** to defer the next notice for 24 hours. To check manually, use **MarkWriter → Check for Updates…** on macOS or **Help → Check for Updates…** on Windows and Ubuntu. When a matching installer is available, the download opens in your default browser for manual installation.
 
-The first graphical session can offer [optional preview setup](https://github.com/rheiger/markWriter/blob/v2.36.11/docs/linux-preview-setup.md). You can skip it and keep using the editor. Choose **Help → Preview Setup…** to inspect Files and Dolphin separately. Follow the offline instructions for the installed managers, then recheck and test a Markdown file in each. A failed setup leaves a warning with a bounded diagnostic you can copy. After a successful test, confirm it in Preview Setup to clear that companion’s warning.
+The first graphical session can offer [optional preview setup](https://github.com/rheiger/markWriter/blob/v2.36.12/docs/linux-preview-setup.md). You can skip it and keep using the editor. Choose **Help → Preview Setup…** to inspect Files and Dolphin separately. Follow the offline instructions for the installed managers, then recheck and test a Markdown file in each. A failed setup leaves a warning with a bounded diagnostic you can copy. After a successful test, confirm it in Preview Setup to clear that companion’s warning.
 
 ## Dolphin thumbnails on Debian 13 and Ubuntu 26.04 amd64
 
 Install Dolphin and the companion for your distribution from the verified release directory. On Ubuntu 26.04 use
 
 ```sh
-sudo apt install dolphin ./MarkWriter-2.36.11-ubuntu-26.04-x64-dolphin-preview.deb
+sudo apt install dolphin ./MarkWriter-2.36.12-ubuntu-26.04-x64-dolphin-preview.deb
 ```
 
 On Debian 13 use
 
 ```sh
-sudo apt install dolphin ./MarkWriter-2.36.11-debian-13-x64-dolphin-preview.deb
+sudo apt install dolphin ./MarkWriter-2.36.12-debian-13-x64-dolphin-preview.deb
 ```
 
 Open Dolphin. Under **Configure Dolphin → Interface → Previews**, enable **MarkWriter Markdown**. In **View**, turn on **Show Previews** (F12). This also applies to Dolphin in a GNOME session. To remove the provider, close Dolphin, run `sudo apt remove markwriter-dolphin-preview` and reopen Dolphin. The license is installed under `/usr/share/doc/markwriter-dolphin-preview/`.
@@ -176,8 +176,8 @@ Files uses Sushi when you select a file and press **Space**. The editor DEB targ
 
 | System | Sushi package version | Verified ZIP to extract |
 | --- | --- | --- |
-| Debian 13 amd64 | `46.0-2` | `MarkWriter-2.36.11-debian-13-x64-sushi-preview.zip` |
-| Ubuntu 26.04 amd64 | `50.0-0ubuntu0.1` | `MarkWriter-2.36.11-ubuntu-26.04-x64-sushi-preview.zip` |
+| Debian 13 amd64 | `46.0-2` | `MarkWriter-2.36.12-debian-13-x64-sushi-preview.zip` |
+| Ubuntu 26.04 amd64 | `50.0-0ubuntu0.1` | `MarkWriter-2.36.12-ubuntu-26.04-x64-sushi-preview.zip` |
 
 1. Install **Files** and **GNOME Sushi** from your distribution, for example with `sudo apt install nautilus gnome-sushi`. Check the installed version with `dpkg-query -W gnome-sushi`. Leave an unqualified build unchanged.
 2. Verify the ZIP against `SHA256SUMS`, then extract it into an empty directory. Keep this directory for removal. It includes the viewer, installer and MIT license.
