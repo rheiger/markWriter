@@ -1,0 +1,109 @@
+name: Historical Windows update observation
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths: ['.github/workflows/pi236-public-check.yml', '.github/qualification/pi236-observe-public.mjs']
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.2'
+      - name: Prepare disposable runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Require hosted Windows x64' }
+          New-Item -ItemType Directory -Path public-observation | Out-Null
+          cargo install tauri-driver --version 2.1.0 --locked
+          if ($LASTEXITCODE) { throw 'Driver setup failed' }
+          ./tools/setup-edge-driver.ps1
+          ./tools/setup-windows-acceptance.ps1
+      - name: Verify historical downloads and install on disposable runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/rheiger/markWriter/releases/download/v2.35.10'
+          $asset = 'MarkWriter-2.35.10-windows-x64.exe'
+          $installer = Join-Path $env:RUNNER_TEMP $asset
+          $manifest = Join-Path $env:RUNNER_TEMP 'windows-x64.manifest.json'
+          $binary = Join-Path $env:ProgramFiles 'MarkWriter\markwriter.exe'
+          $profileDir = Join-Path $env:RUNNER_TEMP 'markwriter-public-observation'
+          $expected = '3be841b31f69fe7b58c6c043a1c36b31634c3908b6becf2e74ca89d67cfbf82c'
+          if ((Test-Path $binary) -or (Test-Path $profileDir)) { throw 'Expected fresh runner' }
+          Invoke-WebRequest "$base/windows-x64.manifest.json" -OutFile $manifest -TimeoutSec 45
+          if ((Get-FileHash $manifest -Algorithm SHA256).Hash -ne '38eeefc4f19cae526f87c4476ddf9afb375340390cbb33f1addc0e7f709f2376') { throw 'Manifest digest mismatch' }
+          $m = Get-Content -Raw $manifest | ConvertFrom-Json
+          if ($m.version -ne '2.35.10' -or $m.source -ne '23e514a9b6b6a08f602341772cdf0f515744b77f' -or $m.asset.name -cne $asset -or $m.asset.size -ne 8275440 -or $m.asset.sha256 -ne $expected) { throw 'Unexpected baseline' }
+          Invoke-WebRequest "$base/$asset" -OutFile $installer -TimeoutSec 90
+          if ((Get-Item $installer).Length -ne $m.asset.size -or (Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Installer mismatch' }
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or (Get-FileHash $binary -Algorithm SHA256).Hash -ne $m.binaryInspection.sha256) { throw 'Installed image mismatch' }
+          New-Item -ItemType Directory -Path $profileDir | Out-Null
+          & icacls $profileDir /grant "$($env:USERNAME):(OI)(CI)M" | Out-Null
+          if ($LASTEXITCODE) { throw 'Profile access failed' }
+          '{"version":1,"config":{"automaticUpdateChecks":false}}' | Set-Content -Path (Join-Path $profileDir 'preferences.json') -Encoding utf8NoBOM
+          $runtime = $env:MARKWRITER_WEBVIEW_RUNTIME
+          if (!$runtime -or !(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'Missing WebView2' }
+          foreach ($range in @('0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','::/1','8000::/1')) {
+            New-NetFirewallRule -DisplayName ('Restrict observation WebView ' + [guid]::NewGuid()) -Direction Outbound -Action Block -Program $runtime -RemoteAddress $range | Out-Null
+          }
+          "MARKWRITER_BINARY=$binary" >> $env:GITHUB_ENV
+          "MARKWRITER_PROFILE_DIR=$profileDir" >> $env:GITHUB_ENV
+          $m | Select-Object version,source,asset,@{Name='installedSha256';Expression={$_.binaryInspection.sha256}} | ConvertTo-Json -Depth 4 | Set-Content public-observation/installation.json
+      - name: Observe installed Help menu in an ordinary user process
+        run: |
+          & $env:MARKWRITER_GSUDO --integrity Medium pwsh -NoProfile -Command "node .github/qualification/pi236-observe-public.mjs"
+          if ($LASTEXITCODE) { throw 'Installed observation failed' }
+      - name: Measure a separate anonymous response after the application check
+        if: always()
+        run: |
+          @'
+          import { writeFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const result = { independentRequest: true, historicalLimit: 1048576, complete: false };
+          try {
+            const response = await fetch('https://api.github.com/repos/rheiger/markWriter/releases?per_page=100', {
+              redirect: 'error', signal: AbortSignal.timeout(15000),
+              headers: { 'User-Agent': 'MarkWriter/2.35.10', Accept: 'application/vnd.github+json' },
+            });
+            result.status = response.status;
+            result.remaining = response.headers.get('x-ratelimit-remaining');
+            const chunks = [];
+            let n = 0;
+            for await (const chunk of response.body) {
+              n += chunk.length;
+              if (n > 2097152) throw new Error('budget');
+              chunks.push(chunk);
+            }
+            const data = Buffer.concat(chunks);
+            result.decodedBytes = n;
+            result.sha256 = createHash('sha256').update(data).digest('hex');
+            if (response.status === 200) {
+              const rows = JSON.parse(data);
+              if (!Array.isArray(rows)) throw new Error('shape');
+              result.releases = rows.length;
+              result.exceedsHistoricalLimit = n > result.historicalLimit;
+            }
+            result.complete = true;
+          } catch { result.measurementFailed = true; }
+          writeFileSync('public-observation/separate-request.json', JSON.stringify(result, null, 2));
+          console.log(result);
+          '@ | node --input-type=module
+          if ($LASTEXITCODE) { throw 'Measurement receipt failed' }
+      - name: Retain sanitized observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-windows-observation
+          path: public-observation/
+          if-no-files-found: error
+          retention-days: 7
