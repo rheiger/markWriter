@@ -28,7 +28,7 @@ enum PreviewRenderer {
 
     private static func literal(_ text: String, notice: String, language: String? = nil) -> String {
         let attribute = language.map { " data-language=\"\(escape($0))\"" } ?? ""
-        return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(escape(text))</pre>")
+        return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(sourceContent(text))</pre>")
     }
 
     static func render(data: Data, extension ext: String, filename: String? = nil, lineNumbers: Bool = false) -> String {
@@ -52,6 +52,10 @@ enum PreviewRenderer {
             }
             return literal(xml, notice: "Decoded binary property list", language: "xml")
         }
+        let objectiveSource = suffix == "m" || suffix == "mm"
+        if objectiveSource && data.contains(where: isBinaryControl) {
+            return page("<p>Binary data cannot be previewed as source. Only UTF-8 text is supported.</p>")
+        }
         let exactTextName = filename.map { ["Dockerfile", ".gitignore", ".dockerignore"].contains($0) } ?? false
         if exactTextName || ["jsonb", "lock", "spec", "plist", "ps1", "bat"].contains(suffix),
            data.contains(where: { $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 }) {
@@ -70,6 +74,10 @@ enum PreviewRenderer {
         }
         if let language = richSourceLanguage(suffix, text: text) { return source(text, language: language) }
         switch suffix {
+        case "m", "mm":
+            let reason = data.count > 128 * 1024 ? "Source exceeds the 128 KiB highlighting limit." :
+                "No clear Objective-C or Objective-C++ declaration near the start of the file."
+            return literal(text, notice: reason + " Showing literal text.")
         case "json":
             guard let result = JSONFormatter.format(text) else { return literal(text, notice: "Invalid JSON or formatting limit exceeded; showing Literal text.") }
             return page("<pre data-language=\"json\">\(escape(result))</pre>")
@@ -127,6 +135,10 @@ enum PreviewRenderer {
     static func richSourceLanguage(_ ext: String, text: String) -> String? {
         switch ext.lowercased() {
         case "c": return "c"
+        case "m", "mm":
+            // This path is also called before render() for selectable RTF.
+            guard text.utf8.count <= 128 * 1024, !text.utf8.contains(where: isBinaryControl) else { return nil }
+            return objectiveSourceLanguage(ext.lowercased(), text: text)
         case "rs": return "rust"
         case "swift": return "swift"
         case "sh", "bash": return "bash"
@@ -134,6 +146,27 @@ enum PreviewRenderer {
         case "plist" where hasXMLPlistHeader(text): return "xml"
         default: return nil
         }
+    }
+
+    private static func isBinaryControl(_ byte: UInt8) -> Bool {
+        (byte < 32 && byte != 9 && byte != 10 && byte != 13) || byte == 127
+    }
+
+    // .m may also be MATLAB and .mm may be a mind map. Look for a source
+    // directive or declaration at a line boundary, never arbitrary keywords
+    // in prose. Explicit Markdown labels do not need filename detection.
+    private static func objectiveSourceLanguage(_ suffix: String, text: String) -> String? {
+        let header = String(decoding: text.utf8.prefix(4096), as: UTF8.self)
+        let line = #"(?m)^\uFEFF?[ \t]*"#
+        let objc = line + #"(?:#[ \t]*import[ \t]*[<"]|@(?:interface|implementation|protocol|class|import)[ \t]+\w|"#
+            + #"@autoreleasepool\b|NSLog[ \t]*\([ \t]*@"|NSString[ \t]*\*|[-+][ \t]*\([\w \t*]+\)[ \t]*\w+[:; \t{])"#
+        if header.range(of: objc, options: .regularExpression) != nil {
+            return suffix == "mm" ? "objectivecpp" : "objectivec"
+        }
+        let cpp = line + #"(?:#[ \t]*include[ \t]*[<"]|constexpr[ \t]+\w|namespace[ \t]+\w+[ \t]*\{|"#
+            + #"using[ \t]+(?:namespace[ \t]+\w|\w+[ \t]*(?:::|=))|template[ \t]*<|std::\w)"#
+        if suffix == "mm", header.range(of: cpp, options: .regularExpression) != nil { return "objectivecpp" }
+        return nil
     }
 
     static func declinesExtension(_ ext: String) -> Bool {
@@ -146,11 +179,15 @@ enum PreviewRenderer {
         ["md", "markdown", "mdown", "mkd"].contains(ext.lowercased())
     }
 
-    private static func source(_ text: String, language: String) -> String {
+    private static func sourceContent(_ text: String) -> String {
         let preserved = escape(text).replacingOccurrences(of: "\r", with: "&#13;")
         // An HTML parser otherwise drops the first newline immediately after <pre>.
         let firstLine = text.utf8.first.map { $0 == 10 || $0 == 13 } == true ? "<!---->" : ""
-        return page("<pre data-language=\"\(language)\">\(firstLine)\(preserved)</pre>")
+        return firstLine + preserved
+    }
+
+    private static func source(_ text: String, language: String) -> String {
+        page("<pre data-language=\"\(language)\">\(sourceContent(text))</pre>")
     }
 
     private static func jsonSource(_ text: String, accepting: (Any) -> Bool = { _ in true }) -> String {

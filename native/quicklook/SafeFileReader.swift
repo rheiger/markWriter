@@ -8,20 +8,29 @@ enum FinderFileRoute {
     static func accepts(_ type: UTType?, filename: String, declarations: [String]) -> Bool {
         guard let type else { return false }
         if type == .data { return exactNames.contains(filename) }
+        let suffix = (filename as NSString).pathExtension.lowercased()
+        // Do not match a competing type for an ambiguous suffix (or an
+        // unrelated extension that another application maps to these UTIs).
+        if suffix == "m" || suffix == "mm" || type.conforms(to: .objectiveCSource) || type.conforms(to: .objectiveCPlusPlusSource) {
+            return declarations.contains(type.identifier) &&
+                ((suffix == "m" && type == .objectiveCSource) || (suffix == "mm" && type == .objectiveCPlusPlusSource))
+        }
         // public.data is present solely to receive extensionless names. Its many
         // subtypes are eligible only through a separately supported declaration.
         return declarations.lazy.filter { $0 != UTType.data.identifier }.contains {
             // Restrict only the new generic declaration so existing XML
             // declarations still match their previously supported subtypes.
-            if $0 == UTType.propertyList.identifier, (filename as NSString).pathExtension.lowercased() != "plist" {
+            if $0 == UTType.propertyList.identifier, suffix != "plist" {
                 return false
             }
             return UTType($0).map { type.conforms(to: $0) } ?? false
         }
     }
 
-    static func usesNativeMediaFallback(_ type: UTType) -> Bool {
-        type.conforms(to: .mpeg2TransportStream)
+    static func usesNativeMediaFallback(_ type: UTType, extension suffix: String) -> Bool {
+        // Another app may make TypeScript the preferred UTI for .ts. Still
+        // check the bytes before handing a possible movie to the text renderer.
+        suffix.lowercased() == "ts" || type.conforms(to: .mpeg2TransportStream)
     }
 
     // A binary transport stream and TypeScript source can have the same suffix and
@@ -46,7 +55,7 @@ enum FinderFileRoute {
         let metadata = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
         guard let type = metadata.contentType, accepts(type, filename: url.lastPathComponent, declarations: supported),
               !PreviewRenderer.declinesExtension(url.pathExtension) else { throw CocoaError(.featureUnsupported) }
-        let isTransport = usesNativeMediaFallback(type)
+        let isTransport = usesNativeMediaFallback(type, extension: url.pathExtension)
         if isTransport && (url.pathExtension.lowercased() != "ts" || (metadata.fileSize ?? 0) > PreviewRenderer.limit) {
             return nil
         }
