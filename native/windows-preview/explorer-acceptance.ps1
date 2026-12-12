@@ -38,10 +38,16 @@ public static class PreviewProcessIntegrity {
   [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
-  public static void DoubleClick(IntPtr window, int x, int y) {
-    if (GetForegroundWindow() != window || !SetCursorPos(x, y) || GetForegroundWindow() != window)
-      throw new InvalidOperationException("Fixture Explorer window lost focus.");
+  static void VerifyTarget(IntPtr window, uint expectedPid) {
+    if (expectedPid == 0 || GetForegroundWindow() != window ||
+        GetWindowThreadProcessId(window, out uint owner) == 0 || owner != expectedPid)
+      throw new InvalidOperationException("Fixture Explorer window lost focus or changed owner.");
+  }
+  public static void DoubleClick(IntPtr window, uint expectedPid, int x, int y) {
+    VerifyTarget(window, expectedPid);
+    if (!SetCursorPos(x, y)) throw new InvalidOperationException("Cannot position the pointer over the fixture.");
     for (int i = 0; i < 2; i++) {
+      VerifyTarget(window, expectedPid);
       mouse_event(2, 0, 0, 0, UIntPtr.Zero);
       mouse_event(4, 0, 0, 0, UIntPtr.Zero);
       if (i == 0) System.Threading.Thread.Sleep(60);
@@ -367,6 +373,13 @@ try {
       $webviewProfile = Join-Path $env:LOCALAPPDATA 'com.markwriter.app/EBWebView'
       Write-Host "Default WebView2 data folder present: $(Test-Path -LiteralPath $webviewProfile)"
     }
+    function Get-FixtureClickablePoint {
+      param($node)
+      # PowerShell requires the explicit Point(double, double) constructor.
+      # The initial coordinates must never be used if UI Automation fails.
+      $point = [System.Windows.Point]::new(0, 0)
+      if ($node.TryGetClickablePoint([ref]$point)) { return $point }
+    }
     function Invoke-FixtureDoubleClick($item) {
       # Only a selected file in this run's foreground Explorer window may
       # receive pointer input. Match both possible extension display settings.
@@ -384,12 +397,12 @@ try {
         $selectedNodes = @($view.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter) |
           Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -cin $names })
         if ($selectedNodes.Count -ne 1) { continue }
-        $point = [System.Windows.Point]::new()
-        if (!$selectedNodes[0].TryGetClickablePoint([ref]$point)) { continue }
+        $point = Get-FixtureClickablePoint $selectedNodes[0]
+        if ($null -eq $point) { continue }
         $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
         for ($depth=0; $hit -and $depth -lt 12; $depth++) {
           if ([System.Windows.Automation.Automation]::Compare($hit, $selectedNodes[0])) {
-            [PreviewProcessIntegrity]::DoubleClick($explorerHwnd, [int]$point.X, [int]$point.Y)
+            [PreviewProcessIntegrity]::DoubleClick($explorerHwnd, $explorerPid, [int]$point.X, [int]$point.Y)
             return
           }
           $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
