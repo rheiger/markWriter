@@ -61,6 +61,27 @@ export function verifyUpdateDialog(observed, expected) {
 
 export const updateFixture = '# Update check acceptance\n\nGrüße 中文 — existing document.\n'
 
+const edit = ' Unsaved update-check edit.'
+const selection = 'existing'
+
+// Use ordinary WebDriver key input for both the edit and the range. The
+// fixture ends with an ASCII suffix, so moving back from Ctrl+End is
+// independent of line wrapping, font metrics and the CJK text before it.
+export function updateFixtureInput() {
+  const control = '\uE009', shift = '\uE008', home = '\uE011', end = '\uE010', left = '\uE012'
+  const down = value => ({ type: 'keyDown', value })
+  const up = value => ({ type: 'keyUp', value })
+  const tap = value => [down(value), up(value)]
+  const hold = (modifier, actions) => [down(modifier), ...actions, up(modifier)]
+  const back = text => [...text].flatMap(() => tap(left))
+  const suffix = updateFixture.slice(updateFixture.indexOf(selection) + selection.length)
+  return {
+    insert: [...hold(control, tap(home)), ...[...edit].flatMap(key =>
+      /[A-Z]/.test(key) ? hold(shift, tap(key.toLowerCase())) : tap(key))],
+    select: [...hold(control, tap(end)), ...back(suffix), ...hold(shift, back(selection))],
+  }
+}
+
 // The first result must disappear before the same error can count as a retry.
 // Keep the old node only in this isolated WebDriver session, never in the app.
 export async function retryOfflineUpdate({ run, click, wait }) {
@@ -106,37 +127,29 @@ export async function verifyUpdateCheck({
   await saveAs(saved)
   await wait(async () => await readFile(saved, 'utf8').catch(() => null) === source, 'update fixture exact Save As')
   await wait(() => run(`const t=document.querySelector('[role=tab][aria-selected=true]');return t?.textContent.includes('update-check-saved.md')&&!t.querySelector('[aria-label=Unsaved]')&&!document.querySelector('.status-item.loading')`), 'update fixture save completed')
-  const snapshot = () => run(`const a=document.querySelector('[data-active=true]');return {id:a.getAttribute('data-document-id'),text:a.querySelector('.cm-content').textContent,unsaved:!!document.querySelector('[role=tab][aria-selected=true] [aria-label=Unsaved]')}`)
+  const snapshot = () => run(`const a=document.querySelector('[data-active=true]');return {id:a.getAttribute('data-document-id'),text:[...a.querySelectorAll('.cm-content > .cm-line')].map(line=>line.textContent).join('\\n'),unsaved:!!document.querySelector('[role=tab][aria-selected=true] [aria-label=Unsaved]')}`)
   const before = await snapshot()
   assert.equal(before.unsaved, false)
-  const edit = ' Unsaved update-check edit.'
-  await run(`const editor=document.querySelector('[data-active=true] .cm-content');editor.focus();document.execCommand('insertText',false,arguments[0])`, edit)
-  const dirty = await wait(async () => {
-    const state = await snapshot()
-    return state.unsaved && state.text.includes(edit) ? state : false
-  }, 'live unsaved update fixture')
-  assert.equal(dirty.id, before.id)
+  assert.equal(before.text, source)
+  const keys = actions => request('POST', `/session/${session}/actions`, { actions: [{
+    type: 'key', id: 'update-fixture', actions,
+  }] })
+  const input = updateFixtureInput()
+  await run("document.querySelector('[data-active=true] .cm-content').focus()")
+  await keys(input.insert)
+  const dirty = { ...before, text: edit + source, unsaved: true }
+  await wait(async () => isDeepStrictEqual(await snapshot(), dirty), 'live unsaved update fixture')
   assert.equal(await readFile(saved, 'utf8'), source)
 
-  const selection = 'existing'
-  assert.equal(await run(`
-    const editor = document.querySelector('[data-active=true] .cm-content')
-    const nodes = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
-    while (nodes.nextNode()) {
-      const node = nodes.currentNode, start = node.data.indexOf(arguments[0])
-      if (start < 0) continue
-      editor.focus()
-      getSelection().setBaseAndExtent(node, start, node, start + arguments[0].length)
-      return true
-    }
-    return false`, selection), true, 'select the unique fixture word')
+  await keys(input.select)
   const selected = () => run(`
     const editor = document.querySelector('[data-active=true] .cm-content')
     const selection = getSelection()
-    return editor.contains(selection.anchorNode) && editor.contains(selection.focusNode) && selection.toString()`)
-  await wait(async () => await selected() === selection && await run(`
-    return [...document.querySelectorAll('[data-active=true] .cm-selectionBackground')]
-      .some(node => node.getBoundingClientRect().width > 0)`), 'CodeMirror drew the dirty editor selection')
+    return document.activeElement === editor && editor.contains(selection.anchorNode) &&
+      editor.contains(selection.focusNode) && selection.toString() === arguments[0] &&
+      [...document.querySelectorAll('[data-active=true] .cm-selectionBackground')]
+        .some(node => node.getBoundingClientRect().width > 0)`, selection)
+  await wait(selected, 'CodeMirror drew the dirty editor selection')
   const checkDialog = async () => {
     const observed = await wait(() => run(`
       const dialog = document.querySelector('dialog[open][aria-label="Check for Updates"]')
@@ -166,8 +179,9 @@ export async function verifyUpdateCheck({
   await click('//dialog[@aria-label="Check for Updates"]//button[normalize-space(.)="Close"]')
   await wait(() => run('return !document.querySelector(\'dialog[open][aria-label="Check for Updates"]\')'), 'update dialog closes')
   assert.deepEqual(await snapshot(), dirty, 'Update check leaves the unsaved document and dirty state unchanged')
-  // Test the editor's stored range through a normal command. Calling focus()
-  // on the raw contenteditable can itself move the caret before we measure it.
+  // A painted range alone can mask a collapsed native caret. Do not focus
+  // or reselect here. Check both the browser range and the editor command.
+  await wait(selected, 'the focused editor retains the native selection after the update dialog')
   assert.equal(await readFile(saved, 'utf8'), source)
   await click('//button[@title="Bold"]')
   const formatted = { ...dirty, text: dirty.text.replace(selection, '**' + selection + '**') }
