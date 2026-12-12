@@ -10,6 +10,7 @@ const suffixes = new Map([
   ['sushi', 'ubuntu-26.04-x64-sushi-preview.zip'],
   ['dolphin', 'ubuntu-26.04-x64-dolphin-preview.deb'],
   ['dolphin-debian', 'debian-13-x64-dolphin-preview.deb'],
+  ['sushi-debian', 'debian-13-x64-sushi-preview.zip'],
 ])
 
 function assetName(version, component) {
@@ -46,9 +47,14 @@ export async function recordShellPreviewAsset(directory, { version, source, comp
 }
 
 function requiredComponents(version) {
-  const [major, minor] = version.split('.').map(Number)
-  return [...suffixes.keys()].filter(component =>
-    component !== 'dolphin-debian' || major > 2 || (major === 2 && minor >= 35))
+  const [major, minor, patch] = version.split('.').map(Number)
+  return [...suffixes.keys()].filter(component => {
+    if (component === 'dolphin-debian') return major > 2 || (major === 2 && minor >= 35)
+    if (component === 'sushi-debian') {
+      return major > 2 || (major === 2 && (minor > 36 || (minor === 36 && patch >= 2)))
+    }
+    return true
+  })
 }
 
 export async function verifyShellPreviewAssets(directory, { version, source }) {
