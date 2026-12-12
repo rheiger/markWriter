@@ -10,6 +10,7 @@ import { verifyLongCode } from './long-code-acceptance.mjs'
 import { verifyInstalledMixedFences } from './mixed-fence-installed-acceptance.mjs'
 import { verifyInstalledLineNumbers } from './editor-gutters-installed-acceptance.mjs'
 import { verifyInstalledSampleDownload } from './sample-download-installed-acceptance.mjs'
+import { verifyUbuntuPreviewSetup } from './ubuntu-preview-setup-acceptance.mjs'
 import { openStagedSampleDelivery } from './staged-sample-delivery.mjs'
 import { exerciseProfileRollback, profileRollbackPhases, sha256 } from './profile-rollback-acceptance.mjs'
 import { tomlEditorFixture, tomlLargeRenderedFixture } from './toml-fixtures.mjs'
@@ -28,7 +29,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 const root=resolve(import.meta.dirname,'..')
 const rollbackPhase = process.argv[2] === '--profile-rollback' ? process.argv[3] : undefined
 const online = process.argv[2] === '--update-online'
-if (online) {
+const previewSetup = process.argv[2] === '--preview-setup'
+const previewWorkspace = process.env.MARKWRITER_PREVIEW_WORKSPACE
+if (previewSetup) {
+ assert.ok(process.argv.length === 3 && process.platform === 'linux' && process.arch === 'x64' && process.getuid() !== 0 &&
+   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
+   previewWorkspace && /^\/tmp\/markwriter-preview-setup\.[A-Za-z0-9]+$/.test(previewWorkspace) &&
+   process.env.MARKWRITER_PROFILE_DIR === join(previewWorkspace, 'profile') &&
+   process.env.XDG_DATA_HOME === join(previewWorkspace, 'data') &&
+   process.env.XDG_CONFIG_HOME === join(previewWorkspace, 'config') && process.env.MARKWRITER_BINARY === '/usr/bin/markwriter',
+ 'Preview setup requires an ordinary installed editor and private XDG paths on a disposable Ubuntu runner')
+} else if (online) {
  assert.equal(process.argv.length, 3, 'Online discovery is a separate journey')
  assert.ok(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
    'Online update discovery requires a disposable hosted runner')
@@ -39,9 +50,10 @@ if (online) {
    process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
  'Profile rollback requires a dedicated workspace on a disposable hosted runner')
 }
-const artifacts = join(root, 'package-acceptance-results', ...(rollbackPhase ? ['profile-rollback'] : online ? ['update-online'] : []))
+const journey = rollbackPhase ? 'profile-rollback' : online ? 'update-online' : previewSetup ? 'ubuntu-preview-setup' : ''
+const artifacts = join(root, 'package-acceptance-results', journey)
 const diagnostics = rollbackPhase ? join(artifacts, rollbackPhase) : artifacts
-const fixture=await mkdtemp(join(tmpdir(),'markwriter-installed-'))
+const fixture=await mkdtemp(join(previewSetup ? previewWorkspace : tmpdir(),'markwriter-installed-'))
 if (online) {
  const isolated = await mkdtemp(join(tmpdir(), 'markwriter-update-online-'))
  await writeFile(join(isolated, 'preferences.json'), JSON.stringify({ version: 1, config: { automaticUpdateChecks: false } }), { flag: 'wx' })
@@ -50,9 +62,13 @@ if (online) {
 const profile=process.env.MARKWRITER_PROFILE_DIR
 assert.ok(profile && resolve(profile)===profile,'Explicit isolated production profile required')
 await mkdir(diagnostics,{recursive:true}); await mkdir(profile,{recursive:true})
+if (previewSetup) {
+ await writeFile(join(profile, 'preferences.json'),
+   JSON.stringify({ version: 1, config: { automaticUpdateChecks: false } }), { flag: 'wx' })
+}
 const binary=process.env.MARKWRITER_BINARY; assert.ok(binary,'Installed binary path required')
 const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
-const nativeSamples = !online && !rollbackPhase && includesNativeSampleDownload(version)
+const nativeSamples = !journey && includesNativeSampleDownload(version)
 const delivery = nativeSamples && await openStagedSampleDelivery(version,
  join(artifacts, 'sample-pack', `MarkWriter-${version}-samples.zip`), join(artifacts, 'sample-pack', 'SHA256SUMS'))
 const source='# Installed package\n\nA paragraph with **same** and a [link](https://example.invalid).\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph {rankdir=LR; a [label=" a ",shape=box]; a -> b}\n```\n\n~~~~graphviz\ndigraph { offline -> ready }\n~~~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n'
@@ -132,7 +148,7 @@ async function newDocument(){
  await menu('File','New')
  await wait(()=>run('const id=document.querySelector("[data-active=true]")?.getAttribute("data-document-id");return !!id&&id!==arguments[0]',previous),'new native document visible before editor interaction')
 }
-async function dialog(path, sampleAction){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path,...(sampleAction?['-SampleAction',sampleAction]:[])]:[join(root,'tools/package-dialog-linux.sh'),path,...(sampleAction?[sampleAction]:[])],{stdio:['ignore','pipe','pipe'],env:rollbackPhase?{...process.env,MARKWRITER_PACKAGE_DIALOG_EVIDENCE:diagnostics}:process.env});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
+async function dialog(path, sampleAction){await new Promise((res,rej)=>{const p=spawn(process.platform==='win32'?'pwsh':'bash',process.platform==='win32'?['-NoProfile','-File',join(root,'tools/package-dialog-windows.ps1'),'-Path',path,...(sampleAction?['-SampleAction',sampleAction]:[])]:[join(root,'tools/package-dialog-linux.sh'),path,...(sampleAction?[sampleAction]:[])],{stdio:['ignore','pipe','pipe'],env:rollbackPhase||previewSetup?{...process.env,MARKWRITER_PACKAGE_DIALOG_EVIDENCE:diagnostics}:process.env});let text='';p.stdout.on('data',c=>text+=c);p.stderr.on('data',c=>text+=c);p.on('error',rej);p.on('exit',code=>code===0?res():rej(new Error('OS dialog automation failed: '+text)))})}
 const typeNativeKey = value => request('POST', `/session/${session}/actions`, { actions: [{
   type: 'key', id: 'mixed-fence-typing', actions: [{ type: 'keyDown', value }, { type: 'keyUp', value }],
 }] })
@@ -662,6 +678,13 @@ try{
  } else if (online) {
   await installedUpdates('online')
   console.log('Installed online update discovery passed')
+ } else if (previewSetup) {
+  await verifyUbuntuPreviewSetup({
+   root, profile, dir: fixture, artifacts, version, driverPid: driver.pid, binary,
+   run, click, wait, menu, open: openDocument, mode, dialog, restart: restartOwnedApplication,
+   screenshot: () => request('GET', `/session/${session}/screenshot`),
+  })
+  console.log('Installed Ubuntu Preview Setup passed')
  } else await verifyInstalledPackage()
 }catch(error){if(session){const alert=await request('GET',`/session/${session}/alert/text`).catch(()=>null);if(alert)await writeFile(join(diagnostics,'native-alert.json'),JSON.stringify({alert},null,2));const html=await request('GET',`/session/${session}/source`).catch(()=>null);if(html)await writeFile(join(diagnostics,'failure.html'),html);const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(diagnostics,'failure.png'),Buffer.from(shot,'base64'))}throw error}
 finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(diagnostics,'driver.log'),log)

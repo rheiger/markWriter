@@ -170,6 +170,11 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '0'
         run: xvfb-run -a dbus-run-session -- bash tools/package-desktop-linux.sh --update-online
+      - name: Exercise optional Linux Preview Setup in the installed editor
+        if: runner.os == 'Linux'
+        run: |
+          package_version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          bash tools/test-ubuntu-preview-setup.sh "src-tauri/target/release/bundle/deb/MarkWriter_${package_version}_amd64.deb"
       - name: Seal and qualify the final macOS DMG
         if: runner.os == 'macOS'
         run: bash tools/install-package-macos.sh
