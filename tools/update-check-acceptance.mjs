@@ -59,6 +59,27 @@ export function verifyUpdateDialog(observed, expected) {
   throw new Error(`Installed update check: ${reason}`)
 }
 
+export const updateFixture = '# Update check acceptance\n\nGrüße 中文 — existing document.\n'
+
+// The first result must disappear before the same error can count as a retry.
+// Keep the old node only in this isolated WebDriver session, never in the app.
+export async function retryOfflineUpdate({ run, click, wait }) {
+  const armed = await run(`
+    const dialog = document.querySelector('dialog[open][aria-label="Check for Updates"]')
+    const retry = [...dialog.querySelectorAll('button')].find(b => !b.disabled && b.textContent.trim() === 'Retry')
+    if (!retry) return false
+    window.__previousUpdateRetry = retry
+    return true`)
+  assert.equal(armed, true)
+  try {
+    await click('//dialog[@aria-label="Check for Updates"]//button[normalize-space(.)="Retry"]')
+    await wait(() => run('return window.__previousUpdateRetry?.isConnected === false'),
+      'Retry leaves the first offline result before discovery completes again')
+  } finally {
+    await run('delete window.__previousUpdateRetry')
+  }
+}
+
 export async function verifyUpdateCheck({
   dir, artifacts, run, click, menu, mode, open, saveAs, save, wait, request, session,
   network, version, publicVersion, binary,
@@ -76,7 +97,7 @@ export async function verifyUpdateCheck({
   }
   const record = () => writeFile(join(artifacts, 'update-check-evidence.json'), JSON.stringify(receipt, null, 2) + '\n')
   await record()
-  const source = '# Update check acceptance\n\nGrüße 中文 — existing document.\n'
+  const source = updateFixture
   const original = join(dir, 'update-check-original.md')
   const saved = join(dir, 'update-check-saved.md')
   await writeFile(original, source, { flag: 'wx' })
@@ -113,7 +134,9 @@ export async function verifyUpdateCheck({
     const editor = document.querySelector('[data-active=true] .cm-content')
     const selection = getSelection()
     return editor.contains(selection.anchorNode) && editor.contains(selection.focusNode) && selection.toString()`)
-  await wait(async () => await selected() === selection, 'nonempty selection in the dirty editor')
+  await wait(async () => await selected() === selection && await run(`
+    return [...document.querySelectorAll('[data-active=true] .cm-selectionBackground')]
+      .some(node => node.getBoundingClientRect().width > 0)`), 'CodeMirror drew the dirty editor selection')
   const checkDialog = async () => {
     const observed = await wait(() => run(`
       const dialog = document.querySelector('dialog[open][aria-label="Check for Updates"]')
@@ -133,7 +156,7 @@ export async function verifyUpdateCheck({
   await menu('Help', 'Check for Updates…')
   await checkDialog()
   if (network === 'offline') {
-    await click('//dialog[@aria-label="Check for Updates"]//button[normalize-space(.)="Retry"]')
+    await retryOfflineUpdate({ run, click, wait })
     await checkDialog()
   }
   Object.assign(receipt, expected, { retryExercised: network === 'offline' })
@@ -143,15 +166,17 @@ export async function verifyUpdateCheck({
   await click('//dialog[@aria-label="Check for Updates"]//button[normalize-space(.)="Close"]')
   await wait(() => run('return !document.querySelector(\'dialog[open][aria-label="Check for Updates"]\')'), 'update dialog closes')
   assert.deepEqual(await snapshot(), dirty, 'Update check leaves the unsaved document and dirty state unchanged')
-  // Return keyboard focus without setting a range. CodeMirror must restore its own selection.
-  await run(`document.querySelector('[data-active=true] .cm-content').focus()`)
-  await wait(async () => await selected() === selection, 'selection retained across the update dialog')
+  // Test the editor's stored range through a normal command. Calling focus()
+  // on the raw contenteditable can itself move the caret before we measure it.
   assert.equal(await readFile(saved, 'utf8'), source)
+  await click('//button[@title="Bold"]')
+  const formatted = { ...dirty, text: dirty.text.replace(selection, '**' + selection + '**') }
+  await wait(async () => isDeepStrictEqual(await snapshot(), formatted),
+    'Bold marks only the selected word after the update dialog')
   await menu('Edit', 'Undo')
-  await wait(async () => {
-    const state = await snapshot()
-    return state.id === before.id && state.text === before.text && !state.unsaved
-  }, 'one Undo still restores the clean editor after update discovery')
+  await wait(async () => isDeepStrictEqual(await snapshot(), dirty), 'Undo restores the original dirty document')
+  await menu('Edit', 'Undo')
+  await wait(async () => isDeepStrictEqual(await snapshot(), before), 'Undo still restores the clean editor after discovery')
   await save()
   await wait(async () => await readFile(saved, 'utf8').catch(() => null) === source, 'update check preserves exact saved file bytes')
   const afterCheckCopy = join(dir, 'update-check-after.md')
