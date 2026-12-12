@@ -1,5 +1,6 @@
 import { createLowlight } from 'lowlight'
 import type { Root, RootContent } from 'hast'
+import type { LanguageFn } from 'highlight.js'
 import c from 'highlight.js/lib/languages/c'
 import cpp from 'highlight.js/lib/languages/cpp'
 import csharp from 'highlight.js/lib/languages/csharp'
@@ -26,6 +27,22 @@ import cmake from 'highlight.js/lib/languages/cmake'
 import powershell from 'highlight.js/lib/languages/powershell'
 import dos from 'highlight.js/lib/languages/dos'
 
+// Use one lexical pass for Objective-C++ so comments and strings remain intact.
+// Extend a fresh Objective-C definition with the pinned C++ keyword table.
+// The original grammar still participates in automatic detection unchanged.
+const objectivecpp: LanguageFn = hljs => {
+  const base = objectivec(hljs)
+  const objcWords = base.keywords
+  const cppWords = cpp(hljs).keywords
+  if (typeof objcWords !== 'object' || Array.isArray(objcWords) || !Array.isArray(objcWords.keyword) ||
+      typeof cppWords !== 'object' || Array.isArray(cppWords) || !Array.isArray(cppWords.keyword)) return base
+  return {
+    ...base, name: 'Objective-C++', aliases: [],
+    contains: [...base.contains, { scope: 'built_in', match: /\bstd::[a-zA-Z_]\w*/ }],
+    keywords: { ...objcWords, keyword: [...objcWords.keyword, ...cppWords.keyword] },
+  }
+}
+
 // Color the shared ignore-file syntax without trying to interpret a glob.
 const ignore = () => ({
   contains: [
@@ -40,10 +57,11 @@ const ignore = () => ({
 // https://github.com/wooorm/lowlight#lowlightHighlightlanguage-value-options
 const grammars = { c, cpp, csharp, objectivec, sql, bash, rust, python, go, yaml, json, xml, javascript, typescript, dockerfile, css, swift, makefile }
 // Keep opt-in grammars out of the automatic candidate set.
-const lowlight = createLowlight({ ...grammars, toml, java, perl, awk, cmake, powershell, dos, ignore })
+const lowlight = createLowlight({ ...grammars, objectivecpp, toml, java, perl, awk, cmake, powershell, dos, ignore })
 const aliases: Record<string, string> = {
   'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', 'c#': 'csharp', cs: 'csharp',
-  'objective-c': 'objectivec', objc: 'objectivec', 'obj-c': 'objectivec', m: 'objectivec', mm: 'objectivec',
+  'objective-c': 'objectivec', objc: 'objectivec', 'obj-c': 'objectivec', m: 'objectivec',
+  'objective-c++': 'objectivecpp', 'objc++': 'objectivecpp', 'obj-c++': 'objectivecpp', mm: 'objectivecpp',
   sh: 'bash', zsh: 'bash', shell: 'bash', rs: 'rust', py: 'python', golang: 'go', yml: 'yaml',
   js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', html: 'xml', htm: 'xml', svg: 'xml', docker: 'dockerfile',
   mjs: 'javascript', jsonb: 'json', plist: 'xml', ps1: 'powershell', bat: 'dos', cmd: 'dos',
@@ -259,7 +277,9 @@ export function createQuickLookHighlighter(standalone = false, { preserveClassHi
     }
     // Pretty-printed JSON can be several times larger than the input file.
     const json = language === 'json'
-    const fallback = standaloneCSS ? cssTokenFallback : language === 'sql' ? sqlFallback : plain
+    const objectiveSource = standalone && (language === 'objectivec' || language === 'objectivecpp')
+    const fallback = standaloneCSS ? cssTokenFallback : language === 'sql' ? sqlFallback :
+      objectiveSource ? { language, ranges: [], fallback: true, fallbackReason: 'Source highlighting limit exceeded or tokenization failed.' } : plain
     if (!language || !lowlight.registered(language) || !code.length ||
         code.length > (json ? 512 : 128) * 1024 ||
         code.length > (json ? jsonRemaining : remaining) || spansRemaining === 0 ||
