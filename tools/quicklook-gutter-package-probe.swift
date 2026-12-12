@@ -11,14 +11,15 @@ struct FinderGutterPackageProbe {
         if !condition { throw Mismatch(expectation: expectation) }
     }
 
-    // Rasterize only the gutter next to the authored line. PDFKit selection
+    // Rasterize the gutter and, for headings, the first line of type. PDFKit selection
     // measures the body, while actual ink proves that its label still prints.
     static func printedLabel(_ digits: Int, beside text: String, in document: PDFDocument,
-                             gutterDigits: Int? = nil) throws -> ClosedRange<CGFloat> {
+                             gutterDigits: Int? = nil, heading: Bool = false) throws -> ClosedRange<CGFloat> {
         guard let anchor = document.findString(text, withOptions: []).first, let page = anchor.pages.first,
               let ref = page.pageRef else { throw Mismatch(expectation: "label anchor: " + text) }
         let row = anchor.bounds(for: page).insetBy(dx: 0, dy: -3)
-        let scale = 3, width = (24 + 8 * (gutterDigits ?? digits)) * scale, height = Int(ceil(row.height)) * scale
+        let scale = 3, gutterWidth = (24 + 8 * (gutterDigits ?? digits)) * scale, height = Int(ceil(row.height)) * scale
+        let width = heading ? Int(ceil(row.maxX)) * scale : gutterWidth
         var gray = [UInt8](repeating: 255, count: width * height)
         try gray.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
@@ -30,8 +31,20 @@ struct FinderGutterPackageProbe {
             context.translateBy(x: 0, y: -row.minY)
             context.drawPDFPage(ref)
         }
+        if heading {
+            func inkCenter(_ columns: Range<Int>) throws -> CGFloat {
+                let rows = (0..<height).filter { y in columns.contains { gray[y * width + $0] < 175 } }
+                guard let first = rows.first, let last = rows.last else {
+                    throw Mismatch(expectation: "printed ink beside " + text)
+                }
+                return CGFloat(first + last) / (2 * CGFloat(scale))
+            }
+            let label = try inkCenter(0..<gutterWidth)
+            let title = try inkCenter(Int(row.minX) * scale..<width)
+            try require(abs(label - title) <= 3.5, "heading label centered on the first line of " + text)
+        }
         // Exclude isolated antialiasing and the one-point dashed underline.
-        let ink = (0..<width).filter { x in
+        let ink = (0..<gutterWidth).filter { x in
             (0..<height).lazy.filter { gray[$0 * width + x] < 175 }.prefix(6).count == 6
         }
         guard let left = ink.first, let right = ink.last else { throw Mismatch(expectation: "visible code label") }
@@ -105,11 +118,26 @@ struct FinderGutterPackageProbe {
                     "all four authored anchors remain selectable in order")
         let transitionalLabels = try [(1, "First boundary"), (2, "Second boundary"),
                                       (2, "Third boundary"), (3, "Fourth boundary")].map { digits, anchor in
-            try printedLabel(digits, beside: anchor, in: transitionPage, gutterDigits: 3)
+            try printedLabel(digits, beside: anchor, in: transitionPage, gutterDigits: 3, heading: true)
         }
         let rightEdges = transitionalLabels.map(\.upperBound)
         try require(rightEdges.max()! - rightEdges.min()! <= 2,
                     "printed gutter stays right-aligned across 9 → 10 and 99 → 100")
+        let wrappedHeadings = (1...6).map { level in
+            String(repeating: "#", count: level) + " Header\(level)" +
+                String(repeating: " continuing", count: 14) + " End\(level)"
+        }.joined(separator: "\n")
+        let wrappedData = try await FinderPDF().render(try await render(wrappedHeadings))
+        guard let wrapped = PDFDocument(data: wrappedData) else { throw Mismatch(expectation: "wrapped headings PDF") }
+        for level in 1...6 {
+            let title = "Header\(level)"
+            guard let first = wrapped.findString(title, withOptions: []).first, let page = first.pages.first,
+                  let last = wrapped.findString("End\(level)", withOptions: []).first,
+                  last.pages.first !== page || last.bounds(for: page).midY < first.bounds(for: page).midY - 8 else {
+                throw Mismatch(expectation: "wrapped heading at level \(level)")
+            }
+            _ = try printedLabel(1, beside: title, in: wrapped, heading: true)
+        }
         for line in [2, 10, 100, 1000] {
             let sample = String(repeating: "\n", count: line - 2) + "```plantuml\n19\n```"
             let data = try await FinderPDF().render(try await render(sample))
