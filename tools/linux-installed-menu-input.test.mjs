@@ -116,12 +116,23 @@ test('a real X11 search error still prevents input', async () => {
  assert.deepEqual(calls.map(([command]) => command), ['search'])
 })
 
-test('repeats enumeration when a transient window disappears during X_QueryTree', async () => {
- const initialSearchFailure = Object.assign(new Error('window gone'), {
-  code: 1, stdout: '', stderr: 'X Error of failed request:  BadWindow (invalid Window parameter)\n  Major opcode of failed request:  15 (X_QueryTree)\n',
+for (const opcode of ['15 (X_QueryTree)', '3 (X_GetWindowAttributes)']) {
+ test(`repeats enumeration when a transient window disappears during ${opcode}`, async () => {
+  const initialSearchFailure = Object.assign(new Error('window gone'), {
+   code: 1, stdout: '', stderr: `X Error of failed request:  BadWindow (invalid Window parameter)\n  Major opcode of failed request:  ${opcode}\n`,
+  })
+  const { calls, click } = fixture({ initialSearchFailure })
+  await click()
+  assert.equal(calls.filter(([command]) => command === 'search').length, 2)
+  assert.equal(calls.filter(([command]) => command === 'click').length, 1)
+ })
+}
+
+test('rejects partial X11 enumeration even if a window disappeared', async () => {
+ const initialSearchFailure = Object.assign(new Error('partial result'), {
+  code: 1, stdout: '4001\n', stderr: 'X Error of failed request:  BadWindow (invalid Window parameter)\n  Major opcode of failed request:  3 (X_GetWindowAttributes)\n',
  })
  const { calls, click } = fixture({ initialSearchFailure })
- await click()
- assert.equal(calls.filter(([command]) => command === 'search').length, 2)
- assert.equal(calls.filter(([command]) => command === 'click').length, 1)
+ await assert.rejects(click, /partial result/)
+ assert.deepEqual(calls.map(([command]) => command), ['search'])
 })

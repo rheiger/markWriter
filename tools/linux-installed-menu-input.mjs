@@ -39,10 +39,10 @@ export async function clickInstalledLinuxMenu({ driverPid, binary, observe, evid
   // within the existing deadline and before any pointer action.
   const found = await x11('search', '--onlyvisible', '--all', '--pid', String(pid), '--name', '.')
    .catch(error => {
-    // A transient popup can disappear during X_QueryTree. Discard that
+    // A popup can disappear while xdotool enumerates or inspects it. Discard that
     // entire enumeration and still require exact identity on a fresh search.
     const disappeared = /^X Error of failed request:\s+BadWindow\b/.test(error.stderr) &&
-     /Major opcode of failed request:\s+15\s+\(X_QueryTree\)/.test(error.stderr)
+     /Major opcode of failed request:\s+(?:15\s+\(X_QueryTree\)|3\s+\(X_GetWindowAttributes\))/.test(error.stderr)
     if (error.code === 1 && error.stdout === '' && (error.stderr === '' || disappeared)) return null
     throw error
    })
