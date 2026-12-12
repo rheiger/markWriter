@@ -2,7 +2,7 @@ name: Native shell previews
 
 on:
   pull_request:
-    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', 'tools/test-debian-dolphin-gnome.sh', 'tools/ubuntu-ci-apt.sh', '.github/workflows/shell-previews.yml']
+    paths: ['LICENSE', 'native/windows-preview/**', 'native/linux-preview/**', 'tools/shell-preview-assets*', 'tools/build-dolphin-preview-deb.sh', 'tools/test-sushi-preview-package.sh', 'tools/test-dolphin-preview-package.sh', 'tools/test-debian-dolphin-gnome.sh', 'tools/debian-gnome-vm.sh', 'tools/test-debian-sushi-gnome.sh', 'tools/build-sushi-preview-zip.sh', 'tools/ubuntu-ci-apt.sh', '.github/workflows/shell-previews.yml']
   push:
     branches: [main, 'codex/2.6.3-shell-previews', 'codex/pi-232-integration', 'codex/pi-233-fix-only', 'codex/pi-233-integration']
     tags: ['v2.*']
@@ -209,6 +209,44 @@ jobs:
         if: always() && hashFiles('shell-preview-evidence/**') != ''
         with:
           name: dolphin-debian-gnome-evidence
+          path: shell-preview-evidence/
+
+  sushi-debian:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.2'
+      - name: Prepare the disposable desktop hypervisor
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          source tools/ubuntu-ci-apt.sh
+          prepare_ubuntu_apt
+          ubuntu_apt_install --no-install-recommends -y qemu-system-x86 qemu-utils cloud-image-utils zip unzip
+      - name: Build reproducibly and test Files Space in a fresh Debian 13 GNOME session
+        shell: bash
+        run: |
+          mkdir -p release-assets shell-preview-evidence
+          tools/build-sushi-preview-zip.sh debian-13 release-assets
+          repack=$(mktemp -d)
+          tools/build-sushi-preview-zip.sh debian-13 "$repack"
+          cmp release-assets/*-debian-13-x64-sushi-preview.zip "$repack"/*-debian-13-x64-sushi-preview.zip
+          tools/test-debian-sushi-gnome.sh release-assets/*-debian-13-x64-sushi-preview.zip shell-preview-evidence 2>&1 | tee shell-preview-evidence/gnome-qualification.log
+          node tools/shell-preview-assets.mjs sushi-debian release-assets shell-preview-evidence/sushi-acceptance.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: shell-preview-sushi-debian
+          path: release-assets/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        if: always() && hashFiles('shell-preview-evidence/**') != ''
+        with:
+          name: sushi-debian-gnome-evidence
           path: shell-preview-evidence/
 
   sushi:

@@ -1,11 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { releasePolicy, draftReleaseArgs } from './release-policy.mjs'
+import { readFileSync } from 'node:fs'
+import { releasePolicy, draftReleaseArgs, rollbackBaseline } from './release-policy.mjs'
 
-test('the 2.35.10 candidate can stage only its authorized release as a draft', () => {
-  assert.equal(releasePolicy.version, '2.35.10')
+test('the current candidate can stage only its authorized release as a draft', () => {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
+  assert.equal(releasePolicy.version, version)
+  assert.equal(rollbackBaseline.version, '2.35.10')
   assert.equal(releasePolicy.publicationAuthorized, true)
-  assert.ok(draftReleaseArgs('2.35.10', ['SHA256SUMS']).includes('--draft'))
-  assert.throws(() => draftReleaseArgs('2.34.0', ['SHA256SUMS']), /reviewed release version/)
-  assert.throws(() => draftReleaseArgs('2.35.10', ['../SHA256SUMS']), /Flat release asset names/)
+  assert.ok(draftReleaseArgs(version, ['SHA256SUMS']).includes('--draft'))
+  assert.throws(() => draftReleaseArgs(rollbackBaseline.version, ['SHA256SUMS']), /reviewed release version/)
+  assert.throws(() => draftReleaseArgs(version, ['../SHA256SUMS']), /Flat release asset names/)
 })
