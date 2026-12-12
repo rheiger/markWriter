@@ -2,6 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Path, [ValidateSet('choose-folder','d
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+. (Join-Path $PSScriptRoot 'package-dialog-windows-filename.ps1')
 # The runner exposes some standard Win32 controls as generic UIA panes. Operate
 # their observed native Edit/Button handles when UIA patterns are unavailable.
 # https://learn.microsoft.com/windows/win32/winmsg/wm-settext
@@ -39,7 +40,9 @@ $dialog = $null
 for ($attempt=0; $attempt -lt 300; $attempt++) {
   $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
   foreach ($window in $windows) {
-    if (($window.Current.Name -match $dialogTitlePattern) -and ($applicationIds -contains $window.Current.ProcessId) -and -not $window.Current.IsOffscreen) { $dialog=$window; break }
+    $windowTitle = $window.Current.Name
+    $windowProcessId = $window.Current.ProcessId
+    if (($windowTitle -match $dialogTitlePattern) -and ($applicationIds -contains $windowProcessId) -and -not $window.Current.IsOffscreen) { $dialog=$window; break }
   }
   if ($dialog) { break }
   Start-Sleep -Milliseconds 100
@@ -52,29 +55,40 @@ if (-not $dialog) {
 # CommonItemDialog may expose File name as an editable ComboBox rather than
 # a standalone Edit. Wait for that real control after the owned window appears.
 if ($SampleAction -ne 'dismiss-chooser' -and $SampleAction -ne 'replace') {
-$field=$null
-$value=$null
-$inputCondition=[System.Windows.Automation.OrCondition]::new(
- [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit),
- [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty,'Edit'))
-for($attempt=0;$attempt -lt 300;$attempt++){
- $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$inputCondition)
- foreach($edit in $edits){
-  $filenameControl=$edit.Current.Name -match '^(File name|Folder)' -or $edit.Current.AutomationId -eq '1148' -or ($edit.Current.ClassName -eq 'Edit' -and $edit.Current.AutomationId -eq '1001')
-  if($filenameControl -and -not $edit.Current.IsOffscreen){
-   $pattern=$null
-   if($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){$field=$edit;$value=$pattern;break}
-   if($edit.Current.ClassName -eq 'Edit' -and $edit.Current.NativeWindowHandle -ne 0){$field=$edit;break}
+  $inputCondition = [System.Windows.Automation.OrCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Edit'))
+  $selection = Wait-PackageDialogFileName -WindowHandle ([IntPtr]$dialog.Current.NativeWindowHandle) `
+    -OwnerProcessId $windowProcessId -Title $windowTitle -ResolveDialog {
+      param($Handle)
+      [System.Windows.Automation.AutomationElement]::FromHandle($Handle)
+    } -FindFileName {
+      param($CurrentDialog, $OwnerProcessId)
+      $edits = $CurrentDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $inputCondition)
+      foreach ($edit in $edits) {
+        $current = $edit.Current
+        $fileNameControl = $current.Name -match '^(File name|Folder)' -or $current.AutomationId -eq '1148' -or
+          ($current.ClassName -eq 'Edit' -and $current.AutomationId -eq '1001')
+        if ($fileNameControl -and -not $current.IsOffscreen -and $current.ProcessId -eq $OwnerProcessId) {
+          $pattern = $null
+          if ($edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+            return [pscustomobject]@{ Field = $edit; Value = $pattern }
+          }
+          if ($current.ClassName -eq 'Edit' -and $current.NativeWindowHandle -ne 0) {
+            return [pscustomobject]@{ Field = $edit; Value = $null }
+          }
+        }
+      }
+    }
+  $dialog = $selection.Dialog
+  if ($selection.Value) {
+    $selection.Value.SetValue($Path)
+  } else {
+    $messageResult = [UIntPtr]::Zero
+    $editHandle = [IntPtr]$selection.Field.Current.NativeWindowHandle
+    $sendResult = [PackageDialogControl]::SetText($editHandle, 0x000C, [UIntPtr]::Zero, $Path, 2, 5000, [ref]$messageResult)
+    if ($sendResult -eq [IntPtr]::Zero -or $messageResult -eq [UIntPtr]::Zero) { throw 'Native filename Edit rejected WM_SETTEXT' }
   }
- }
- if($field){break}
- Start-Sleep -Milliseconds 100
-}
-if(-not $field){throw ('No File name input. Visible inputs: '+(($edits | ForEach-Object { $_.Current.Name+' / '+$_.Current.AutomationId+' / '+$_.Current.ControlType.ProgrammaticName }) -join ', '))}
-if($value){$value.SetValue($Path)}else{
- $messageResult=[UIntPtr]::Zero
- if([PackageDialogControl]::SetText([IntPtr]$field.Current.NativeWindowHandle,0x000C,[UIntPtr]::Zero,$Path,2,5000,[ref]$messageResult) -eq [IntPtr]::Zero -or $messageResult -eq [UIntPtr]::Zero){throw 'Native filename Edit rejected WM_SETTEXT'}
-}
 }
 $buttonCondition=[System.Windows.Automation.OrCondition]::new(
  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button),
@@ -98,6 +112,8 @@ throw 'No normal Open/Save confirmation button'
 
 } catch {
  $dialogFailure=$_
+ $cause=$dialogFailure.Exception.GetBaseException()
+ Write-Warning ('Native dialog failure {0} (HRESULT 0x{1:X8})' -f $cause.GetType().FullName,$cause.HResult)
  $evidenceDirectory = if ($env:MARKWRITER_PACKAGE_DIALOG_EVIDENCE) { $env:MARKWRITER_PACKAGE_DIALOG_EVIDENCE } else { 'package-acceptance-results' }
  try {
   Add-Type -AssemblyName System.Windows.Forms
