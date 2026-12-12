@@ -21,8 +21,8 @@ ROOT = Path(os.environ["MARKWRITER_ASSOCIATION_ROOT"])
 EVIDENCE = Path(os.environ["MARKWRITER_ASSOCIATION_EVIDENCE"])
 
 
-def command(*args):
-    return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
+def command(*args, timeout=None):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
 
 
 def wait(description, check, seconds=30):
@@ -222,6 +222,34 @@ def double_click(window, path, label):
             "click", "--repeat", "2", "--delay", "100", "1")
 
 
+def capture_visible_editor(editor, pid, path, doc, screenshot):
+    # The persisted active document can precede WebKit painting it. Verify
+    # the pixels of the exact frame retained as evidence, including on warm opens.
+    sentinel = doc["content"].rstrip("\n")
+    pending = screenshot.with_suffix(".pending.png")
+
+    def same_owner():
+        active = active_document(path)
+        return (active and active["id"] == doc["id"] and active["content"] == doc["content"]
+                and command("xdotool", "getwindowpid", editor, timeout=3) == str(pid))
+
+    def capture():
+        if not same_owner():
+            return None
+        pending.unlink(missing_ok=True)
+        command("scrot", "--window", editor, str(pending), timeout=5)
+        lines = command("tesseract", str(pending), "stdout", "--psm", "11", timeout=5).splitlines()
+        if sentinel not in lines or not same_owner():
+            return None
+        pending.replace(screenshot)
+        return sentinel
+
+    try:
+        return wait(f"visible {sentinel!r} in editor PID {pid}", capture, 20)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def verify_default_dispatch(mode, target):
     directory = ROOT / mode / "default-fixtures"
     directory.mkdir(parents=True)
@@ -246,6 +274,7 @@ def verify_default_dispatch(mode, target):
             assert subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "^markwriter$"],
                                   capture_output=True).returncode == 1
         double_click(window, path, label)
+        observation = {"name": path.name, "target": target, "editorPid": None}
         if target == INCUMBENT:
             wait("double-click dispatch to the incumbent", lambda: log.read_text().strip() == str(path))
         else:
@@ -256,8 +285,10 @@ def verify_default_dispatch(mode, target):
             assert Path(f"/proc/{current}/exe").resolve() == Path("/usr/bin/markwriter").resolve()
             assert pid is None or current == pid, (pid, current)
             pid = current
-            command("scrot", "--window", editor, str(EVIDENCE / f"{label}-editor.png"))
-        observations.append({"name": path.name, "target": target, "editorPid": pid})
+            observation["editorPid"] = pid
+            observation["visibleSentinel"] = capture_visible_editor(
+                editor, pid, path, doc, EVIDENCE / f"{label}-editor.png")
+        observations.append(observation)
     assert mime_state()["default"] == target
     for path, original in before.items():
         assert (path.read_bytes(), path.stat().st_mtime_ns) == original
