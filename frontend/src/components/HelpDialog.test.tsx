@@ -46,6 +46,20 @@ it('finds reference content and describes the supported math boundary', () => {
   expect(screen.getByRole('cell', { name: 'Ctrl+H' })).toBeVisible()
 })
 
+it('finds opt-in system editor choices independently of preview setup', () => {
+  render(<HelpDialog onClose={vi.fn()} />)
+  const search = screen.getByRole('searchbox', { name: 'Search help' })
+  for (const value of ['default editor', 'Open With .markdown', 'Change All', 'Default apps', 'text/markdown']) {
+    fireEvent.change(search, { target: { value } })
+    expect(screen.getByRole('heading', { name: 'Choose a default editor' })).toBeVisible()
+  }
+  expect(screen.getByText(/Keep your current default/)).toBeVisible()
+  expect(screen.getByText(/Finder also supports .mdown and .mkd/)).toHaveTextContent('preview provider is a separate choice')
+  expect(screen.getByText(/Settings → Apps → Default apps/)).toHaveTextContent('Repeat for .markdown')
+  expect(screen.getByText(/Always use for this file type/)).toHaveTextContent('.md, .markdown and .mkd')
+  expect(screen.getByText(/To switch back/)).toBeVisible()
+})
+
 it('contains keyboard focus, closes on Escape and restores the invoking control', () => {
   const close = vi.fn()
   const trigger = document.createElement('button')

@@ -31,6 +31,7 @@ public static class LifecycleAssociation {
     return
 }
 
+. "$PSScriptRoot/windows-editor-registration.ps1"
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $artifacts = Join-Path $root 'package-acceptance-results'
 $receiptPath = Join-Path $artifacts 'windows-rollback.json'
@@ -384,6 +385,7 @@ try {
 
     Install-Package $candidateInstaller 'upgrade in place to candidate'
     Assert-Installed $candidateManifest.binaryInspection.sha256 $candidatePreviewHash
+    Assert-EditorRegistration $binary $true
     Assert-CompetingEditor 'preserve competing associations on upgrade'
     Invoke-Recovery 'recover' $candidateVersion 'recover at candidate'
     if ((Get-Sha256 $document) -ne $savedHash) { throw 'Upgrade changed the saved Markdown bytes.' }
@@ -409,10 +411,7 @@ try {
         (Get-Sha256 $workspace) -ne $workspaceHash -or (Get-Sha256 $unknown) -ne $unknownHash) {
         throw 'Removal retry did not remove owned files and provider or preserve the unrelated files and profile.'
     }
-    foreach ($ext in '.md', '.markdown') {
-        $openWith = Get-Item -LiteralPath "$machine\$ext\OpenWithProgids" -ErrorAction SilentlyContinue
-        if ($openWith -and $null -ne $openWith.GetValue('MarkWriter.Markdown')) { throw "Removal left the $ext MarkWriter Open With entry." }
-    }
+    Assert-EditorRegistration $binary $false
     $receipt.operations.Add(@{ phase = 'removal retry removed owned files and registration and preserved saved document, profile and unowned file'; exitCode = $removed.ExitCode })
     Assert-CompetingEditor 'preserve competing associations on removal retry'
 
