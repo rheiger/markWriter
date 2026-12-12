@@ -14,6 +14,8 @@ import { MarkdownComparison } from './MarkdownComparison'
 import { SettingsDialog } from './SettingsDialog'
 import { AboutDialog } from './AboutDialog'
 import { HelpDialog } from './HelpDialog'
+import { PreviewSetup } from './PreviewSetup'
+import { version as buildVersion } from '../../package.json'
 import { SampleDownloadPanel, useSampleDownload } from './SampleDownload'
 import { UpdateDialog } from './UpdateDialog'
 import { updateInterval, useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
@@ -95,6 +97,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     setComparison(captureComparison(doc))
   }
   const [helpOpen, setHelpOpen] = useState(false)
+  const [previewSetupOpen, setPreviewSetupOpen] = useState(false)
   const samples = useSampleDownload()
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)
   const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, discoverUpdates)
@@ -114,9 +117,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const [sqlTarget, setSqlTarget] = useState<ReturnType<typeof clipboardTarget>>(null)
   const ownerEpoch = useRef(0)
   const nativeMac = isTauri() && navigator.userAgent.includes('Mac')
+  const nativeLinux = isTauri() && navigator.userAgent.includes('Linux')
   const canEdit = !!currentDocument && editorMode !== 'preview'
   const menuIdentity = useRef({ key: '', generation: 0 })
-  const modal = !!comparison || windowBusy || windowsOpen || helpOpen || aboutOpen || settingsOpen || !!updatesOpen || !!sqlTarget || !!pendingClose || !!pendingDiskReload
+  const modal = !!comparison || windowBusy || windowsOpen || helpOpen || previewSetupOpen || aboutOpen || settingsOpen || !!updatesOpen || !!sqlTarget || !!pendingClose || !!pendingDiskReload
   const identityKey = JSON.stringify([currentDocument?.id,currentDocument?.revision,editorMode,modal,config.syntaxHighlighting,lineNumbers,theme])
   if (menuIdentity.current.key !== identityKey) menuIdentity.current = { key: identityKey, generation: menuIdentity.current.generation + 1 }
   const generation = menuIdentity.current.generation
@@ -838,6 +842,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           <div className="menu-dropdown">
             <button className="menu-option" onClick={() => { closeMenus(); setHelpOpen(true) }}>User Guide</button>
             <button className="menu-option" onClick={() => { closeMenus(); void samples.start() }}>Download Sample Files…</button>
+            {nativeLinux && <button className="menu-option" onClick={() => { closeMenus(); setPreviewSetupOpen(true) }}>Preview Setup…</button>}
             <button className="menu-option" onClick={() => { closeMenus(); setUpdatesOpen(true) }}>Check for Updates…</button>
             <button className="menu-option" onClick={handleAbout}>
               <span>About MarkWriter</span>
@@ -879,6 +884,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   return (
     <>
       {menuBar}
+      {nativeLinux && <PreviewSetup open={previewSetupOpen} version={buildVersion}
+        onOpen={() => setPreviewSetupOpen(true)} onClose={() => setPreviewSetupOpen(false)}
+        fallbackFocus={() => helpRef.current?.focus()} />}
       {samples.status && <SampleDownloadPanel status={samples.status} cancel={() => void samples.cancel()} dismiss={samples.dismiss} />}
       <div ref={updateNoticeRef} className={notice ? 'update-notice' : undefined}>
         <span role="status">{notice && 'MarkWriter ' + notice.version + ' is available.'}</span>
