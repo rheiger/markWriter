@@ -7,7 +7,7 @@ import { MenuBar } from './MenuBar'
 import { HelpDialog } from './HelpDialog'
 import { version as buildVersion } from '../../package.json'
 import { defaultConfig } from '../lib/preferences'
-import { previewTestFile, type PreviewDiagnostics, type PreviewSetupStatus } from '../lib/previewSetup'
+import { previewTestFile, type InstallReply, type InstallRequest, type PreviewAddon, type PreviewDiagnostics, type PreviewSetupStatus } from '../lib/previewSetup'
 import { useAppStore } from '../store/useAppStore'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -27,7 +27,7 @@ const originalShowModal = HTMLDialogElement.prototype.showModal
 const cleanStatus: PreviewSetupStatus = {
   distribution: 'Debian', distributionVersion: '13', architecture: 'x86_64', desktop: ['GNOME'],
   fileManagers: ['nautilus', 'dolphin'], target: 'debian13', sushiRequiredVersion: '46.0-2', sushiPackage: 'installed',
-  sushiViewer: 'absent', dolphinPackage: 'missing', dolphinPreference: 'notListed',
+  sushiViewer: 'absent', dolphinPackage: 'missing', dolphinPreference: 'notListed', actions: ['enableSushi', 'installDolphin'],
 }
 const noFailures: PreviewDiagnostics = { failures: { sushi: null, dolphin: null }, storageUnavailable: false }
 const failure: NonNullable<PreviewDiagnostics['failures']['sushi']> = {
@@ -39,6 +39,9 @@ let status: PreviewSetupStatus
 let diagnostics: PreviewDiagnostics
 let diagnosticsChanged: (() => void) | undefined
 let failProbe: boolean
+let offer: PreviewAddon[]
+let install: (request: InstallRequest) => Promise<InstallReply>
+let cancelDownload: () => boolean
 
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
@@ -48,6 +51,9 @@ beforeEach(() => {
   diagnostics = noFailures
   diagnosticsChanged = undefined
   failProbe = false
+  offer = []
+  install = async () => ({ outcome: { kind: 'cancelled' }, storageUnavailable: false })
+  cancelDownload = () => false
   vi.mocked(listen).mockImplementation(async (name, handler) => {
     if (name === 'preview-setup-changed') {
       diagnosticsChanged = () => handler({ event: name, id: 1, payload: undefined })
@@ -55,6 +61,10 @@ beforeEach(() => {
     return vi.fn()
   })
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'preview_setup_offer') return offer
+    if (command === 'preview_setup_decide') { offer = []; return }
+    if (command === 'preview_setup_install' && args && 'request' in args) return install(args.request as InstallRequest)
+    if (command === 'preview_setup_cancel') return cancelDownload()
     if (command === 'preview_setup_status') {
       if (failProbe) throw new Error('/home/synthetic-user/private-file')
       return status
@@ -127,13 +137,14 @@ it.each([
   await act(async () => {})
   expect(invoke).not.toHaveBeenCalledWith('preview_setup_status')
   expect(invoke).not.toHaveBeenCalledWith('preview_setup_diagnostics')
+  expect(invoke).not.toHaveBeenCalledWith('preview_setup_offer')
 })
 
 it('shows an unsupported machine and useful offline instructions when no managers are detected', async () => {
   status = {
     ...cleanStatus, distribution: 'Red Hat Enterprise Linux', distributionVersion: '10',
     architecture: 'aarch64', desktop: [], fileManagers: [], target: null,
-    sushiRequiredVersion: null, sushiPackage: 'unknown', sushiViewer: 'unknown', dolphinPackage: 'unknown',
+    sushiRequiredVersion: null, sushiPackage: 'unknown', sushiViewer: 'unknown', dolphinPackage: 'unknown', actions: [],
   }
   render(<PreviewSetup {...props} />)
   expect(await screen.findByText('Red Hat Enterprise Linux 10')).toBeVisible()
@@ -213,4 +224,133 @@ it('finds Linux setup and removal in bundled searchable Help', () => {
   expect(screen.getByRole('heading', { name: 'Linux file manager previews' })).toBeVisible()
   expect(screen.getByText(/sh \.\/install\.sh disable/)).toBeVisible()
   expect(screen.getByText(/remove only markwriter-dolphin-preview/)).toBeVisible()
+})
+
+it.each([
+  ['Skip this version', 'skipVersion'], ['Don’t ask again', 'never'],
+])('offers optional setup without focus theft or side effects and remembers %s', async (label, choice) => {
+  offer = ['sushi', 'dolphin']
+  const view = render(<><input aria-label="Existing editor" /><PreviewSetup {...props} open={false} /></>)
+  const editor = screen.getByRole('textbox', { name: 'Existing editor' })
+  editor.focus()
+  expect(await screen.findByText(/Optional file previews are available for GNOME Files .* and Dolphin/)).toBeVisible()
+  expect(editor).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: label })).toBeNull())
+  expect(invoke).toHaveBeenCalledWith('preview_setup_decide', { choice })
+  view.unmount()
+  render(<PreviewSetup {...props} open={false} />)
+  await act(async () => {})
+  expect(screen.queryByRole('button', { name: label })).toBeNull()
+  expect(invoke).not.toHaveBeenCalledWith('preview_setup_install', expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith('open_update_link', expect.anything())
+})
+
+it('reviews a nonmodal offer, cancels native confirmation, then verifies a retry without editing a draft', async () => {
+  const owner = { id: 'optional-install', title: 'Current draft', content: 'private draft', isDirty: true, lastModified: new Date(0) }
+  useAppStore.setState({ currentDocument: owner, documents: [owner] })
+  offer = ['sushi']
+  status = { ...cleanStatus, actions: ['enableSushi'] }
+  render(<MenuBar />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Review preview setup' }))
+  const button = await screen.findByRole('button', { name: 'Install bundled Files viewer…' })
+  expect(invoke).toHaveBeenCalledWith('preview_setup_decide', { choice: 'reviewed' })
+  expect(invoke).not.toHaveBeenCalledWith('preview_setup_install', expect.anything())
+  expect(screen.queryByRole('button', { name: /Download and open Dolphin/ })).toBeNull()
+  fireEvent.click(button)
+  expect(await screen.findByText(/Setup cancelled/)).toBeVisible()
+  expect(invoke).toHaveBeenCalledWith('preview_setup_install', { request: { kind: 'install', action: 'enableSushi' } })
+  install = async () => {
+    diagnostics = { ...noFailures, failures: { sushi: failure, dolphin: null } }
+    return { outcome: { kind: 'failed', diagnostic: failure.diagnostic }, storageUnavailable: false }
+  }
+  fireEvent.click(button)
+  expect(await screen.findByRole('heading', { name: 'GNOME Files / Sushi setup failed' })).toBeVisible()
+  expect(await screen.findByText(/Optional setup failed/)).toBeVisible()
+  install = async () => {
+    status = { ...status, sushiViewer: 'matching', actions: [] }
+    diagnostics = noFailures
+    return { outcome: { kind: 'verified' }, storageUnavailable: false }
+  }
+  fireEvent.click(button)
+  expect(await screen.findByText(/Viewer files verified for this account/)).toBeVisible()
+  expect(screen.queryByRole('heading', { name: 'GNOME Files / Sushi setup failed' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Install bundled Files viewer/ })).toBeNull()
+  expect(useAppStore.getState().currentDocument).toBe(owner)
+  expect(useAppStore.getState().currentDocument?.isDirty).toBe(true)
+})
+
+it('keeps package handoff separate from success and reports only the selected external result', async () => {
+  const token = '00000000-0000-0000-0000-000000000005'
+  status = { ...cleanStatus, fileManagers: ['dolphin'], actions: ['installDolphin'] }
+  install = async request => {
+    if (request.kind === 'install') return { outcome: { kind: 'handoff', token }, storageUnavailable: false }
+    const diagnostic = { step: 'installPackage', reason: 'packageManagerBusy', exitStatus: null } as const
+    diagnostics = { ...noFailures, failures: { sushi: null, dolphin: { ...failure, diagnostic } } }
+    return { outcome: { kind: 'failed', diagnostic }, storageUnavailable: false }
+  }
+  render(<PreviewSetup {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Download and open Dolphin package…' }))
+  expect(await screen.findByText(/Installation is unconfirmed/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Confirm test passed/ })).toBeNull()
+  expect(screen.queryByText(/Preview setup needs attention/)).toBeNull()
+  const select = screen.getByRole('combobox', { name: /If the package prompt failed/ })
+  const save = screen.getByRole('button', { name: 'Record result locally' })
+  expect(save).toBeDisabled()
+  fireEvent.change(select, { target: { value: 'packageManagerBusy' } })
+  fireEvent.click(save)
+  expect(invoke).toHaveBeenCalledWith('preview_setup_install', { request: { kind: 'packageResult', token, result: 'packageManagerBusy' } })
+  const log = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Dolphin thumbnails diagnostic log' })
+  expect(log.value).toContain('The system package manager was busy')
+  expect(log.value).toContain('Exit status: Unavailable')
+  expect(log.value).not.toContain(token)
+})
+
+it('cancels a pending download once without losing an existing diagnostic', async () => {
+  diagnostics = { ...noFailures, failures: { sushi: failure, dolphin: null } }
+  install = () => new Promise(resolve => {
+    cancelDownload = () => {
+      resolve({ outcome: { kind: 'cancelled' }, storageUnavailable: false })
+      return true
+    }
+  })
+  render(<PreviewSetup {...props} />)
+  const button = await screen.findByRole('button', { name: 'Download and open Dolphin package…' })
+  fireEvent.click(button)
+  expect(button).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled()
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel download' }))
+  expect(await screen.findByText(/Setup cancelled/)).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'GNOME Files / Sushi setup failed' })).toBeVisible()
+  expect(button).toBeEnabled()
+  expect(invoke).toHaveBeenCalledWith('preview_setup_cancel')
+})
+
+it('offers the distribution package first and retains manual instructions on journal failure', async () => {
+  status = { ...cleanStatus, sushiPackage: 'missing', actions: ['installSushi'] }
+  install = async () => ({
+    outcome: { kind: 'failed', diagnostic: { step: 'installPackage', reason: 'dependencyUnavailable', exitStatus: null } },
+    storageUnavailable: true,
+  })
+  render(<PreviewSetup {...props} />)
+  const button = await screen.findByRole('button', { name: 'Open Sushi package handler…' })
+  expect(screen.queryByRole('button', { name: 'Install bundled Files viewer…' })).toBeNull()
+  fireEvent.click(button)
+  expect(await screen.findByText(/Could not update the saved diagnostic.*required distribution package/)).toBeVisible()
+  expect(screen.getByText('sh ./install.sh enable')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Recheck setup' })).toBeVisible()
+})
+
+it('removes stale handoff feedback once the system package is detected on recheck', async () => {
+  status = { ...cleanStatus, sushiPackage: 'missing', actions: ['installSushi'] }
+  install = async () => ({ outcome: { kind: 'handoff', token: failure.id }, storageUnavailable: false })
+  render(<PreviewSetup {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Sushi package handler…' }))
+  expect(await screen.findByText(/Installation is unconfirmed/)).toBeVisible()
+  status = { ...cleanStatus, actions: ['enableSushi'] }
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck setup' }))
+  expect(await screen.findByRole('button', { name: 'Install bundled Files viewer…' })).toBeVisible()
+  expect(screen.queryByText(/Installation is unconfirmed/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Record result locally' })).toBeNull()
 })

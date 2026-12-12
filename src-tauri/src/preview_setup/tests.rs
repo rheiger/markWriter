@@ -10,6 +10,10 @@ fn binds_native_commands_to_the_tauri_handler() {
         crate::preview_setup::preview_setup_status,
         crate::preview_setup::preview_setup_diagnostics,
         crate::preview_setup::preview_setup_confirm_test,
+        crate::preview_setup::installer::preview_setup_offer,
+        crate::preview_setup::installer::preview_setup_decide,
+        crate::preview_setup::installer::preview_setup_install,
+        crate::preview_setup::installer::preview_setup_cancel,
     ];
 }
 
@@ -119,7 +123,7 @@ fn qualifies_only_exact_distribution_architecture_and_sushi_build() {
     system.install_packages(
         &[
             package("gnome-sushi", "amd64", "46.0-2"),
-            package(DOLPHIN_PACKAGE, "amd64", "2.36.5"),
+            package(DOLPHIN_PACKAGE, "amd64", env!("CARGO_PKG_VERSION")),
         ]
         .concat(),
     );
@@ -204,7 +208,7 @@ fn existing_xdg_files_are_observed_without_replacing_changed_or_competing_viewer
     system.install_packages(
         &[
             package("gnome-sushi", "amd64", "46.0-2"),
-            package(DOLPHIN_PACKAGE, "amd64", "2.36.5"),
+            package(DOLPHIN_PACKAGE, "amd64", env!("CARGO_PKG_VERSION")),
         ]
         .concat(),
     );
@@ -333,4 +337,61 @@ fn invalid_or_over_budget_records_never_return_or_overwrite_arbitrary_values() {
         read_failures(&path).err().unwrap(),
         "Saved preview setup diagnostic could not be read."
     );
+}
+
+#[test]
+fn offers_are_per_manager_and_revalidated_against_installed_packages_and_existing_viewers() {
+    use installer::{available_actions, Action::*};
+    let system = System::new();
+    let actions = || available_actions(&system.probe(Some(DEBIAN), "x86_64", Some("GNOME")));
+    system.install_packages("");
+    assert!(actions().is_empty());
+    system.install_manager("dolphin");
+    assert_eq!(actions(), [InstallDolphin]);
+    system.install_manager("nautilus");
+    assert_eq!(actions(), [InstallSushi, InstallDolphin]);
+    system.install_packages(&package("gnome-sushi", "amd64", "46.0-2"));
+    assert_eq!(actions(), [EnableSushi, InstallDolphin]);
+    let viewer = system.data.join("sushi/viewers").join(SUSHI_VIEWER_NAME);
+    fs::create_dir_all(viewer.parent().unwrap()).unwrap();
+    fs::write(&viewer, SUSHI_VIEWER).unwrap();
+    assert_eq!(actions(), [InstallDolphin]);
+    fs::write(&viewer, "changed").unwrap();
+    assert_eq!(actions(), [InstallDolphin]);
+    assert_eq!(
+        EnableSushi
+            .validate(&system.probe(Some(DEBIAN), "x86_64", None))
+            .unwrap_err()
+            .reason,
+        FailureReason::ViewerConflict
+    );
+    fs::remove_file(viewer).unwrap();
+    system.install_packages(
+        &(package("gnome-sushi", "amd64", "46.0-3") + &package(DOLPHIN_PACKAGE, "amd64", "0.1.0")),
+    );
+    assert!(actions().is_empty());
+    assert_eq!(
+        EnableSushi
+            .validate(&system.probe(Some(DEBIAN), "x86_64", None))
+            .unwrap_err()
+            .reason,
+        FailureReason::WrongPackage
+    );
+    system.install_packages("");
+    assert_eq!(
+        EnableSushi
+            .validate(&system.probe(Some(DEBIAN), "x86_64", None))
+            .unwrap_err()
+            .reason,
+        FailureReason::DependencyUnavailable
+    );
+    assert_eq!(
+        InstallDolphin
+            .validate(&system.probe(Some(DEBIAN), "aarch64", None))
+            .unwrap_err()
+            .reason,
+        FailureReason::UnsupportedSystem
+    );
+    fs::remove_file(&system.database).unwrap();
+    assert!(actions().is_empty());
 }

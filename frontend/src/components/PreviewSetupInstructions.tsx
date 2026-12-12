@@ -43,6 +43,7 @@ function SushiInstructions({ status, version }: { status: PreviewSetupStatus; ve
     {showViewer && <p>{sushiViewerLabels[status.sushiViewer]}</p>}
     {target ? <>
       <p>{packageLabels[status.sushiPackage]} Requires GNOME Files and amd64 <code>gnome-sushi</code> <code>{status.sushiRequiredVersion}</code>.</p>
+      <p>If you installed the bundled viewer above, skip the ZIP steps and sign out and back in before testing. For manual setup, follow these steps.</p>
       <ol>
         <li>Use your distribution’s package manager to install GNOME Files and Sushi if needed. If the available Sushi build differs from the required version, skip enabling this add-on.</li>
         <li>Verify <code>MarkWriter-{version}-{target.suffix}-sushi-preview.zip</code> against the release’s <code>SHA256SUMS</code>, then extract the ZIP.</li>
@@ -61,7 +62,7 @@ function DolphinInstructions({ status, version }: { status: PreviewSetupStatus; 
     unknown: 'Could not check the companion package.',
     missing: 'The companion package is missing.',
     installed: 'The companion package is installed.',
-    incompatible: 'The installed companion package has a different architecture.',
+    incompatible: 'The installed companion package has a different version or architecture. Review any upgrade or rollback in your package manager.',
   }
   return <section className="preview-setup-section" aria-labelledby={heading}>
     <h3 id={heading}>{addonNames.dolphin}</h3>

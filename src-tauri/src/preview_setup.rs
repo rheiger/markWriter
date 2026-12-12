@@ -1,4 +1,4 @@
-//! Read-only Linux companion detection and a local, structured setup failure journal.
+//! Linux companion detection and a local, structured setup failure journal.
 #![cfg_attr(all(test, not(target_os = "linux")), allow(dead_code))]
 use crate::document_disk::regular_file;
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Emitter;
+
+pub(crate) mod installer;
 
 const DIAGNOSTICS_LIMIT: usize = 1024;
 const OS_RELEASE_LIMIT: usize = 16 * 1024;
@@ -61,7 +63,6 @@ pub(crate) struct Diagnostic {
     pub exit_status: Option<u8>,
 }
 
-#[allow(dead_code)] // Filled by the optional installer in S8.
 pub(crate) enum AttemptResult {
     Failed(Diagnostic),
     Cancelled,
@@ -186,6 +187,7 @@ pub(crate) struct SetupStatus {
     sushi_viewer: SushiViewer,
     dolphin_package: PackageStatus,
     dolphin_preference: DolphinPreference,
+    actions: Vec<installer::Action>,
 }
 
 impl SetupStatus {
@@ -347,7 +349,7 @@ fn installed_packages(database: &str) -> impl Iterator<Item = DebPackage<'_>> {
             } else if let Some(value) = line.strip_prefix("Version: ") {
                 version = Some(value);
             } else if let Some(value) = line.strip_prefix("Status: ") {
-                installed = value.split_ascii_whitespace().last() == Some("installed");
+                installed = matches!(value, "hold ok installed" | "install ok installed");
             }
         }
         installed.then_some(())?;
@@ -380,7 +382,10 @@ fn package_statuses(
                     PackageStatus::Incompatible
                 };
             }
-            DOLPHIN_PACKAGE if package.architecture == "amd64" => {
+            DOLPHIN_PACKAGE
+                if package.architecture == "amd64"
+                    && package.version == env!("CARGO_PKG_VERSION") =>
+            {
                 dolphin = PackageStatus::Installed
             }
             DOLPHIN_PACKAGE if dolphin != PackageStatus::Installed => {
@@ -489,7 +494,7 @@ fn detect(system: &SystemProbe<'_>) -> SetupStatus {
     };
     let database = target.and_then(|_| read_text(system.dpkg_status, DPKG_STATUS_LIMIT).ok());
     let (sushi_package, dolphin_package) = package_statuses(database.as_deref(), target);
-    SetupStatus {
+    let mut status = SetupStatus {
         distribution: distribution_name(id),
         distribution_version: distribution_version(version),
         architecture: system.architecture,
@@ -501,7 +506,23 @@ fn detect(system: &SystemProbe<'_>) -> SetupStatus {
         sushi_viewer: sushi_viewer(system.xdg_data),
         dolphin_package,
         dolphin_preference: dolphin_preference(system.xdg_config),
+        actions: Vec::new(),
+    };
+    if installer::desktop_user() {
+        status.actions = installer::available_actions(&status);
     }
+    status
+}
+
+fn live_data_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    xdg_dir(
+        std::env::var_os("XDG_DATA_HOME"),
+        home.as_deref(),
+        ".local/share",
+    )
 }
 
 fn live_status() -> SetupStatus {
@@ -512,11 +533,7 @@ fn live_status() -> SetupStatus {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute());
-    let data = xdg_dir(
-        std::env::var_os("XDG_DATA_HOME"),
-        home.as_deref(),
-        ".local/share",
-    );
+    let data = live_data_dir();
     let config = xdg_dir(
         std::env::var_os("XDG_CONFIG_HOME"),
         home.as_deref(),
@@ -550,13 +567,10 @@ fn read_failures(path: &Path) -> Result<Failures, String> {
     }
 }
 
-fn write_failures(path: &Path, failures: Failures) -> Result<(), String> {
+fn write_record(path: &Path, record: &impl Serialize) -> Result<(), String> {
     let write = || -> Result<(), Box<dyn std::error::Error>> {
         let parent = path.parent().ok_or("Missing configuration directory")?;
-        let bytes = serde_json::to_vec(&StoredFailures {
-            version: 1,
-            failures,
-        })?;
+        let bytes = serde_json::to_vec(record)?;
         if bytes.len() > DIAGNOSTICS_LIMIT {
             return Err("Diagnostic record exceeds limit".into());
         }
@@ -605,7 +619,13 @@ fn update_failure(
         AttemptResult::VerifiedSuccess => None,
         AttemptResult::Cancelled => unreachable!(),
     };
-    write_failures(path, failures)?;
+    write_record(
+        path,
+        &StoredFailures {
+            version: 1,
+            failures,
+        },
+    )?;
     Ok(true)
 }
 
@@ -628,7 +648,6 @@ fn persist_attempt(
 }
 
 // Native workflow entry point. Call VerifiedSuccess only after verifying the requested add-on.
-#[allow(dead_code)] // The optional installer in S8 will call this.
 pub(crate) fn record_attempt(
     app: &tauri::AppHandle,
     addon: Addon,
@@ -668,6 +687,9 @@ pub(crate) async fn preview_setup_confirm_test(
     addon: Addon,
     failure_id: uuid::Uuid,
 ) -> Result<(), String> {
+    let _active = installer::ACTIVE
+        .try_lock()
+        .map_err(|_| "Preview setup is already active.")?;
     tauri::async_runtime::spawn_blocking(move || {
         if !live_status().ready_to_test(addon) {
             return Err("The matching preview add-on could not be verified on this system.".into());
@@ -677,7 +699,9 @@ pub(crate) async fn preview_setup_confirm_test(
             addon,
             AttemptResult::VerifiedSuccess,
             Some(failure_id),
-        )
+        )?;
+        installer::discard_handoff(addon);
+        Ok(())
     })
     .await
     .map_err(|_| "Could not verify preview setup.".to_owned())?

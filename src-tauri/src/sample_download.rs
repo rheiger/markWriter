@@ -133,7 +133,7 @@ fn allowed_redirect(url: &Url) -> bool {
         )
 }
 
-fn client() -> Result<Client, String> {
+pub(crate) fn client() -> Result<Client, String> {
     Client::builder()
         .https_only(true)
         .referer(false)
@@ -196,7 +196,7 @@ async fn receive(
     Ok(data)
 }
 
-fn expected_digest(checksums: &[u8], filename: &str) -> Result<String, String> {
+pub(crate) fn expected_digest(checksums: &[u8], filename: &str) -> Result<String, String> {
     let checksums = std::str::from_utf8(checksums).map_err(|_| CHECKSUM_ERROR)?;
     let mut entries = checksums.lines().filter_map(|line| {
         let (digest, name) = line.split_at_checked(64)?;
