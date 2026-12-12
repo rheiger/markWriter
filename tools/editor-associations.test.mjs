@@ -40,3 +40,8 @@ test('the offline Finder observer type-checks without registering a host applica
   { skip: process.platform !== 'darwin' }, () => {
     execFileSync('xcrun', ['swiftc', '-warnings-as-errors', '-typecheck', 'tools/macos-editor-associations.swift'], { cwd: root })
   })
+
+test('Ubuntu one-time opens preserve explicit choices even when Gio returns the same fallback',
+  { skip: process.platform === 'win32' }, () => {
+    execFileSync('python3', ['-I', '-B', 'tools/test-ubuntu-association-choices.py'], { cwd: root })
+  })
