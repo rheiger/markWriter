@@ -108,11 +108,20 @@ if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
   # A login bus survives between phases. Restart only its identified preview service.
   pid=$(cat "$testdir/sushi-pid")
   kill "$pid"
-  nautilus --quit
+  # Nautilus 48 can return 255 even after the primary instance has quit.
+  # Require the service to disappear from this session bus before starting a new phase.
+  nautilus --quit || {
+    status=$?
+    [ "$status" = 255 ] || exit "$status"
+    echo 'Nautilus quit returned 255, verifying service shutdown'
+  }
   for unused in 1 2 3 4 5; do
-    kill -0 "$pid" 2>/dev/null || break
+    owned=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+      --method org.freedesktop.DBus.NameHasOwner org.gnome.Nautilus)
+    if [ "$owned" = '(false,)' ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 1
   done
+  [ "$owned" = '(false,)' ] || { echo 'Nautilus did not stop' >&2; exit 1; }
   if kill -0 "$pid" 2>/dev/null; then echo 'Sushi did not stop' >&2; exit 1; fi
 fi
 
