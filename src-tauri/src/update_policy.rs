@@ -1,13 +1,27 @@
 //! Stable release discovery and user-initiated browser handoff.
+use reqwest::{header, Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{collections::HashSet, future::Future, num::NonZeroU64, time::Duration};
+use tokio::time::Instant;
 
-const RELEASES: &str = "https://api.github.com/repos/rheiger/markWriter/releases?per_page=100";
+const API_ORIGIN: &str = "https://api.github.com";
+const RELEASES_PATH: &str = "/repos/rheiger/markWriter/releases";
+const RELEASES_ID_PATH: &str = "/repositories/1035005194/releases";
 const RELEASE_PAGES: &str = "https://github.com/rheiger/markWriter/releases";
-const MAX_RESPONSE: usize = 1024 * 1024;
+const PAGE_SIZE: usize = 10;
+const MAX_RELEASE_PAGES: usize = 20;
+const MAX_RELEASES: usize = MAX_RELEASE_PAGES * PAGE_SIZE;
+const MAX_PAGE_BYTES: usize = 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LINK_BYTES: usize = 4096;
+const MAX_ERROR_BYTES: usize = 16 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(25);
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Release {
+    id: NonZeroU64,
     tag_name: String,
     draft: bool,
     prerelease: bool,
@@ -15,7 +29,7 @@ struct Release {
     assets: Vec<ReleaseAsset>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct ReleaseAsset {
     name: String,
     state: Option<String>,
@@ -122,6 +136,9 @@ pub enum UpdateCheckResult {
         installer: Installer,
     },
     NetworkUnavailable,
+    RateLimited,
+    Incomplete,
+    ServiceUnavailable,
 }
 
 // Deliberately accept only canonical stable numeric versions; no guessed ordering.
@@ -180,10 +197,6 @@ fn decide(
     releases: &[Release],
 ) -> Result<UpdateCheckResult, &'static str> {
     let current_number = stable_version(current).ok_or("Unsupported application version")?;
-    // GitHub returns at most the requested count; avoid a false 'up to date' if truncated.
-    if releases.len() >= 100 {
-        return Err("Release list is incomplete");
-    }
     let (latest_number, latest) = releases
         .iter()
         .filter(|r| !r.draft && !r.prerelease)
@@ -205,64 +218,350 @@ fn decide(
     }
 }
 
-fn decide_response(
-    current: &str,
-    platform: InstallerPlatform,
-    bytes: &[u8],
-) -> Result<UpdateCheckResult, &'static str> {
-    let releases: Vec<Release> =
-        serde_json::from_slice(bytes).map_err(|_| "Invalid release response")?;
-    decide(current, platform, &releases)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiscoveryError {
+    NetworkUnavailable,
+    RateLimited,
+    Incomplete,
+    ServiceUnavailable,
 }
 
-#[tauri::command]
-pub async fn check_updates() -> Result<UpdateCheckResult, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("MarkWriter/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(10))
-        .connect_timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .tls_built_in_native_certs(false)
-        .build()
-        .map_err(|_| "Could not initialize update check".to_string())?;
-    let mut response = match client
-        .get(RELEASES)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(error) if error.is_connect() || error.is_timeout() => {
-            return Ok(UpdateCheckResult::NetworkUnavailable)
+impl From<DiscoveryError> for UpdateCheckResult {
+    fn from(error: DiscoveryError) -> Self {
+        match error {
+            DiscoveryError::NetworkUnavailable => Self::NetworkUnavailable,
+            DiscoveryError::RateLimited => Self::RateLimited,
+            DiscoveryError::Incomplete => Self::Incomplete,
+            DiscoveryError::ServiceUnavailable => Self::ServiceUnavailable,
         }
-        Err(_) => return Err("Could not check releases".to_string()),
-    };
-    if !response.status().is_success() {
-        return Err("Release service returned an error".to_string());
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_RESPONSE as u64)
-    {
-        return Err("Release response is too large".to_string());
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PageLinks {
+    first: Option<usize>,
+    previous: Option<usize>,
+    next: Option<usize>,
+    last: Option<usize>,
+}
+
+impl PageLinks {
+    fn parse(headers: &header::HeaderMap, requested: usize) -> Result<Self, DiscoveryError> {
+        use DiscoveryError::Incomplete;
+
+        let mut links = Self::default();
+        let mut bytes_left = MAX_LINK_BYTES;
+        for value in headers.get_all(header::LINK) {
+            let line = value.to_str().map_err(|_| Incomplete)?;
+            bytes_left = bytes_left.checked_sub(line.len()).ok_or(Incomplete)?;
+            for item in line.split(',') {
+                let (target, relation) = item.trim().split_once('>').ok_or(Incomplete)?;
+                let page = link_page(target.strip_prefix('<').ok_or(Incomplete)?)?;
+                let field = match relation.trim() {
+                    "; rel=\"first\"" if page == 1 => &mut links.first,
+                    "; rel=\"prev\"" if requested.checked_sub(1) == Some(page) => {
+                        &mut links.previous
+                    }
+                    "; rel=\"next\"" if page == requested + 1 => &mut links.next,
+                    "; rel=\"last\"" => &mut links.last,
+                    _ => return Err(Incomplete),
+                };
+                if field.replace(page).is_some() {
+                    return Err(Incomplete);
+                }
+            }
+        }
+        Ok(links)
+    }
+}
+
+fn link_page(url: &str) -> Result<usize, DiscoveryError> {
+    use DiscoveryError::Incomplete;
+
+    let (path, query) = url
+        .strip_prefix(API_ORIGIN)
+        .and_then(|url| url.split_once('?'))
+        .ok_or(Incomplete)?;
+    if !matches!(path, RELEASES_PATH | RELEASES_ID_PATH) {
+        return Err(Incomplete);
+    }
+    let (first, second) = query.split_once('&').ok_or(Incomplete)?;
+    let (size, page) = if first.starts_with("per_page=") {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let expected_size = format!("per_page={PAGE_SIZE}");
+    let number = page.strip_prefix("page=").ok_or(Incomplete)?;
+    let page = number.parse::<usize>().map_err(|_| Incomplete)?;
+    if size != expected_size || page == 0 || page.to_string() != number {
+        return Err(Incomplete);
+    }
+    Ok(page)
+}
+
+#[derive(Debug)]
+struct ReleasePage {
+    releases: Vec<Release>,
+    links: PageLinks,
+    bytes: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BodyError {
+    DeclaredTooLarge,
+    StreamTooLarge,
+    ReadFailed,
+}
+
+async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>, BodyError> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(BodyError::DeclaredTooLarge);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Could not read releases".to_string())?
-    {
-        if chunk.len() > MAX_RESPONSE.saturating_sub(bytes.len()) {
-            return Err("Release response is too large".to_string());
+    while let Some(chunk) = response.chunk().await.map_err(|_| BodyError::ReadFailed)? {
+        if chunk.len() > limit - bytes.len() {
+            return Err(BodyError::StreamTooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
-    decide_response(
+    Ok(bytes)
+}
+
+async fn forbidden_error(response: Response, limit: usize) -> DiscoveryError {
+    let headers = response.headers();
+    if headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|value| value == "0")
+        || headers.contains_key(header::RETRY_AFTER)
+    {
+        return DiscoveryError::RateLimited;
+    }
+    #[derive(Deserialize)]
+    struct GitHubError {
+        message: String,
+    }
+    if let Ok(bytes) = read_body(response, limit.min(MAX_ERROR_BYTES)).await {
+        if let Ok(error) = serde_json::from_slice::<GitHubError>(&bytes) {
+            let message = error.message.to_ascii_lowercase();
+            if message.contains("secondary rate limit")
+                || message.starts_with("api rate limit exceeded")
+            {
+                return DiscoveryError::RateLimited;
+            }
+        }
+    }
+    DiscoveryError::ServiceUnavailable
+}
+
+async fn decode_page(
+    response: Response,
+    requested: usize,
+    byte_limit: usize,
+) -> Result<ReleasePage, DiscoveryError> {
+    use DiscoveryError::{Incomplete, RateLimited, ServiceUnavailable};
+
+    match response.status() {
+        StatusCode::OK if !response.headers().contains_key(header::CONTENT_RANGE) => {}
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT => return Err(Incomplete),
+        StatusCode::TOO_MANY_REQUESTS => return Err(RateLimited),
+        StatusCode::FORBIDDEN => return Err(forbidden_error(response, byte_limit).await),
+        _ => return Err(ServiceUnavailable),
+    }
+    let links = PageLinks::parse(response.headers(), requested)?;
+    let bytes = read_body(response, byte_limit)
+        .await
+        .map_err(|_| Incomplete)?;
+    let releases = serde_json::from_slice(&bytes).map_err(|_| Incomplete)?;
+    Ok(ReleasePage {
+        releases,
+        links,
+        bytes: bytes.len(),
+    })
+}
+
+fn release_request(client: &Client, page: usize) -> reqwest::RequestBuilder {
+    client
+        .get(format!("{API_ORIGIN}{RELEASES_PATH}"))
+        .query(&[("per_page", PAGE_SIZE), ("page", page)])
+        .header(header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header(header::CACHE_CONTROL, "no-cache")
+}
+
+async fn fetch_release_page(
+    client: &Client,
+    page: usize,
+    limit: usize,
+) -> Result<ReleasePage, DiscoveryError> {
+    let response = release_request(client, page)
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_connect() || error.is_timeout() {
+                DiscoveryError::NetworkUnavailable
+            } else {
+                DiscoveryError::ServiceUnavailable
+            }
+        })?;
+    decode_page(response, page, limit).await
+}
+
+async fn budgeted_page<F>(
+    fetch: &mut impl FnMut(usize, usize) -> F,
+    page: usize,
+    bytes_left: &mut usize,
+) -> Result<ReleasePage, DiscoveryError>
+where
+    F: Future<Output = Result<ReleasePage, DiscoveryError>> + Send,
+{
+    use DiscoveryError::{Incomplete, NetworkUnavailable};
+
+    let limit = (*bytes_left).min(MAX_PAGE_BYTES);
+    if limit == 0 {
+        return Err(Incomplete);
+    }
+    let response = fetch(page, limit).await.map_err(|error| {
+        if error == NetworkUnavailable && page > 1 {
+            Incomplete
+        } else {
+            error
+        }
+    })?;
+    if response.bytes > limit || response.releases.len() > PAGE_SIZE {
+        return Err(Incomplete);
+    }
+    *bytes_left -= response.bytes;
+    Ok(response)
+}
+
+async fn complete_release_list<F>(
+    mut fetch: impl FnMut(usize, usize) -> F,
+) -> Result<Vec<Release>, DiscoveryError>
+where
+    F: Future<Output = Result<ReleasePage, DiscoveryError>> + Send,
+{
+    use DiscoveryError::Incomplete;
+
+    let mut bytes_left = MAX_TOTAL_BYTES;
+    let mut releases = Vec::new();
+    let mut ids = HashSet::new();
+    let mut tags = HashSet::new();
+    let mut first_page = None;
+    let mut advertised_last = None;
+    for page in 1..=MAX_RELEASE_PAGES {
+        let part = budgeted_page(&mut fetch, page, &mut bytes_left).await?;
+        let has_next = part.links.next.is_some();
+        if let Some(last) = part.links.last {
+            if last < page
+                || last > MAX_RELEASE_PAGES
+                || advertised_last.is_some_and(|known| known != last)
+            {
+                return Err(Incomplete);
+            }
+            advertised_last = Some(last);
+        }
+        if advertised_last.is_some_and(|last| has_next != (page < last))
+            || (has_next && part.releases.len() != PAGE_SIZE)
+            || (page > 1 && part.releases.is_empty())
+            || releases.len() + part.releases.len() > MAX_RELEASES
+        {
+            return Err(Incomplete);
+        }
+        if page == 1 {
+            first_page = Some((part.links, part.releases.clone()));
+        }
+        let needs_boundary_probe = !has_next
+            && advertised_last.is_none()
+            && (page > 1 || part.releases.len() == PAGE_SIZE);
+        for release in part.releases {
+            if !ids.insert(release.id) || !tags.insert(release.tag_name.clone()) {
+                return Err(Incomplete);
+            }
+            releases.push(release);
+        }
+        if has_next {
+            continue;
+        }
+
+        // Confirm an ambiguous boundary with an empty page.
+        if needs_boundary_probe {
+            let after = budgeted_page(&mut fetch, page + 1, &mut bytes_left).await?;
+            if !after.releases.is_empty()
+                || after.links.next.is_some()
+                || after.links.last.is_some_and(|last| last != page)
+            {
+                return Err(Incomplete);
+            }
+        }
+        // Offset pages are not a snapshot. Catch a changing head as well as
+        // duplicates and inconsistent last-page links during the traversal.
+        if page > 1 || needs_boundary_probe {
+            let head = budgeted_page(&mut fetch, 1, &mut bytes_left)
+                .await
+                .map_err(|error| {
+                    if error == DiscoveryError::NetworkUnavailable {
+                        Incomplete
+                    } else {
+                        error
+                    }
+                })?;
+            if first_page != Some((head.links, head.releases)) {
+                return Err(Incomplete);
+            }
+        }
+        return Ok(releases);
+    }
+    Err(Incomplete)
+}
+
+async fn discover<F>(
+    current: &str,
+    platform: InstallerPlatform,
+    timeout: Duration,
+    fetch: impl FnMut(usize, usize) -> F,
+) -> UpdateCheckResult
+where
+    F: Future<Output = Result<ReleasePage, DiscoveryError>> + Send,
+{
+    let deadline = Instant::now() + timeout;
+    let result = tokio::time::timeout_at(deadline, complete_release_list(fetch)).await;
+    if Instant::now() >= deadline {
+        return UpdateCheckResult::Incomplete;
+    }
+    match result {
+        Ok(Ok(releases)) => {
+            decide(current, platform, &releases).unwrap_or(UpdateCheckResult::Incomplete)
+        }
+        Ok(Err(error)) => error.into(),
+        Err(_) => UpdateCheckResult::Incomplete,
+    }
+}
+
+fn release_client() -> reqwest::Result<Client> {
+    Client::builder()
+        .user_agent(concat!("MarkWriter/", env!("CARGO_PKG_VERSION")))
+        .timeout(REQUEST_TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .https_only(true)
+        .tls_built_in_native_certs(false)
+        .build()
+}
+
+#[tauri::command]
+pub async fn check_updates() -> UpdateCheckResult {
+    let Ok(client) = release_client() else {
+        return UpdateCheckResult::ServiceUnavailable;
+    };
+    discover(
         env!("CARGO_PKG_VERSION"),
         InstallerPlatform::current(),
-        &bytes,
+        DISCOVERY_TIMEOUT,
+        |page, limit| fetch_release_page(&client, page, limit),
     )
-    .map_err(str::to_owned)
+    .await
 }
 
 fn is_update_link(platform: InstallerPlatform, version: &str, url: &str) -> bool {
@@ -355,10 +654,14 @@ fn open_in_default_browser(_url: &str) -> bool {
 }
 
 #[cfg(test)]
+mod pagination_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn release(tag: &str, draft: bool, prerelease: bool) -> Release {
         Release {
+            id: NonZeroU64::MIN,
             tag_name: tag.into(),
             draft,
             prerelease,
@@ -366,9 +669,20 @@ mod tests {
         }
     }
 
+    fn decide_response(
+        current: &str,
+        platform: InstallerPlatform,
+        bytes: &[u8],
+    ) -> Result<UpdateCheckResult, &'static str> {
+        let releases: Vec<Release> =
+            serde_json::from_slice(bytes).map_err(|_| "Invalid release response")?;
+        decide(current, platform, &releases)
+    }
+
     #[test]
     fn available_response_matches_the_installer_for_each_supported_platform() {
         let releases = r#"[{
+            "id":1,
             "tag_name":"v2.13.2","draft":false,"prerelease":false,
             "assets":[
                 {"name":"MarkWriter-2.13.2-macos-arm64.dmg","state":"uploaded","browser_download_url":"https://github.com/rheiger/markWriter/releases/download/v2.13.2/MarkWriter-2.13.2-macos-arm64.dmg"},
@@ -444,6 +758,7 @@ mod tests {
             )])
         {
             let releases = serde_json::json!([{
+                "id":1,
                 "tag_name":"v2.13.2","draft":false,"prerelease":false,"assets":assets
             }]);
             let response =
@@ -462,7 +777,11 @@ mod tests {
 
     #[test]
     fn malformed_release_response_is_an_error() {
-        for data in ["[", "{}", r#"[{"tag_name":"v2.13.2","draft":false}]"#] {
+        for data in [
+            "[",
+            "{}",
+            r#"[{"id":1,"tag_name":"v2.13.2","draft":false}]"#,
+        ] {
             assert_eq!(
                 decide_response("2.12.2", InstallerPlatform::Unsupported, data.as_bytes()),
                 Err("Invalid release response")
@@ -561,7 +880,7 @@ VERSION_ID="26.04"
         );
     }
     #[test]
-    fn invalid_versions_and_truncated_results_fail_closed() {
+    fn invalid_versions_and_empty_results_fail_closed() {
         for v in [
             "2.6",
             "2.6.0-alpha",
@@ -576,14 +895,6 @@ VERSION_ID="26.04"
             "2.5.1-alpha",
             InstallerPlatform::Unsupported,
             &[release("v2.5.1", false, false)]
-        )
-        .is_err());
-        assert!(decide(
-            "2.5.1",
-            InstallerPlatform::Unsupported,
-            &(0..100)
-                .map(|_| release("v2.6.0", false, false))
-                .collect::<Vec<_>>()
         )
         .is_err());
     }

@@ -89,6 +89,7 @@ for (const [candidate, baseline, requiresNativeSamples] of [
   ['2.33.1', '2.32.3', true],
   ['2.34.0', '2.33.3', true],
   ['2.35.1', '2.34.0', true],
+  ['2.36.1', '2.35.10', true],
 ]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)

@@ -1,3 +1,4 @@
+import { verifyUpdateSummary } from './installed-update-receipts.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -33,7 +34,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
    }
   }
-  if (/^2\.(30|31|32|33|34|35)\./.test(expected.version)) {
+  if (/^2\.(30|31|32|33|34|35|36)\./.test(expected.version)) {
    const macOS = m.platform === 'macos-arm64'
    const prefix = macOS ? 'editor-export/' : ''
    const mixedFences = m.acceptance.mixedFences
@@ -46,7 +47,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(mixedFences.exports[phase].sha256, /^[0-9a-f]{64}$/)
    }
    if (!macOS) {
-    const baselineVersion = {30: '2.29.3', 31: '2.30.2', 32: '2.31.9', 33: '2.32.3', 34: '2.33.3', 35: rollbackBaseline.version}[expected.version.split('.')[1]]
+    const baselineVersion = {30: '2.29.3', 31: '2.30.2', 32: '2.31.9', 33: '2.32.3', 34: '2.33.3', 35: '2.34.0', 36: rollbackBaseline.version}[expected.version.split('.')[1]]
     const rollback = m.acceptance.profileRollback
     assert.equal(rollback?.path, 'profile-rollback.json', 'Installed profile rollback qualification required')
     assert.equal(rollback.baselineVersion, baselineVersion)
@@ -63,6 +64,9 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
    assert.equal(lineNumbers?.path, prefix + 'editor-line-numbers.json', 'Installed editor line numbers qualification required')
    assert.match(lineNumbers.sha256, /^[0-9a-f]{64}$/)
    assert.match(lineNumbers.fixtureSha256, /^[0-9a-f]{64}$/)
+  }
+  if (/^2\.36\.\d+$/.test(expected.version) && Number(expected.version.split('.')[2]) >= 4) {
+   verifyUpdateSummary(m.acceptance.updateChecks, m.platform)
   }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)

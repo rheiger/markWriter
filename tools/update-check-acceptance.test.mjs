@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { expectedUpdateDialog, ubuntu2604, verifyUpdateDialog } from './update-check-acceptance.mjs'
+
+const ubuntu = 'ID=ubuntu\nVERSION_ID="26.04"\n'
+const candidate = { network: 'online', version: '2.36.4', publicVersion: '2.35.10' }
+const offline = { status: 'Could not reach the release service. Check your connection and try again.', buttons: ['Close', 'Retry'] }
+const current = { status: 'Version 2.36.4 is up to date.', buttons: ['Close'] }
+const available = { status: 'Version 2.36.10 is available (installed: 2.36.4).',
+  buttons: ['Close', 'Skip This Release', 'Remind Me Later', 'Open installer download'] }
+
+for (const target of [
+  { platform: 'win32', arch: 'x64' }, { platform: 'darwin', arch: 'arm64' },
+  { platform: 'linux', arch: 'x64', osRelease: ubuntu },
+]) {
+  test(`${target.platform} requires distinct offline, ahead, current and newer results`, () => {
+    const expected = overrides => expectedUpdateDialog({ ...target, ...candidate, ...overrides })
+    assert.deepEqual(expected({ network: 'offline' }), offline)
+    assert.deepEqual(expected({}), current)
+    assert.deepEqual(expected({ publicVersion: '2.36.4' }), current)
+    assert.deepEqual(expected({ publicVersion: '2.36.10' }), available)
+    assert.deepEqual(expected({ publicVersion: '3.0.0' }).buttons, available.buttons)
+    assert.throws(() => expected({ network: undefined }))
+    for (const value of [undefined, '', 'v2.36.4', '2.36.04', '2.36.4-rc1', '2.36.18446744073709551616']) {
+      assert.throws(() => expected({ publicVersion: value }))
+      assert.throws(() => expected({ version: value }))
+    }
+  })
+}
+
+test('only the qualified distro and architecture can offer a Linux installer', () => {
+  assert.ok(ubuntu2604("ID='ubuntu'\nVERSION_ID=26.04\n"))
+  for (const osRelease of [undefined, 'ID=debian\nVERSION_ID=13', 'ID=ubuntu\nVERSION_ID=24.04',
+    'ID_LIKE=ubuntu\nVERSION_ID=26.04', ubuntu + 'ID=other\n', ubuntu + 'ID="ubuntu\n', ubuntu + 'X'.repeat(16 * 1024)]) {
+    assert.equal(ubuntu2604(osRelease), false)
+  }
+  for (const target of [
+    { platform: 'linux', arch: 'arm64', osRelease: ubuntu },
+    { platform: 'linux', arch: 'x64', osRelease: 'ID=debian\nVERSION_ID=13' },
+    { platform: 'darwin', arch: 'x64' }, { platform: 'win32', arch: 'arm64' },
+  ]) {
+    assert.deepEqual(expectedUpdateDialog({ ...target, ...candidate, publicVersion: '2.36.10' }), {
+      status: available.status + 'Installer matching is unavailable for this platform.',
+      buttons: ['Close', 'Skip This Release', 'Remind Me Later', 'Open release page'],
+    })
+  }
+})
+
+test('online acceptance rejects every partial, failed, stale or ambiguous outcome without logging raw output', () => {
+  for (const observed of [
+    offline, { status: 'Could not check for updates. Try again later.' },
+    { status: 'Could not check for updates. GitHub is limiting requests. Wait before trying again.' },
+    { status: 'Could not check for updates. The release list was incomplete. Try again later.' },
+    { status: 'Could not check for updates. The release service is unavailable. Try again later.' },
+    { status: 'Version 2.36.5 is up to date.', buttons: ['Close'] },
+    { ...current, buttons: ['Close', 'Open release page'] },
+    { ...available, buttons: ['Close', 'Skip This Release', 'Remind Me Later', 'Open release page'] },
+    { ...current, status: current.status + ' private URL and token' },
+  ]) {
+    for (const expected of [current, available]) {
+      assert.throws(() => verifyUpdateDialog(observed, expected), error =>
+        error.message.startsWith('Installed update check:') && !error.message.includes('private'))
+    }
+  }
+  verifyUpdateDialog(current, current)
+  verifyUpdateDialog(available, available)
+  assert.throws(() => verifyUpdateDialog(current, offline))
+  assert.throws(() => verifyUpdateDialog(available, offline))
+})

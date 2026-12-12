@@ -119,3 +119,24 @@ it('reminds again at the selected deadline and does not interrupt a newer versio
   await act(async () => vi.advanceTimersByTimeAsync(day))
   expect(result.current.notice?.version).toBe('2.13.2')
 })
+
+it.each(['networkUnavailable', 'rateLimited', 'incomplete', 'serviceUnavailable'] as const)(
+  'resumes after %s without rescheduling or duplicating manual retries', async kind => {
+    const next = Promise.withResolvers<UpdateCheckResult>()
+    const discover = vi.fn().mockResolvedValueOnce({ kind }).mockReturnValueOnce(next.promise)
+      .mockResolvedValueOnce(available('2.36.5'))
+    const { result } = renderHook(() => useUpdateChecks(true, discover))
+    await act(async () => vi.advanceTimersByTimeAsync(day / 2))
+    expect(discover).toHaveBeenCalledOnce()
+    expect(result.current.notice).toBeNull()
+    const retry = result.current.check()
+    expect(result.current.check()).toBe(retry)
+    next.resolve({ kind: 'current', version: '2.36.4' })
+    await expect(retry).resolves.toEqual({ kind: 'current', version: '2.36.4' })
+    await act(async () => vi.advanceTimersByTimeAsync(day / 2 - 1))
+    expect(discover).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(discover).toHaveBeenCalledTimes(3)
+    expect(result.current.notice?.version).toBe('2.36.5')
+  },
+)

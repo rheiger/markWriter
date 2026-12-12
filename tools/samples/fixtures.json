@@ -58,7 +58,7 @@
     "name": "binary.jsonb",
     "usage": "control",
     "hex": "0100",
-    "finder": "JSONB document",
+    "finder": "com.markwriter.jsonb",
     "expected": "Binary-signature control reports a binary JSONB limitation when routed.",
     "fragments": [
       "Binary JSONB is not supported"
@@ -114,7 +114,7 @@
     "name": "editor-gutters.md",
     "usage": "sample",
     "source": "tools/fixtures/editor-gutters/source.md",
-    "finder": "Markdown",
+    "finder": "net.daringfireball.markdown",
     "expected": "Wrapped prose, local TSX snippet numbers and a Mermaid numbering gap in WYSIWYG. Preview renders valid blocks and leaves unknown or malformed blocks readable.",
     "fragments": [
       "<h1>Editor gutter sample</h1>",
@@ -162,7 +162,7 @@
     "name": "example.cfg",
     "usage": "probe",
     "text": "key = fixture\n",
-    "finder": "Declined. preserve preexisting provider",
+    "finder": "Declined. Preserve the preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -170,7 +170,7 @@
     "name": "example.cmd",
     "usage": "probe",
     "text": "@echo off\r\necho fixture\r\n",
-    "finder": "Declined. preserve preexisting provider",
+    "finder": "Declined. Preserve the preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -178,7 +178,7 @@
     "name": "example.config",
     "usage": "probe",
     "text": "key = fixture\n",
-    "finder": "Declined. preserve preexisting provider",
+    "finder": "Declined. Preserve the preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -241,7 +241,7 @@
     "name": "example.jsonb",
     "usage": "control",
     "text": "{\"key\":true}\n",
-    "finder": "JSONB document",
+    "finder": "com.markwriter.jsonb",
     "expected": "JSON text in a .jsonb file is eligible for JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -263,7 +263,7 @@
     "name": "example.lock",
     "usage": "control",
     "text": "unrecognized lock content\n",
-    "finder": "Dependency lock file",
+    "finder": "com.markwriter.lock-file",
     "expected": "Unsupported type notice and readable literal source.",
     "fragments": [
       "Unsupported file type",
@@ -274,10 +274,10 @@
     "name": "example.m",
     "usage": "control",
     "text": "@interface Marker\n- (void)show:(id)sender;\n@end\n",
-    "finder": "System Objective-C source preview",
-    "expected": "Finder displays the Objective-C source using the existing provider.",
+    "finder": "public.objective-c-source",
+    "expected": "Objective-C declarations are eligible for syntax colors when routed.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"objectivec\"",
       "@interface Marker"
     ]
   },
@@ -296,7 +296,7 @@
     "name": "example.markdown",
     "usage": "sample",
     "text": "# Markdown\n",
-    "finder": "Markdown",
+    "finder": "net.daringfireball.markdown",
     "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
@@ -306,7 +306,7 @@
     "name": "example.md",
     "usage": "probe",
     "text": "# Markdown\n",
-    "finder": "Markdown",
+    "finder": "net.daringfireball.markdown",
     "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
@@ -316,7 +316,7 @@
     "name": "example.mdown",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Markdown alias",
+    "finder": "com.markwriter.markdown-alias",
     "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
@@ -348,7 +348,7 @@
     "name": "example.mkd",
     "usage": "control",
     "text": "# Markdown\n",
-    "finder": "Markdown alias",
+    "finder": "com.markwriter.markdown-alias",
     "expected": "Basic Markdown heading.",
     "fragments": [
       "<h1>Markdown</h1>"
@@ -358,10 +358,10 @@
     "name": "example.mm",
     "usage": "control",
     "text": "constexpr int count = 2;\n@interface Marker\n- (void)show:(id)sender;\n@end\n",
-    "finder": "System Objective-C++ source preview",
-    "expected": "Finder displays the Objective-C++ source using the existing provider.",
+    "finder": "public.objective-c-plus-plus-source",
+    "expected": "C++ keywords and Objective-C declarations are eligible for syntax colors when routed.",
     "fragments": [
-      "Unsupported file type",
+      "data-language=\"objectivecpp\"",
       "constexpr int count"
     ]
   },
@@ -392,7 +392,7 @@
     "name": "example.psd1",
     "usage": "probe",
     "text": "@{ RootModule = 'example.psm1' }\n",
-    "finder": "Declined. preserve preexisting provider",
+    "finder": "Declined. Preserve the preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -400,7 +400,7 @@
     "name": "example.psm1",
     "usage": "probe",
     "text": "function Get-Fixture { 'fixture' }\n",
-    "finder": "Declined. preserve preexisting provider",
+    "finder": "Declined. Preserve the preexisting provider",
     "expected": "MarkWriter declines the suffix before reading.",
     "decline": true
   },
@@ -441,8 +441,8 @@
     "name": "example.spec",
     "usage": "control",
     "text": "Name: fixture\nVersion: 1\n",
-    "finder": "RPM spec file",
-    "expected": "Unsupported type notice and readable literal source.",
+    "finder": "com.markwriter.rpm-spec",
+    "expected": "Readable literal RPM spec with an unsupported-type notice. No RPM grammar is applied.",
     "fragments": [
       "Unsupported file type",
       "Name: fixture"
@@ -485,8 +485,8 @@
     "name": "example.ts",
     "usage": "sample",
     "text": "const value: boolean = true;\n",
-    "finder": "MPEG transport stream association preserved",
-    "expected": "Textual TypeScript shows syntax colors. Genuine transport streams use the native movie preview.",
+    "finder": "public.mpeg-2-transport-stream or com.microsoft.typescript",
+    "expected": "Bounded UTF-8 TypeScript is eligible for syntax colors. Transport stream bytes are handed to the native movie preview.",
     "fragments": [
       "data-language=\"typescript\"",
       "const value: boolean"
@@ -551,7 +551,7 @@
     "name": "flake.lock",
     "usage": "control",
     "text": "{\"version\":7,\"root\":\"root\",\"nodes\":{\"root\":{}}}\n",
-    "finder": "Dependency lock file",
+    "finder": "com.markwriter.lock-file",
     "expected": "A recognized flake.lock requests JSON colors when routed.",
     "fragments": [
       "data-language=\"json\"",
@@ -588,8 +588,8 @@
     "name": "mixed-fences.md",
     "usage": "sample",
     "source": "tools/fixtures/mixed-fences/mixed.md",
-    "finder": "Markdown",
-    "expected": "Markdown fences, Unicode and offline HTML export. the exported visit link stays active.",
+    "finder": "net.daringfireball.markdown",
+    "expected": "Markdown fences, Unicode and offline HTML export. The exported visit link stays active.",
     "fragments": [
       "<h1>",
       "data-language=\"mermaid\""
@@ -633,7 +633,7 @@
     "name": "source-fidelity.md",
     "usage": "sample",
     "source": "tools/fixtures/source-fidelity/installed.input.md",
-    "finder": "Markdown",
+    "finder": "net.daringfireball.markdown",
     "expected": "Wrapped prose, a list, a quote and both hard-break forms. Switching editor modes preserves the source.",
     "fragments": [
       "Intro paragraph.",
@@ -646,7 +646,7 @@
     "name": "technical-writing.md",
     "usage": "sample",
     "source": "tools/fixtures/technical-writing-2.5.md",
-    "finder": "Markdown",
+    "finder": "net.daringfireball.markdown",
     "expected": "Offline Markdown preview with math, a JavaScript fence, Mermaid and DOT. Wide expressions retain their original notation.",
     "fragments": [
       "<h1>",
@@ -660,7 +660,7 @@
     "name": "uv.lock",
     "usage": "control",
     "text": "version = 1\nrevision = 1\n[[package]]\nname = \"fixture\"\n",
-    "finder": "Dependency lock file",
+    "finder": "com.markwriter.lock-file",
     "expected": "A recognized uv.lock requests TOML colors when routed.",
     "fragments": [
       "data-language=\"toml\"",

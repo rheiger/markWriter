@@ -181,10 +181,55 @@ for (ext, language, source) in [
     check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: ext).contains("1 MiB"),
         "\(ext) oversized input notice")
 }
+let extensionPlist = try PropertyListSerialization.propertyList(
+    from: Data(contentsOf: URL(fileURLWithPath: "native/quicklook/Info.plist")), format: nil) as? [String: Any]
+let qlExtension = extensionPlist?["NSExtension"] as? [String: Any]
+let qlAttributes = qlExtension?["NSExtensionAttributes"] as? [String: Any]
+let qlTypes = qlAttributes?["QLSupportedContentTypes"] as? [String] ?? []
+for (suffix, type, language) in [("m", UTType.objectiveCSource, "objectivec"),
+                                 ("MM", UTType.objectiveCPlusPlusSource, "objectivecpp")] {
+    let name = "Example." + suffix
+    check(FinderFileRoute.accepts(type, filename: name, declarations: qlTypes), "exact Objective-C UTI for \(name)")
+    check(!FinderFileRoute.accepts(type, filename: name, declarations: previewDeclarations), "public.data does not cover \(name)")
+    check(!FinderFileRoute.accepts(.cSource, filename: name, declarations: qlTypes), "competing UTI for \(name) declined")
+    check(!FinderFileRoute.accepts(type, filename: "Other.h", declarations: qlTypes), "unrelated suffix declined")
+    let sample = "\u{FEFF}\t#import <Foundation/Foundation.h>\r\n@interface Marker : NSObject\r\n@end\r\n"
+    check(PreviewRenderer.richSourceLanguage(suffix, text: sample) == language, "selectable source route for \(name)")
+    let malformed = "@implementation Marker\nNSString *s = @\"<script>& 🧪"
+    let page = PreviewRenderer.render(data: Data(malformed.utf8), extension: suffix)
+    check(page.contains("data-language=\"\(language)\"") && page.contains("&lt;script&gt;&amp; 🧪") && !page.contains("<script>"),
+          "incomplete \(name) source remains inert")
+    for control in ["\0", "\u{1b}", "\u{7f}"] {
+        let binary = sample + control
+        check(PreviewRenderer.richSourceLanguage(suffix, text: binary) == nil, "binary \(name) cannot take the RTF shortcut")
+        check(PreviewRenderer.render(data: Data(binary.utf8), extension: suffix).contains("Binary data"), "binary \(name) notice")
+    }
+    check(PreviewRenderer.render(data: Data([0xff]), extension: suffix).contains("UTF-8"), "invalid UTF-8 \(name)")
+    let oversized = sample + String(repeating: "x", count: 128 * 1024) + "FINAL"
+    let literal = PreviewRenderer.render(data: Data(oversized.utf8), extension: suffix)
+    check(literal.contains("128 KiB") && literal.contains("FINAL") && !literal.contains("data-language="), "large \(name) stays literal")
+    check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: suffix).contains("1 MiB"),
+          "oversized \(name) notice")
+}
+for (suffix, text) in [("m", "\r\n% @interface Marker\r\nfunction y = double(x)\r\ny = x*2;\r\nend"),
+                       ("m", "ordinary prose with @implementation in it"),
+                       ("mm", "using plain language to describe a mind map"),
+                       ("mm", "<map version=\"1.0\"><node TEXT=\"@interface Marker\"/></map>"),
+                       ("m", String(repeating: " ", count: 4096) + "\n@interface Marker")] {
+    let page = PreviewRenderer.render(data: Data(text.utf8), extension: suffix)
+    check(page.contains("Showing literal text") && !page.contains("data-language="), "ambiguous .\(suffix) stays literal")
+    if text.hasPrefix("\r\n") { check(page.contains("<pre><!---->&#13;\n% @interface Marker"), "literal CRLF preserved") }
+}
+check(PreviewRenderer.richSourceLanguage("m", text: "- (NSString *)name { return @\"Title\"; }") == "objectivec", "standalone Objective-C method")
+check(PreviewRenderer.richSourceLanguage("mm", text: "constexpr int count = 42;") == "objectivecpp", "C++ source in an .mm file")
+check(PreviewRenderer.richSourceLanguage("m", text: "constexpr int count = 42;") == nil, "C++ alone is not an Objective-C declaration")
+print("Objective-C and Objective-C++ source tests passed")
+
 let transportSubtype = UTType(filenameExtension: "markwriter-test-transport-subtype", conformingTo: .mpeg2TransportStream)!
-check(transportSubtype != .mpeg2TransportStream && FinderFileRoute.usesNativeMediaFallback(transportSubtype),
+check(transportSubtype != .mpeg2TransportStream && FinderFileRoute.usesNativeMediaFallback(transportSubtype, extension: "mts"),
       "a distinct conforming transport type uses the same native movie handoff")
-check(!FinderFileRoute.usesNativeMediaFallback(.plainText), "ordinary text does not use the transport route")
+check(!FinderFileRoute.usesNativeMediaFallback(.plainText, extension: "txt"), "ordinary text does not use the transport route")
+check(FinderFileRoute.usesNativeMediaFallback(.sourceCode, extension: "TS"), "even a source UTI cannot bypass the shared .ts media checks")
 check(!PreviewRenderer.declinesExtension("TS") && FinderFileRoute.isTransportSource(Data("export const π: number = 3.14;".utf8)), "UTF-8 TypeScript source")
 check(!FinderFileRoute.isTransportSource(Data([0, 65, 66])) && !FinderFileRoute.isTransportSource(Data([255, 254])), "binary payload gets the native player")
 for (offset, stride) in [(0, 188), (4, 192), (0, 204)] {
