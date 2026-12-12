@@ -24,9 +24,13 @@ it('keeps a malformed fence readable across views and preserves the mixed docume
     const { ref, editor, container } = await mount(source)
     const check = async (surface: string) => {
       const bad = `${surface} [data-type="mermaid"]`
-      await waitFor(() => expect(container.querySelector(`${bad} pre`)?.textContent).toBe('flowchart LR\n  Draft --> [\n'))
-      expect(container.querySelector(`${bad} [role=status]`)?.textContent).toContain('Invalid diagram')
-      await waitFor(() => expect(container.querySelector(`${bad} svg`)?.textContent).toBe('Recovered diagram'))
+      // Raw source is visible while the async renderer is still pending.
+      // Require the final diagnostic, fallback and later SVG in the same render.
+      await waitFor(() => {
+        expect(container.querySelector(`${bad} pre`)?.textContent).toBe('flowchart LR\n  Draft --> [\n')
+        expect(container.querySelector(`${bad} [role=status]`)?.textContent).toContain('Invalid diagram')
+        expect(container.querySelector(`${bad} svg`)?.textContent).toBe('Recovered diagram')
+      })
       expect(ref.current!.getMarkdown()).toBe(source)
     }
     await check('.tiptap')
