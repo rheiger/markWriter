@@ -113,6 +113,8 @@ it.each([true, false])('bounds native Select All and escaped copies to standalon
   act(() => ref.current!.setMode('preview'))
   const preview = await view.findByRole('region', { name: 'Read-only Markdown preview' })
   await waitFor(() => expect(preview.querySelector('strong')).toHaveTextContent('rendered'))
+  // The focusable document must also own clicks below its last rendered line.
+  expect(getComputedStyle(preview).minHeight).toBe('100%')
   expect(preview).toHaveFocus()
   expect(nativeSelectAll()).toBe(true)
   const selection = document.getSelection()!
@@ -170,6 +172,7 @@ it('leaves form controls, dialogs, inactive tabs and Split selection under their
   act(() => documentState().activateDocument('first'))
   act(() => ref.current!.setMode('markdown'))
   await waitFor(() => expect(ref.current!.getEditorView()).toBeTruthy())
+  expect(getComputedStyle(preview).minHeight).not.toBe('100%')
   preview.focus()
   expect(nativeSelectAll()).toBe(false)
   expect(copySelection(preview)).toEqual({ prevented: false, writes: [] })
