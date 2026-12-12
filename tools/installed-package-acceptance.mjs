@@ -27,20 +27,32 @@ import { tmpdir, homedir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 const root=resolve(import.meta.dirname,'..')
 const rollbackPhase = process.argv[2] === '--profile-rollback' ? process.argv[3] : undefined
-if (process.argv.length > 2) {
+const online = process.argv[2] === '--update-online'
+if (online) {
+ assert.equal(process.argv.length, 3, 'Online discovery is a separate journey')
+ assert.ok(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
+   'Online update discovery requires a disposable hosted runner')
+ assert.ok(process.env.MARKWRITER_PUBLIC_VERSION && !process.env.MARKWRITER_STAGED_SAMPLE_SCENARIO,
+   'Supply the expected public version outside the staged sample proxy')
+} else if (process.argv.length > 2) {
  assert.ok(profileRollbackPhases.includes(rollbackPhase) && process.argv.length === 4 && process.env.MARKWRITER_ROLLBACK_WORKSPACE &&
    process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
  'Profile rollback requires a dedicated workspace on a disposable hosted runner')
 }
-const artifacts = join(root, 'package-acceptance-results', ...(rollbackPhase ? ['profile-rollback'] : []))
+const artifacts = join(root, 'package-acceptance-results', ...(rollbackPhase ? ['profile-rollback'] : online ? ['update-online'] : []))
 const diagnostics = rollbackPhase ? join(artifacts, rollbackPhase) : artifacts
 const fixture=await mkdtemp(join(tmpdir(),'markwriter-installed-'))
+if (online) {
+ const isolated = await mkdtemp(join(tmpdir(), 'markwriter-update-online-'))
+ await writeFile(join(isolated, 'preferences.json'), JSON.stringify({ version: 1, config: { automaticUpdateChecks: false } }), { flag: 'wx' })
+ process.env.MARKWRITER_PROFILE_DIR = isolated
+}
 const profile=process.env.MARKWRITER_PROFILE_DIR
 assert.ok(profile && resolve(profile)===profile,'Explicit isolated production profile required')
 await mkdir(diagnostics,{recursive:true}); await mkdir(profile,{recursive:true})
 const binary=process.env.MARKWRITER_BINARY; assert.ok(binary,'Installed binary path required')
 const { version } = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
-const nativeSamples = !rollbackPhase && includesNativeSampleDownload(version)
+const nativeSamples = !online && !rollbackPhase && includesNativeSampleDownload(version)
 const delivery = nativeSamples && await openStagedSampleDelivery(version,
  join(artifacts, 'sample-pack', `MarkWriter-${version}-samples.zip`), join(artifacts, 'sample-pack', 'SHA256SUMS'))
 const source='# Installed package\n\nA paragraph with **same** and a [link](https://example.invalid).\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph {rankdir=LR; a [label=" a ",shape=box]; a -> b}\n```\n\n~~~~graphviz\ndigraph { offline -> ready }\n~~~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n'
@@ -424,6 +436,15 @@ async function verifyInstalledSamples(version) {
  }) + '\n')
 }
 
+async function installedUpdates(network) {
+ return verifyUpdateCheck({
+  dir: fixture, artifacts, binary, version, network, publicVersion: online ? process.env.MARKWRITER_PUBLIC_VERSION : undefined,
+  run, click, menu, mode, open: openDocument, wait, request, session,
+  saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
+  save: () => menu('File', 'Save'),
+ })
+}
+
 async function verifyInstalledPackage(){
  await verifyDesktopViewControls(); cases.push('View menu compares CRLF saved/current Markdown in side-by-side and full unified layouts'); cases.push('dirty Source, read-only Preview and Split focus, maximize/restore, fullscreen menu and F11, and byte-exact Undo')
  await verifyViewport(true); await verifyViewport(false); cases.push('first Open at top and closed-tab viewport restored')
@@ -608,8 +629,7 @@ async function verifyInstalledPackage(){
    fixture:sqlHighlightFixture(),name:'long-sql',label:'large explicit SQL',verifyUndo:true})
  cases.push(...longSql.cases)
  await writeFile(join(artifacts,'sql-highlight-evidence.json'),JSON.stringify(longSql,null,2))
- const updateCheck=await verifyUpdateCheck({dir:fixture,artifacts,run,click,menu,mode,open:openDocument,
-   saveAs:async path=>{await menu('File','Save As...');await dialog(path)},save:()=>menu('File','Save'),wait,request,session})
+ const updateCheck=await installedUpdates('offline')
  cases.push(...updateCheck.cases)
 
  const windowCommand = (method, path = '', body) => request(method, `/session/${session}/window${path}`, body)
@@ -639,6 +659,9 @@ try{
    candidateVersion: version, menu, click, run, wait, mode, open: openDocument, dialog, type: typeNativeKey,
    stop: () => stopOwnedApplication(driver.pid, binary),
   })
+ } else if (online) {
+  await installedUpdates('online')
+  console.log('Installed online update discovery passed')
  } else await verifyInstalledPackage()
 }catch(error){if(session){const alert=await request('GET',`/session/${session}/alert/text`).catch(()=>null);if(alert)await writeFile(join(diagnostics,'native-alert.json'),JSON.stringify({alert},null,2));const html=await request('GET',`/session/${session}/source`).catch(()=>null);if(html)await writeFile(join(diagnostics,'failure.html'),html);const shot=await request('GET',`/session/${session}/screenshot`).catch(()=>null);if(shot)await writeFile(join(diagnostics,'failure.png'),Buffer.from(shot,'base64'))}throw error}
 finally{if(session)await request('DELETE',`/session/${session}`).catch(()=>{});if(driver.pid){try{if(process.platform==='win32')driver.kill();else process.kill(-driver.pid,'SIGTERM')}catch{}}driver.stdout.destroy();driver.stderr.destroy();await writeFile(join(diagnostics,'driver.log'),log)

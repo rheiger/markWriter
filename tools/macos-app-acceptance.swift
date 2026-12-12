@@ -7,7 +7,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 
-private enum MacOSAppAX {
+enum MacOSAppAX {
     static func value<T>(_ element: AXUIElement, _ attribute: String) -> T? {
         var result: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
@@ -39,7 +39,7 @@ private enum MacOSAppAX {
 
     static func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
 
-    static func menuHit(_ point: CGPoint, belongsTo expected: AXUIElement, in system: AXUIElement) -> MacOSAppMenuHit {
+    fileprivate static func menuHit(_ point: CGPoint, belongsTo expected: AXUIElement, in system: AXUIElement) -> MacOSAppMenuHit {
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
         var candidate = status == .success ? hit : nil
@@ -165,12 +165,12 @@ private struct MacOSAppReceipt: Encodable {
     var cases: [MacOSAppCase] = []
 }
 
-private func macOSAppHash(_ bytes: Data) -> String {
+func macOSAppHash(_ bytes: Data) -> String {
     SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
 
-#if HOSTED_BACKUP_ACCEPTANCE || HOSTED_SAMPLES_ACCEPTANCE
-private func macOSAppPhysicalPath(_ url: URL) throws -> String {
+#if HOSTED_BACKUP_ACCEPTANCE || HOSTED_SAMPLES_ACCEPTANCE || HOSTED_UPDATE_ACCEPTANCE
+func macOSAppPhysicalPath(_ url: URL) throws -> String {
     // Foundation can abbreviate /private/var as /var. Match Rust's canonicalize.
     guard let physical = url.path.withCString({ realpath($0, nil) }) else {
         throw MacOSAppAcceptanceError("Cannot resolve the hosted fixture at \(url.lastPathComponent)")
@@ -180,7 +180,7 @@ private func macOSAppPhysicalPath(_ url: URL) throws -> String {
 }
 #endif
 
-private func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
+func writeMacOSAppJSON<T: Encodable>(_ value: T, to path: URL) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     var bytes = try encoder.encode(value)
@@ -261,7 +261,7 @@ private struct MacOSAppMenuAvailability: Encodable {
     let openerRetrySent: Bool
 }
 
-private final class MacOSAppDriver {
+final class MacOSAppDriver {
     let app: URL
     let work: URL
     let results: URL
@@ -275,7 +275,7 @@ private final class MacOSAppDriver {
         MacOSAppAX.value(application, kAXMainWindowAttribute) ?? windows.first
     }
     private var windows: [AXUIElement] { MacOSAppAX.value(application, kAXWindowsAttribute) ?? [] }
-    private var elements: [AXUIElement] { window.map { MacOSAppAX.elements($0) } ?? [] }
+    var elements: [AXUIElement] { window.map { MacOSAppAX.elements($0) } ?? [] }
 
     init(app: URL, work: URL, results: URL, pointerMenus: Bool) {
         self.app = app
@@ -583,7 +583,7 @@ private final class MacOSAppDriver {
         try macOSAppRequire(status == .success, "\(description): \(name) failed with AX status \(status.rawValue)")
     }
 
-    private func pressButton(_ element: AXUIElement, _ name: String) throws {
+    func pressButton(_ element: AXUIElement, _ name: String) throws {
         let status = AXUIElementPerformAction(element, kAXPressAction as CFString)
         if status == .success { return }
         guard let bounds = MacOSAppAX.frame(element) else {
@@ -602,7 +602,7 @@ private final class MacOSAppDriver {
         }
     }
 
-    private func keyboard(_ code: Int, flags: CGEventFlags = [], text: String? = nil, throughWindowServer: Bool = false) throws {
+    func keyboard(_ code: Int, flags: CGEventFlags = [], text: String? = nil, throughWindowServer: Bool = false) throws {
         if throughWindowServer {
             try macOSAppRequire(ownsForeground && process.isRunning, "The verified app must own foreground keyboard input")
         }
@@ -656,7 +656,7 @@ private final class MacOSAppDriver {
         }
     }
 
-    private func button(_ name: String, in elements: [AXUIElement]) -> AXUIElement? {
+    func button(_ name: String, in elements: [AXUIElement]) -> AXUIElement? {
         elements.first { MacOSAppAX.role($0) == "AXButton" && MacOSAppAX.text($0).contains(name) }
     }
 
@@ -916,7 +916,7 @@ private final class MacOSAppDriver {
         try pressButton(close, "Close Find")
     }
 
-    private func containsText(_ wanted: String, in elements: [AXUIElement], prefix: Bool = false) -> Bool {
+    func containsText(_ wanted: String, in elements: [AXUIElement], prefix: Bool = false) -> Bool {
         elements.contains { element in
             MacOSAppAX.text(element).contains { prefix ? $0.hasPrefix(wanted) : $0 == wanted }
         }

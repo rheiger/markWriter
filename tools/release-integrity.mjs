@@ -1,3 +1,4 @@
+import { verifyUpdateSummary } from './installed-update-receipts.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -63,6 +64,9 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
    assert.equal(lineNumbers?.path, prefix + 'editor-line-numbers.json', 'Installed editor line numbers qualification required')
    assert.match(lineNumbers.sha256, /^[0-9a-f]{64}$/)
    assert.match(lineNumbers.fixtureSha256, /^[0-9a-f]{64}$/)
+  }
+  if (/^2\.36\.\d+$/.test(expected.version) && Number(expected.version.split('.')[2]) >= 4) {
+   verifyUpdateSummary(m.acceptance.updateChecks, m.platform)
   }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
   assert.equal(m.asset.name,`MarkWriter-${expected.version}-${m.platform}.${extension}`)

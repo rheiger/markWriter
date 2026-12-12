@@ -201,4 +201,6 @@ trap - EXIT
 xcrun swiftc -parse-as-library tools/qualify-macos-cold-open.swift -o "$package_work/cold-open"
 "$package_work/cold-open" "$package_app" "$package_work/cold-open-profiles" "$package_dmg" >package-acceptance-results/cold-open.json || acceptance_status=1
 tools/test-macos-app-export.sh "$package_app" "$package_dmg" package-acceptance-results/editor-export || acceptance_status=1
+# Separate synthetic profiles for the offline error and the live public service.
+tools/test-macos-updates.sh "$package_app" package-acceptance-results/updates-macos || acceptance_status=1
 exit "$acceptance_status"
