@@ -89,6 +89,17 @@ export const helpTopics: HelpTopic[] = [
     ],
   },
   {
+    id: 'linux-preview', title: 'Linux file manager previews', blocks: [
+      { kind: 'paragraph', text: 'On Linux, choose Help → Preview Setup… to see which distribution, app architecture, desktop session and file managers MarkWriter detects. It checks the local system and keeps the manual instructions available offline. Preview companions are optional and are installed separately from the editor.' },
+      { kind: 'paragraph', text: 'Debian 13 and Ubuntu 26.04 amd64 have separate packages for GNOME Files (Nautilus) and Dolphin. You can use Dolphin in a GNOME session. Download the matching companion and SHA256SUMS from the same official MarkWriter release. In the download folder run sha256sum --ignore-missing -c SHA256SUMS and look for OK next to the exact companion filename. Keep those files to install or remove the companion offline. Your package manager may need a repository connection for missing dependencies.' },
+      { kind: 'paragraph', text: 'GNOME Files Space preview requires the exact amd64 gnome-sushi build shown in Preview Setup. Debian 13 uses 46.0-2 and Ubuntu 26.04 uses 50.0-0ubuntu0.1. Extract the verified Sushi ZIP. In that folder run sh ./install.sh enable as your desktop user and sign out and back in. To remove the viewer, run sh ./install.sh disable from the original archive and sign out and back in. Keep existing, competing or modified viewers until you have identified which package owns them.' },
+      { kind: 'paragraph', text: 'Dolphin thumbnails use the verified companion DEB. Open it with the system package installer and let it resolve dependencies. Reopen Dolphin, enable MarkWriter Markdown in its Previews settings and turn on previews for the folder. To disable it, uncheck MarkWriter Markdown. To uninstall, remove only markwriter-dolphin-preview using the system package manager.' },
+      { kind: 'example', label: 'Save this sample as markwriter-preview-test.md', code: '# MarkWriter Preview Test\n\nThis is **bold** text.\n\n- First item\n- Second item\n' },
+      { kind: 'paragraph', text: 'In GNOME Files select the sample and press Space. Its heading should appear without the Markdown # marker. In Dolphin check the file for a Markdown thumbnail. If the result still looks wrong, check prerequisites and settings, restart the file manager, and try a fresh sample filename.' },
+      { kind: 'paragraph', text: 'If an optional setup attempt failed, Preview Setup keeps the failure step, reason and exit status locally. Follow the steps and choose Recheck setup. After the formatted preview passes your test, confirm that result in Preview Setup. You can copy the diagnostic, or select the read-only log and copy it manually with Ctrl+C if the clipboard button fails. Share it only if you choose.' },
+    ],
+  },
+  {
     id: 'shortcuts', title: 'Keyboard shortcuts', blocks: [
       { kind: 'paragraph', text: 'The application shortcuts below use Command on macOS and Control on Windows and Linux. Some shortcuts are available while an editor has focus; operating-system shortcuts can vary.' },
       { kind: 'shortcuts', rows: [
