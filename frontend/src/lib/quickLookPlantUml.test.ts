@@ -62,7 +62,7 @@ describe('Finder PlantUML evidence', () => {
       'DOT diagram', 'PlantUML diagram', 'PlantUML diagram', 'PlantUML diagram',
     ])
     expect(result.querySelectorAll('details code')).toHaveLength(4)
-    expect(result.querySelector('details + pre code')?.textContent).toBe(components)
+    expect(result.querySelector('pre:not(details pre) code')?.textContent).toBe(components)
   })
 
   it('shares the aggregate source budget before rendering a third component diagram', async () => {
@@ -70,8 +70,19 @@ describe('Finder PlantUML evidence', () => {
     const long = components.replace('@enduml', (' '.repeat(140) + '\n').repeat(41) + '@enduml')
     const result = new DOMParser().parseFromString(await quickLookRender(empty, fence(long).repeat(3)), 'text/html')
     expect(result.querySelectorAll('img[alt="PlantUML diagram"]')).toHaveLength(2)
-    expect(result.querySelector('details + pre code')?.textContent).toBe(long)
+    expect(result.querySelector('pre:not(details pre) code')?.textContent).toBe(long)
   })
+
+  it.each([['ASCII length', 'x'.repeat(16 * 1024 + 1)], ['UTF-8 bytes', '漢'.repeat(3000)]])(
+    'makes later diagrams eligible after an oversized fence (%s)', async (_limit, padding) => {
+      stubRasterizer()
+      const oversized = '@startuml\n' + padding + '\n@enduml\n'
+      const result = new DOMParser().parseFromString(await quickLookRender(empty, fence(oversized) + fence(sequence)), 'text/html')
+      expect(result.querySelector('pre code')?.textContent).toBe(oversized)
+      expect(result.querySelector('.notice')?.textContent).toContain('Diagram preview limit exceeded')
+      expect(result.querySelector('img')?.getAttribute('alt')).toBe('PlantUML diagram')
+      expect(result.querySelector('details code')?.textContent).toBe(sequence)
+    })
 
   it('keeps source when the success callback returns an error SVG', async () => {
     stubRasterizer()

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { addonNames, canConfirmPreview, describeFailure, diagnosticLog, previewSetup,
   type PreviewAddon, type PreviewDiagnostics, type PreviewFailure, type PreviewSetupStatus } from '../lib/previewSetup'
 import { Modal } from './Modal'
+import { PreviewInstall, PreviewOffer } from './PreviewInstall'
 import { PreviewSetupInstructions } from './PreviewSetupInstructions'
 import './PreviewSetup.css'
 
@@ -82,6 +83,7 @@ function SetupDialog({ version, onClose, fallbackFocus, diagnostics, refresh }: 
   const [status, setStatus] = useState<PreviewSetupStatus | null>(null)
   const [probe, setProbe] = useState<'checking' | 'done' | 'failed'>('checking')
   const [releaseError, setReleaseError] = useState(false)
+  const [busy, setBusy] = useState(false)
   const request = useRef({ sequence: 0 })
   const recheck = useRef<HTMLButtonElement>(null)
 
@@ -106,21 +108,21 @@ function SetupDialog({ version, onClose, fallbackFocus, diagnostics, refresh }: 
     return () => { generation.sequence++ }
   }, [check])
 
-  return <Modal title="Preview Setup" onClose={onClose} fallbackFocus={fallbackFocus}>
+  return <Modal title="Preview Setup" onClose={() => { if (!busy) onClose() }} fallbackFocus={fallbackFocus}>
     <div className="preview-setup-content">
       <p>Set up optional previews in your file manager. These checks run locally.</p>
       {diagnostics?.storageUnavailable && <p role="alert">Saved preview setup diagnostics could not be read.</p>}
       {addons.map(addon => {
         const failure = diagnostics?.failures[addon]
         return failure && <FailureNotice key={failure.id} addon={addon} failure={failure}
-          ready={probe === 'done' && canConfirmPreview(status, addon)} refresh={() => {
+          ready={!busy && probe === 'done' && canConfirmPreview(status, addon)} refresh={() => {
             recheck.current?.focus({ preventScroll: true })
             return refresh()
           }} />
       })}
       <div className="preview-setup-diagnostic-actions">
-        <button ref={recheck} type="button" aria-disabled={probe === 'checking'} onClick={() => {
-          if (probe === 'checking') return
+        <button ref={recheck} type="button" aria-disabled={busy || probe === 'checking'} onClick={() => {
+          if (busy || probe === 'checking') return
           void check()
           void refresh()
         }}>Recheck setup</button>
@@ -128,11 +130,13 @@ function SetupDialog({ version, onClose, fallbackFocus, diagnostics, refresh }: 
           setReleaseError(false)
           void previewSetup.openRelease(version).catch(() => setReleaseError(true))
         }}>Open companion downloads</button>}
-        <button type="button" onClick={onClose}>Close</button>
+        <button type="button" disabled={busy} onClick={onClose}>Close</button>
       </div>
       {releaseError && <p role="alert">Could not open the browser. Use the matching release under github.com/rheiger/markWriter/releases.</p>}
       {probe === 'checking' && <p role="status">Checking this system…</p>}
       {probe === 'failed' && <p role="alert">Could not check this system. Try again or open the Linux preview topic in the User Guide.</p>}
+      <PreviewInstall status={status} diagnostics={diagnostics} checking={probe === 'checking'} busy={busy} setBusy={setBusy}
+        recheck={async () => { await Promise.all([check(), refresh()]) }} />
       <PreviewSetupInstructions status={status} version={version} />
     </div>
   </Modal>
@@ -165,6 +169,7 @@ export function PreviewSetup({ open, onOpen, onClose, fallbackFocus, version }: 
 
   const failed = addons.filter(addon => diagnostics?.failures[addon]).map(addon => addonNames[addon])
   return <>
+    <PreviewOffer open={open} hidden={!diagnostics || failed.length > 0 || diagnostics.storageUnavailable} onOpen={onOpen} />
     {(failed.length > 0 || diagnostics?.storageUnavailable) && <div className="recovery-notice preview-setup-notice">
       <span role="status">{failed.length > 0
         ? `Preview setup needs attention for ${failed.join(' and ')}.`

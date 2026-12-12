@@ -11,7 +11,9 @@ open **Help → User Guide** to find the Help topics below.
 In MarkWriter, choose **Help → Download Sample Files…** and select where to save
 `MarkWriter-<version>-samples.zip` for the running release. Extract the ZIP into
 a dedicated writable folder and follow its README. The download needs Internet
-access. The extracted examples and the User Guide work offline.
+access. The extracted examples and the User Guide work offline. The guide
+in the ZIP distinguishes the Markdown examples for the editor from the
+standalone preview samples that use exact filenames.
 
 | Archive entry | Repository source |
 | --- | --- |
@@ -34,8 +36,17 @@ node tools/build-samples.mjs /path/to/new/staging-directory
 node --test tools/build-samples.test.mjs
 ```
 
-The test uses an independent extractor, compares every extracted entry byte
-for byte with its repository source and checks the digest across two builds.
+The test uses an independent extractor. It checks exact paths and bytes, the
+digest across two builds, and the [fixture index](sample-fixture-coverage.md)
+against the catalog. To verify the installed download, use **Help → Download
+Sample Files…** in the exact installed package. Compare the saved ZIP's
+SHA-256 with the matching release's `SHA256SUMS` and check its inventory
+before opening the extracted samples. The v2.35.10 macOS, Windows and Ubuntu
+package acceptance recorded the published ZIP's digest for the native Help
+action. Those controlled installed checks used local HTTPS delivery. The
+candidate's installed download and public delivery need their own receipts.
+[Release checksums](https://github.com/rheiger/markWriter/releases/download/v2.35.10/SHA256SUMS) ·
+[Package acceptance manifest](https://github.com/rheiger/markWriter/releases/download/v2.35.10/release-manifest.json)
 
 ## Saving and recovering documents
 
@@ -104,9 +115,9 @@ links the remaining tab-after-quote parser gap. See the
 
 | Surface | Existing example and expected result | Manual and checks |
 | --- | --- | --- |
-| macOS Finder Quick Look | Try the DBML or PlantUML component example above with Finder's Space preview. The diagram renders offline when Finder selects MarkWriter's provider and the input fits its rendering limits. | **Code and diagrams**, the [DBML qualification](finder-dbml-qualification.md), [PlantUML component qualification](finder-plantuml-components-qualification.md) and [SupportOS runbook](supportos-qualification.md). |
+| macOS Finder Space and Preview pane | Try an exact filename from the [priority matrix](shell-preview-matrix.md#priority-cases), or the DBML or PlantUML component example above. Open Space first, then close it and compare **View → Show Preview**. Offline diagrams depend on the selected provider and its rendering limits. | **Code and diagrams**, the [DBML qualification](finder-dbml-qualification.md), [PlantUML component qualification](finder-plantuml-components-qualification.md) and [SupportOS runbook](supportos-qualification.md). |
 | Windows Explorer | The [Explorer handler README](../native/windows-preview/README.md) describes Markdown preview in the preview pane. Use a copy of the fidelity input and look for readable Markdown content through the installed handler. | The [shell matrix](shell-preview-matrix.md) describes formats and selection. Use the [shell preview workflow](../.github/workflows/shell-previews.yml) for installed coverage. |
-| Ubuntu Sushi and Dolphin | The optional Sushi handler previews Markdown in Nautilus. Dolphin's optional plugin produces a Markdown thumbnail. Use a copy of the fidelity input. | The [shell matrix](shell-preview-matrix.md) records the supported baseline. The [Sushi](../tools/test-sushi-preview-package.sh) and [Dolphin](../tools/test-dolphin-preview-package.sh) package checks exercise the packaged providers. |
+| Ubuntu Sushi and Ubuntu or Debian Dolphin | The optional Sushi handler previews Markdown in Nautilus Space on Ubuntu. Dolphin's optional plugin produces a Markdown thumbnail on Ubuntu or Debian. Use a copy of the fidelity input and check each available surface. | The [shell matrix](shell-preview-matrix.md) records the supported baseline. The [Sushi](../tools/test-sushi-preview-package.sh) and [Dolphin](../tools/test-dolphin-preview-package.sh) package checks exercise the packaged providers. |
 
 Native provider selection depends on the shell, package and other registered
 providers. The linked shell receipts apply to their recorded platforms and

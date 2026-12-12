@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react'
 import mermaid from 'mermaid'
 import { useAppStore } from '../store/useAppStore'
 import { useResolvedDark } from '../lib/theme'
+import { showFenceSourceFallback } from '../lib/fenceFallback'
+import { MERMAID_INPUT_LIMIT, validateMermaidInput } from '../lib/mermaidInput'
 
 interface MermaidRendererProps {
   chart: string
@@ -23,6 +25,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
     mermaid.initialize({
       startOnLoad: false,
       suppressErrorRendering: true,
+      maxTextSize: MERMAID_INPUT_LIMIT,
       theme: isDark ? 'dark' : 'default',
       themeVariables: {
         // Light theme colors
@@ -44,6 +47,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
 
     const renderDiagram = async () => {
       try {
+        validateMermaidInput(chart)
         // Clear the container
         container.innerHTML = ''
         
@@ -66,8 +70,9 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
         if (cancelled) return
         console.error('[MERMAID] Error rendering diagram:', error)
         
-        // Show error message to user
-        container.textContent = `Mermaid Diagram Error: ${String(error)}`
+        const fallback = container.ownerDocument.createElement('div')
+        showFenceSourceFallback(fallback, `Mermaid Diagram Error: ${String(error)}`, chart)
+        container.replaceChildren(fallback)
       }
     }
 
