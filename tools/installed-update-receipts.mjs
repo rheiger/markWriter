@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { expectedUpdateDialog, verifyUpdateDialog } from './update-check-acceptance.mjs'
+import { sha256 } from './profile-rollback-acceptance.mjs'
+import { updateFixture, expectedUpdateDialog, verifyUpdateDialog } from './update-check-acceptance.mjs'
 
 export function updateReceiptPath(platform, network) {
   assert.ok(['offline', 'online'].includes(network))
@@ -23,7 +24,8 @@ export function verifyUpdateReceipt(receipt, { platform, network, version, publi
     assert.equal(receipt.activeDocumentUnchanged, true)
     assert.equal(receipt.fixtureBytesUnchanged, true)
   }
-  assert.match(mac ? receipt.fixtureSha256 : receipt.sha256, /^[a-f0-9]{64}$/)
+  assert.equal(mac ? receipt.fixtureSha256 : receipt.sha256,
+    sha256(mac ? 'Intro paragraph.\n' : updateFixture), 'Exact update fixture digest required')
   verifyUpdateDialog(mac ? receipt.dialog : { status: receipt.status, buttons: receipt.buttons },
     expectedUpdateDialog({ platform: nodePlatform, network, version, publicVersion, arch, osRelease: 'ID=ubuntu\nVERSION_ID="26.04"\n' }))
 }
