@@ -115,3 +115,13 @@ test('a real X11 search error still prevents input', async () => {
  await assert.rejects(click, /display lost/)
  assert.deepEqual(calls.map(([command]) => command), ['search'])
 })
+
+test('repeats enumeration when a transient window disappears during X_QueryTree', async () => {
+ const initialSearchFailure = Object.assign(new Error('window gone'), {
+  code: 1, stdout: '', stderr: 'X Error of failed request:  BadWindow (invalid Window parameter)\n  Major opcode of failed request:  15 (X_QueryTree)\n',
+ })
+ const { calls, click } = fixture({ initialSearchFailure })
+ await click()
+ assert.equal(calls.filter(([command]) => command === 'search').length, 2)
+ assert.equal(calls.filter(([command]) => command === 'click').length, 1)
+})
