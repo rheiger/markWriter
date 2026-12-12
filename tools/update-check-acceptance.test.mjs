@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { expectedUpdateDialog, ubuntu2604, verifyUpdateDialog } from './update-check-acceptance.mjs'
+import { retryOfflineUpdate, expectedUpdateDialog, ubuntu2604, verifyUpdateDialog } from './update-check-acceptance.mjs'
 
 const ubuntu = 'ID=ubuntu\nVERSION_ID="26.04"\n'
 const candidate = { network: 'online', version: '2.36.4', publicVersion: '2.35.10' }
@@ -66,4 +66,20 @@ test('online acceptance rejects every partial, failed, stale or ambiguous outcom
   verifyUpdateDialog(available, available)
   assert.throws(() => verifyUpdateDialog(current, offline))
   assert.throws(() => verifyUpdateDialog(available, offline))
+})
+
+test('offline retry cannot reuse the original error when the click does nothing', async () => {
+  for (const changed of [false, true]) {
+    const retry = { textContent: 'Retry', disabled: false, isConnected: true }
+    const window = {}
+    const document = { querySelector: () => ({ querySelectorAll: () => [retry] }) }
+    const exercise = () => retryOfflineUpdate({
+      run: script => Function('window', 'document', script)(window, document),
+      click: async () => { if (changed) retry.isConnected = false },
+      wait: async (check, message) => assert.equal(await check(), true, message),
+    })
+    if (changed) await exercise()
+    else await assert.rejects(exercise, /Retry leaves the first offline result/)
+    assert.equal(Object.hasOwn(window, '__previousUpdateRetry'), false)
+  }
 })

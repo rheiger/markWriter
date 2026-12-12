@@ -25,3 +25,17 @@ it('preserves readable source and the rest of the export when rendering fails', 
     expect(doc.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
   } finally { spy.mockRestore() }
 })
+
+it('keeps a later diagram in HTML after an oversized PlantUML fence', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>Alice</text></svg>'
+  const spy = vi.spyOn(plantumlRenderer, 'render').mockResolvedValue(svg)
+  try {
+    const sourceBody = '漢'.repeat(6000) + '\n'
+    const doc = new DOMParser().parseFromString(await createHtmlExport('```plantuml\n' + sourceBody + '```\n\n' + source), 'text/html')
+    expect(doc.querySelector('.plantuml-source')?.textContent).toBe(sourceBody)
+    expect(doc.querySelector('[data-type="plantuml"]')?.textContent).toContain('PlantUML input limit exceeded')
+    expect(doc.querySelector('[data-type="plantuml"] svg')?.textContent).toBe('Alice')
+    expect(spy).toHaveBeenCalledOnce()
+    expect(spy.mock.calls[0][0]).toBe(chart)
+  } finally { spy.mockRestore() }
+})

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { dotRenderer } from '../lib/dotRenderer'
+import { showFenceSourceFallback } from '../lib/fenceFallback'
 
 export function DotRenderer({ chart, owner, active = true }: { chart: string; owner: string; active?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -15,7 +16,7 @@ export function DotRenderer({ chart, owner, active = true }: { chart: string; ow
     dotRenderer.render(chart, owner, abort.signal).then(svg => {
       if (valid()) container.innerHTML = svg
     }).catch(error => {
-      if (valid()) { container.textContent = `DOT error: ${error.message}`; container.setAttribute('role', 'status') }
+      if (valid()) showFenceSourceFallback(container, `DOT error: ${error.message}`, chart)
     })
     return () => abort.abort()
   }, [chart, owner, active])

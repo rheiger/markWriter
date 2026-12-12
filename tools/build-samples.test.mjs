@@ -74,8 +74,77 @@ test('builds a reproducible versioned ZIP with exactly the allowed source bytes'
   }
   const guide = await readFile(join(extracted, 'README.md'), 'utf8')
   assert.match(guide, /Sample inventory/)
-  assert.match(guide, /`Dockerfile`.*Control/)
-  assert.match(guide, /`editor-gutters.md`.*Sample/)
+  const inventory = [...guide.matchAll(/^\| `([^`]+)` \| (Sample|Control) \|/gm)]
+  assert.deepEqual(inventory.map(([, name]) => name), archivedNames.filter(name => name !== 'README.md' && name !== 'LICENSE'))
+  for (const [, name, role] of inventory) {
+    assert.equal(role, catalog.find(row => row.name === name).usage === 'control' ? 'Control' : 'Sample', name)
+  }
+})
+
+function tableRows(section) {
+  return section.split('\n').flatMap(line => {
+    if (!line.startsWith('| `')) return []
+    const [, filenames, grammar, mapping] = line.split('|').map(cell => cell.trim())
+    const names = [...filenames.matchAll(/`([^`]+)`/g)].map(match => match[1])
+    return names.map(name => ({ name, grammar, mapping }))
+  })
+}
+
+function guideText(text) {
+  // A Windows checkout can use CRLF for documentation outside the ZIP.
+  return text.replaceAll('\r\n', '\n')
+}
+
+test('indexes every archive fixture and probe exactly once', async () => {
+  const matrix = guideText(await readFile(join(root, 'docs/shell-preview-matrix.md'), 'utf8'))
+  const index = guideText(await readFile(join(root, 'docs/sample-fixture-coverage.md'), 'utf8'))
+  assert.equal(guideText(matrix.replaceAll('\n', '\r\n')), matrix)
+  assert.equal(guideText(index.replaceAll('\n', '\r\n')), index)
+  const prioritySection = matrix.split('## Priority cases\n')[1].split('## Other shells\n')[0]
+  const priority = tableRows(prioritySection)
+
+  const additional = tableRows(index.split('## Additional archive fixtures\n')[1].split('## Probe-only fixtures\n')[0])
+  const probes = tableRows(index.split('## Probe-only fixtures\n')[1].split('## Examples beyond the archive\n')[0])
+  assert.deepEqual(['LICENSE', 'README.md', ...priority.concat(additional).map(row => row.name)].sort(), archivedNames)
+  assert.deepEqual(probes.map(row => row.name).sort(),
+    catalog.filter(row => row.usage === 'probe').map(row => row.name).sort())
+
+  for (const row of priority) {
+    const fixture = catalog.find(entry => entry.name === row.name)
+    for (const type of finderTypes(fixture.finder)) {
+      assert.ok(row.mapping.includes('`' + type + '`'), `${row.name} priority matrix UTI: ${type}`)
+    }
+    if (fixture.finder.endsWith('markdown') || fixture.finder === 'com.markwriter.markdown-alias') continue
+    for (const fragment of fixture.fragments ?? []) {
+      const language = /^data-language="([a-z]+)"$/.exec(fragment)?.[1]
+      if (language) assert.ok(row.grammar.includes('`' + language + '`'), `${row.name} priority matrix grammar: ${language}`)
+    }
+  }
+})
+
+function finderTypes(description) {
+  return description.match(/\b(?:public|com|org|net)\.[a-zA-Z0-9.-]+\b/g) ?? []
+}
+
+test('keeps catalog Finder types aligned with extension declarations and custom filename tags', async () => {
+  const extension = await readFile(join(root, 'native/quicklook/Info.plist'), 'utf8')
+  const supported = /<key>QLSupportedContentTypes<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(extension)[1]
+  const declarations = new Set([...supported.matchAll(/<string>([^<]+)<\/string>/g)].map(match => match[1]))
+  const sourceTypes = await readFile(join(root, 'native/quicklook/SourceTypes.plist'), 'utf8')
+  const fixtureTags = new Map(sourceTypes.split('<key>UTTypeIdentifier</key>').slice(1).map(declaration => {
+    const type = /<string>([^<]+)<\/string>/.exec(declaration)[1]
+    const tags = /<key>public\.filename-extension<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(declaration)[1]
+    return [type, [...tags.matchAll(/<string>([^<]+)<\/string>/g)].map(match => match[1])]
+  }))
+  for (const fixture of catalog) {
+    for (const type of finderTypes(fixture.finder)) {
+      assert.ok(declarations.has(type), `${fixture.name} Finder declaration: ${type}`)
+      if (fixtureTags.has(type)) {
+        const suffix = fixture.name.split('.').at(-1)
+        assert.ok(fixtureTags.get(type).includes(suffix), `${fixture.name} custom Finder type tag: ${type}`)
+      }
+    }
+  }
 })
 
 test('fails without creating an archive when a required fixture is missing', async t => {

@@ -24,9 +24,29 @@ describe('standalone HTML export', () => {
     expect(doc.querySelector('script')).toBeNull()
     expect(doc.querySelector('link[rel="stylesheet"]')).toBeNull()
   })
-  it('reports a diagram error rather than exporting an incomplete document', async () => {
+  it('exports the escaped source of failed diagrams and keeps later diagrams and links', async () => {
+    const { dotRenderer } = await import('./dotRenderer')
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>Graph result</text></svg>'
+    const dot = vi.spyOn(dotRenderer, 'render').mockRejectedValueOnce(new Error('Invalid graph')).mockResolvedValueOnce(svg)
     vi.mocked(mermaid.render).mockRejectedValueOnce(new Error('Invalid diagram'))
-    await expect(createHtmlExport('```mermaid\ninvalid\n```')).rejects.toThrow('Invalid diagram')
+    try {
+      const source = [
+        '```mermaid\n\nflowchart LR\nDraft --> [<script>\n```',
+        '```dot\n\ndigraph {<script>\n```',
+        '```mermaid\nflowchart LR\nRecovered --> Complete\n```',
+        '```dot\ndigraph { Queue -> Worker }\n```',
+        '[Active link](https://example.com/)',
+      ].join('\n\n')
+      const doc = new DOMParser().parseFromString(await createHtmlExport(source), 'text/html')
+      expect([...doc.querySelectorAll('pre')].map(block => block.textContent)).toEqual([
+        '\nflowchart LR\nDraft --> [<script>\n', '\ndigraph {<script>\n',
+      ])
+      expect(doc.body.textContent).toContain('Invalid diagram')
+      expect(doc.body.textContent).toContain('Invalid graph')
+      expect(doc.querySelectorAll('svg')).toHaveLength(2)
+      expect(doc.querySelector('a')?.getAttribute('href')).toBe('https://example.com/')
+      expect(doc.querySelector('script, [data-chart], [data-source-fence]')).toBeNull()
+    } finally { dot.mockRestore() }
   })
   it('does not interpret raw document HTML as executable markup', async () => {
     const html = await createHtmlExport('<script>alert(1)</script>')

@@ -354,6 +354,14 @@ fn main() {
             preview_setup::preview_setup_diagnostics,
             #[cfg(target_os = "linux")]
             preview_setup::preview_setup_confirm_test,
+            #[cfg(target_os = "linux")]
+            preview_setup::installer::preview_setup_offer,
+            #[cfg(target_os = "linux")]
+            preview_setup::installer::preview_setup_decide,
+            #[cfg(target_os = "linux")]
+            preview_setup::installer::preview_setup_install,
+            #[cfg(target_os = "linux")]
+            preview_setup::installer::preview_setup_cancel,
             window_service::take_os_open,
             sql_import::pick_sql_source,
             settings_profile::import_settings_profile,

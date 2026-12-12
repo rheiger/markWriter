@@ -16,8 +16,14 @@ const member = new RegExp(`^[+-]\\s*(${ID})\\s*:\\s*(${ID})$`)
 const relationship = new RegExp(`^(${ID})(?:\\s+"([0-9*]{1,8})")?\\s+--\\s+(?:"([0-9*]{1,8})"\\s+)?(${ID})\\s*:\\s*(${LABEL})$`)
 const bytes = (text: string) => new TextEncoder().encode(text).length
 
+export function plantUmlSourceBytes(source: string): number | undefined {
+  if (source.length > PLANTUML_LIMITS.inputBytes) return undefined
+  const size = bytes(source)
+  return size <= PLANTUML_LIMITS.inputBytes ? size : undefined
+}
+
 export function validatePlantUml(source: string): PlantUmlInput {
-  if (source.length > PLANTUML_LIMITS.inputBytes || bytes(source) > PLANTUML_LIMITS.inputBytes) throw new Error('PlantUML input limit exceeded')
+  if (plantUmlSourceBytes(source) === undefined) throw new Error('PlantUML input limit exceeded')
   const lines = source.split(/\r?\n/)
   if (lines.length > PLANTUML_LIMITS.lines) throw new Error('PlantUML line limit exceeded')
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
