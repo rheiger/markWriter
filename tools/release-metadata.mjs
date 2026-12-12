@@ -1,3 +1,4 @@
+import { updateReceiptPath, verifyUpdateReceipt } from './installed-update-receipts.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile, readdir, mkdir, copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -414,6 +415,16 @@ if(args.includes('--collect')){
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
  }
  const frontend=[];for(const path of await files(join(root,'frontend/dist')))frontend.push({path:relative(join(root,'frontend/dist'),path).split(/[\\/]/).join('/'),sha256:sha(await readFile(path))})
+ const publicVersion = process.env.MARKWRITER_PUBLIC_VERSION
+ acceptance.updateChecks = { publicVersion }
+ for (const network of ['offline', 'online']) {
+  const path = updateReceiptPath(platform, network)
+  const bytes = await readFile(join(root, 'package-acceptance-results', path))
+  verifyUpdateReceipt(JSON.parse(bytes), {
+   platform, network, version, publicVersion, source, executableSha256: binaryInspection.sha256,
+  })
+  acceptance.updateChecks[network] = { path, sha256: sha(bytes) }
+ }
  const manifest={schemaVersion:1,product:'MarkWriter',technology:'Tauri 2',version,source,buildRun:process.env.GITHUB_RUN_ID??null,buildUrl:process.env.GITHUB_RUN_ID?`https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`:null,platform,architecture:process.arch,asset:{name:file,size:data.length,sha256:packageSha256},signing,iconInspection,baseline,binaryInspection,runner:{image:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},toolchain:{node:process.version,rust:command('rustc',['--version']),tauriCli:JSON.parse(await readFile(join(root,'frontend/node_modules/@tauri-apps/cli/package.json'),'utf8')).version},frontend,acceptance}
  await writeFile(join(assets,`${platform}.manifest.json`),JSON.stringify(manifest,null,2)+'\n')
  await copyFile(thirdPartyNotices,join(assets,'THIRD_PARTY_NOTICES.txt'))

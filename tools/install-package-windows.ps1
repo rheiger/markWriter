@@ -64,11 +64,21 @@ $webview=$env:MARKWRITER_WEBVIEW_RUNTIME
 if(-not $webview -or -not (Test-Path -LiteralPath $webview)){throw 'Resolved WebView2 runtime not found'}
 # Restrict test processes on this disposable runner; loopback remains available to
 # the external driver. No firewall or WebView security protection is disabled.
-foreach($program in @($binary,$webview)){
+function Add-MarkWriterTestRestriction([string]$program) {
  # Avoid unspecified/broadcast endpoints and the unsupported IPv6 /0 prefix.
  # Two /1 prefixes still cover every IPv6 destination; IPv4 loopback is retained.
  foreach($address in @('0.0.0.1-126.255.255.255','128.0.0.0-255.255.255.254','::/1','8000::/1')){
   Write-Host "Restricting $program to offline test: $address"
   New-NetFirewallRule -DisplayName ('MarkWriter offline package test '+[guid]::NewGuid()) -Direction Outbound -Action Block -Program $program -RemoteAddress $address | Out-Null
  }
+}
+# WebView stays restricted throughout. Only the native checker needs public
+# access, before the ordinary offline suite applies its additional restriction.
+Add-MarkWriterTestRestriction $webview
+try {
+ $env:MARKWRITER_BINARY = $binary
+ & $env:MARKWRITER_GSUDO --integrity Medium pwsh -NoProfile -Command "node tools/installed-package-acceptance.mjs --update-online"
+ if ($LASTEXITCODE) { throw 'Installed online update discovery failed' }
+} finally {
+ Add-MarkWriterTestRestriction $binary
 }
