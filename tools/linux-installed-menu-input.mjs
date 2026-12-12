@@ -34,7 +34,19 @@ export async function clickInstalledLinuxMenu({ driverPid, binary, observe, evid
  let clients = []
  const deadline = Date.now() + 2000
  do {
-  const visible = (await x11('search', '--onlyvisible', '--all', '--pid', String(pid), '--name', '.')).split('\n')
+  // A new WebView can respond before X11 maps the first titled window.
+  // xdotool reports that empty search as exit 1. Retry just the lookup,
+  // within the existing deadline and before any pointer action.
+  const found = await x11('search', '--onlyvisible', '--all', '--pid', String(pid), '--name', '.')
+   .catch(error => {
+    // A transient popup can disappear during X_QueryTree. Discard that
+    // entire enumeration and still require exact identity on a fresh search.
+    const disappeared = /^X Error of failed request:\s+BadWindow\b/.test(error.stderr) &&
+     /Major opcode of failed request:\s+15\s+\(X_QueryTree\)/.test(error.stderr)
+    if (error.code === 1 && error.stdout === '' && (error.stderr === '' || disappeared)) return null
+    throw error
+   })
+  const visible = found === null ? [] : found.split('\n')
   assert.ok(visible.every(id => /^[1-9]\d*$/.test(id)), 'Expected visible installed X11 client IDs')
   const titles = await Promise.all(visible.map(id => x11('getwindowname', id)))
   clients = visible.filter((_, index) => titles[index] === title)

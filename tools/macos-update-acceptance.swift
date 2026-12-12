@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 import Foundation
 
 private struct ExpectedUpdate: Decodable {
-    struct Dialog: Codable {
+    struct Dialog: Codable, Equatable {
         let status: String
         let buttons: [String]
     }
@@ -33,32 +33,106 @@ private struct UpdateReceipt: Encodable {
     var fixtureSha256: String?
 }
 
-private extension MacOSAppDriver {
-    func checkDialog(_ expected: ExpectedUpdate.Dialog, replacing retry: AXUIElement? = nil) throws {
-        _ = try wait("exact installed update status and enabled actions", timeout: 35) { () -> Bool? in
-            let nodes = self.elements
-            guard self.containsText("Check for Updates", in: nodes) else { return nil }
-            if let retry, let current = self.button("Retry", in: nodes), MacOSAppAX.same(current, retry) { return nil }
-            guard self.containsText(expected.status, in: nodes) else {
-                let results = nodes.flatMap(MacOSAppAX.text)
-                for (marker, reason) in [("GitHub is limiting requests.", "rate limited"),
-                                         ("The release list was incomplete.", "incomplete release list"),
-                                         ("Could not reach the release service.", "network unavailable"),
-                                         ("Could not check for updates.", "check failed"),
-                                         ("Version ", "unexpected version or result")] {
-                    if results.contains(where: { $0.contains(marker) }) {
-                        throw MacOSAppAcceptanceError("Installed update check: \(reason)")
-                    }
-                }
+private let updateTitle = "Check for Updates"
+
+// WebKit exposes a labelled HTML dialog as an AXGroup on some macOS builds.
+// Never use AXHelp, window chrome, or a document's text as a dialog label.
+private func updateLabel(_ node: AXUIElement) -> String? {
+    for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+        if let text = MacOSAppAX.string(node, attribute), !text.isEmpty { return text }
+    }
+    if ["AXButton", "AXHeading"].contains(MacOSAppAX.role(node)) {
+        let children = MacOSAppAX.children(node)
+        if children.count == 1, MacOSAppAX.role(children[0]) == "AXStaticText" {
+            return MacOSAppAX.string(children[0], kAXValueAttribute)
+        }
+    }
+    return nil
+}
+
+private func isUpdateDialog(_ node: AXUIElement) -> Bool {
+    let role = MacOSAppAX.role(node)
+    guard ["AXGroup", "AXDialog", "AXSheet"].contains(role) else { return false }
+    if let label = updateLabel(node) { return label == updateTitle }
+    let subrole = MacOSAppAX.string(node, kAXSubroleAttribute)
+    guard role != "AXGroup" || subrole == "AXApplicationDialog" || subrole == "AXDialog" else { return false }
+    return MacOSAppAX.elements(node, maximum: 64).contains {
+        MacOSAppAX.role($0) == "AXHeading" && updateLabel($0) == updateTitle
+    }
+}
+
+private struct ObservedUpdateDialog {
+    let result: ExpectedUpdate.Dialog
+    let controls: [AXUIElement]
+
+    func button(_ name: String) throws -> AXUIElement {
+        guard let index = result.buttons.firstIndex(of: name) else {
+            throw MacOSAppAcceptanceError("Missing update dialog action")
+        }
+        return controls[index]
+    }
+
+    // Read all text and actions in document order. Do not search for an expected
+    // string among unrelated nodes or drop unknown, duplicate or disabled actions.
+    init?(_ dialog: AXUIElement) {
+        var pending = Array(MacOSAppAX.children(dialog).reversed())
+        var visited = 0
+        var text = [String]()
+        var buttons = [String]()
+        var controls = [AXUIElement]()
+        while let node = pending.popLast() {
+            visited += 1
+            guard visited <= 64 else { return nil }
+            let role = MacOSAppAX.role(node)
+            switch role {
+            case "AXHeading":
+                guard updateLabel(node) == updateTitle else { return nil }
+            case "AXStaticText":
+                guard let value = MacOSAppAX.string(node, kAXValueAttribute) ?? updateLabel(node) else { return nil }
+                if value != updateTitle { text.append(value) }
+            case "AXButton":
+                guard MacOSAppAX.value(node, kAXEnabledAttribute) as Bool? == true,
+                      let label = updateLabel(node) else { return nil }
+                controls.append(node)
+                buttons.append(label)
+            case "AXGroup", "AXSection", "AXParagraph", "AXStatus", "AXLiveRegion":
+                let children = MacOSAppAX.children(node)
+                if children.isEmpty, let label = updateLabel(node) { text.append(label) }
+                pending.append(contentsOf: children.reversed())
+            default:
                 return nil
             }
-            for name in ["Close", "Retry", "Skip This Release", "Remind Me Later", "Open installer download", "Open release page"] {
-                let button = self.button(name, in: nodes)
-                if expected.buttons.contains(name) {
-                    guard let button, MacOSAppAX.value(button, kAXEnabledAttribute) as Bool? == true else { return nil }
-                } else if button != nil { return nil }
+        }
+        guard !text.isEmpty, !controls.isEmpty else { return nil }
+        self.result = ExpectedUpdate.Dialog(status: text.joined(), buttons: buttons)
+        self.controls = controls
+    }
+}
+
+private extension MacOSAppDriver {
+    func checkDialog(_ expected: ExpectedUpdate.Dialog, replacing retry: AXUIElement? = nil) throws -> ObservedUpdateDialog {
+        var prior: ExpectedUpdate.Dialog?
+        return try wait("exact installed update status and enabled actions", timeout: 35) {
+            let dialogs = self.elements.filter(isUpdateDialog)
+            guard dialogs.count == 1, let observed = ObservedUpdateDialog(dialogs[0]) else { return nil }
+            if let retry, observed.controls.contains(where: { MacOSAppAX.same($0, retry) }) { return nil }
+            let status = observed.result.status
+            if status == "Checking for updates…" { return nil }
+            // WebKit can publish changed text and controls in separate AX updates.
+            let previous = prior
+            prior = observed.result
+            guard previous == observed.result else { return nil }
+            guard observed.result == expected else {
+                // Never interpolate AX strings, document content or service diagnostics into logs.
+                let reason: String
+                if status == expected.status { reason = "unexpected actions" }
+                else if status.contains("GitHub is limiting requests.") { reason = "rate limited" }
+                else if status.contains("The release list was incomplete.") { reason = "incomplete release list" }
+                else if status.hasPrefix("Could not reach the release service.") { reason = "network unavailable" }
+                else { reason = "unexpected status or version" }
+                throw MacOSAppAcceptanceError("Installed update check: \(reason)")
             }
-            return true
+            return observed
         }
     }
 
@@ -83,8 +157,14 @@ private extension MacOSAppDriver {
 
     func expectSelection() throws {
         _ = try wait("selected synthetic prefix in the active WYSIWYG editor") {
-            self.elements.first {
-                MacOSAppAX.role($0) == "AXTextArea" && MacOSAppAX.string($0, kAXSelectedTextAttribute) == "Edited"
+            self.elements.first { node in
+                guard ["AXTextArea", "AXTextField"].contains(MacOSAppAX.role(node)),
+                      MacOSAppAX.string(node, kAXValueAttribute)?.hasPrefix("Edited Intro paragraph.") == true else { return false }
+                if let text = MacOSAppAX.string(node, kAXSelectedTextAttribute) { return text == "Edited" }
+                // Some WebKit versions expose only the UTF-16 range on contenteditable.
+                guard let value: AXValue = MacOSAppAX.value(node, kAXSelectedTextRangeAttribute) else { return false }
+                var range = CFRange()
+                return AXValueGetValue(value, .cfRange, &range) && range.location == 0 && range.length == 6
             }
         }
     }
@@ -114,30 +194,29 @@ private func exerciseUpdates(app: URL, results: URL, expectation: ExpectedUpdate
     let owner = try driver.checkDraft(file: file, dirty: false)
     try driver.insertFidelityPrefix()
     _ = try driver.checkDraft(file: file, owner: owner, dirty: true)
-    try driver.keyboard(kVK_LeftArrow)
-    try driver.keyboard(kVK_LeftArrow, flags: [.maskCommand, .maskShift])
+    try driver.keyboard(kVK_UpArrow, flags: .maskCommand)
+    for _ in "Edited" { try driver.keyboard(kVK_RightArrow, flags: .maskShift) }
     try driver.expectSelection()
     try driver.menu("MarkWriter", "Check for Updates", pointerFallback: true)
     do {
-        try driver.checkDialog(expected)
+        var observed = try driver.checkDialog(expected)
         if offline {
-            let retry = try driver.wait("offline Retry button") { driver.button("Retry", in: driver.elements) }
+            let retry = try observed.button("Retry")
             try driver.pressButton(retry, "Retry update check")
-            try driver.checkDialog(expected, replacing: retry)
+            observed = try driver.checkDialog(expected, replacing: retry)
             receipt.retryExercised = true
         }
+        receipt.dialog = observed.result
+        try driver.pressButton(observed.button("Close"), "Close update dialog")
+        _ = try driver.wait("update dialog dismissed") {
+            driver.elements.contains(where: isUpdateDialog) ? nil : true
+        }
     } catch {
-        receipt.failure = error.localizedDescription
+        receipt.failure = (error as? MacOSAppAcceptanceError)?.errorDescription ?? "Update dialog observation failed"
         try writeMacOSAppJSON(receipt, to: output)
         throw error
     }
-    receipt.dialog = expected
     try writeMacOSAppJSON(receipt, to: output)
-    let close = try driver.wait("update dialog Close button") { driver.button("Close", in: driver.elements) }
-    try driver.pressButton(close, "Close update dialog")
-    _ = try driver.wait("update dialog dismissed") {
-        driver.containsText("Check for Updates", in: driver.elements) ? nil : true
-    }
     try driver.expectSelection()
     _ = try driver.checkDraft(file: file, owner: owner, dirty: true)
     receipt.selectionPreserved = true
