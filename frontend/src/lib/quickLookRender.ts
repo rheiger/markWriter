@@ -24,6 +24,19 @@ const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 // The static HTML fallback is 800 points wide. FinderPDF also measures at the
 // actual location in its narrower page, including gutter, list and table insets.
 const FINDER_REPLY_WIDTH = 800
+// WebKit centers MathML cells even when KaTeX specifies alternating
+// right/left columns. Apply those pairs directly before measuring or cloning.
+function alignFinderEquations(formula: Element) {
+  for (const table of formula.querySelectorAll('mtable[columnalign]')) {
+    if (!/^right left(?: right left)*$/.test(table.getAttribute('columnalign') ?? '')) continue
+    for (const row of table.children) {
+      for (const [index, cell] of [...row.children].entries()) {
+        cell.setAttribute('style', index % 2 ? 'text-align:left' : 'text-align:right')
+      }
+    }
+  }
+}
+
 // Let WebKit wrap between additive terms. Subscripts, fractions, limits and
 // nested rows stay in a single native MathML tree. Restrict splitting to
 // unambiguous top-level sums without explicit delimiters.
@@ -190,6 +203,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         const formula = new DOMParser().parseFromString(safe, 'text/html').querySelector('math')
         if (!formula) { showNotice(pre, fallback); continue }
         formula.setAttribute('display', 'block')
+        alignFinderEquations(formula)
         const wrapped = finderEquation(formula)
         const fullWidthFits = fitsFinderPreview(formula)
         const equation = fullWidthFits ? formula : wrapped
