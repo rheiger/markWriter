@@ -28,10 +28,16 @@ const FINDER_REPLY_WIDTH = 800
 // right/left columns. Apply those pairs directly before measuring or cloning.
 function alignFinderEquations(formula: Element) {
   for (const table of formula.querySelectorAll('mtable[columnalign]')) {
-    if (!/^right left(?: right left)*$/.test(table.getAttribute('columnalign') ?? '')) continue
+    const alignment = table.getAttribute('columnalign') ?? ''
+    if (!/^right left(?: right left)*$/.test(alignment)) continue
+    const columnCount = alignment.split(' ').length
     for (const row of table.children) {
-      for (const [index, cell] of [...row.children].entries()) {
-        cell.setAttribute('style', index % 2 ? 'text-align:left' : 'text-align:right')
+      if (row.localName !== 'mtr') continue
+      // KaTeX inserts spacing and numbering cells around unstarred align/alignat rows.
+      const cells = [...row.children].filter(cell => cell.matches('mtd:not(.mtr-glue, .mml-eqn-num)'))
+      if (cells.length !== columnCount) continue
+      for (const [index, cell] of cells.entries()) {
+        if (!cell.hasAttribute('style')) cell.setAttribute('style', index % 2 ? 'text-align:left' : 'text-align:right')
       }
     }
   }
