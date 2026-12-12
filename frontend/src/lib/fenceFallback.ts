@@ -1,5 +1,7 @@
-export function showFenceSourceFallback(element: HTMLElement, message: string, chart: string): HTMLPreElement {
-  const status = element.ownerDocument.createElement('div')
+export function showFenceSourceFallback(
+  element: HTMLElement, message: string, chart: string, statusTag: 'div' | 'p' = 'div',
+): HTMLPreElement {
+  const status = element.ownerDocument.createElement(statusTag)
   status.setAttribute('role', 'status')
   status.textContent = message
   const source = element.ownerDocument.createElement('pre')
