@@ -39,3 +39,14 @@ it('keeps a later diagram in HTML after an oversized PlantUML fence', async () =
     expect(spy.mock.calls[0][0]).toBe(chart)
   } finally { spy.mockRestore() }
 })
+
+it('exports a rejected component as a status paragraph followed by the exact fenced source', async () => {
+  const rejected = '@startuml\ncomponent Client\nClient --> Missing: Unresolved\n@enduml\n'
+  const html = await createHtmlExport('```plantuml\n' + rejected + '```\n', 'captured:1')
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const block = doc.querySelector('[data-type="plantuml"]')!
+  expect(Array.from(block.children, child => child.localName)).toEqual(['p', 'pre'])
+  expect(block.querySelector('p[role="status"]')?.textContent).toMatch(/^PlantUML unavailable: Undeclared/)
+  expect(block.querySelector('pre.plantuml-source > code')?.textContent).toBe(rejected)
+  expect(block.querySelector('pre')?.textContent).toBe(rejected)
+})

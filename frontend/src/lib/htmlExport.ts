@@ -50,7 +50,9 @@ export async function createHtmlExport(source: string, owner = `export:${crypto.
           if (budgetError) throw new Error(budgetError)
           element.innerHTML = await plantumlRenderer.render(source, owner, abort.signal)
         } catch (error) {
-          const fallback = showFenceSourceFallback(element, `PlantUML unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`, source)
+          // Preserve the exported PlantUML status paragraph before the source block.
+          const message = `PlantUML unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`
+          const fallback = showFenceSourceFallback(element, message, source, 'p')
           fallback.className = 'plantuml-source'
         }
         for (const name of ['data-chart', 'data-source-fence', 'data-notation']) element.removeAttribute(name)
