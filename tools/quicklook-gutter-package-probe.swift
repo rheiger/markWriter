@@ -13,11 +13,12 @@ struct FinderGutterPackageProbe {
 
     // Rasterize only the gutter next to the authored line. PDFKit selection
     // measures the body, while actual ink proves that its label still prints.
-    static func printedLabel(_ digits: Int, beside text: String, in document: PDFDocument) throws -> ClosedRange<CGFloat> {
+    static func printedLabel(_ digits: Int, beside text: String, in document: PDFDocument,
+                             gutterDigits: Int? = nil) throws -> ClosedRange<CGFloat> {
         guard let anchor = document.findString(text, withOptions: []).first, let page = anchor.pages.first,
               let ref = page.pageRef else { throw Mismatch(expectation: "label anchor: " + text) }
         let row = anchor.bounds(for: page).insetBy(dx: 0, dy: -3)
-        let scale = 3, width = (24 + 8 * digits) * scale, height = Int(ceil(row.height)) * scale
+        let scale = 3, width = (24 + 8 * (gutterDigits ?? digits)) * scale, height = Int(ceil(row.height)) * scale
         var gray = [UInt8](repeating: 255, count: width * height)
         try gray.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
@@ -94,6 +95,21 @@ struct FinderGutterPackageProbe {
             let ink = try printedLabel(String(line).count, beside: "Gutter width control", in: document)
             minimumGutterInset = min(minimumGutterInset, ink.lowerBound)
         }
+        let transitions = String(repeating: "\n", count: 8) + "# First boundary\n# Second boundary\n" +
+            String(repeating: "\n", count: 88) + "# Third boundary\n# Fourth boundary"
+        let transitionsPDF = try await FinderPDF().render(try await render(transitions))
+        guard let transitionPage = PDFDocument(data: transitionsPDF), transitionPage.pageCount == 1 else {
+            throw Mismatch(expectation: "single-page comparison across both digit boundaries")
+        }
+        try require(transitionPage.string == "First boundary\nSecond boundary\nThird boundary\nFourth boundary",
+                    "all four authored anchors remain selectable in order")
+        let transitionalLabels = try [(1, "First boundary"), (2, "Second boundary"),
+                                      (2, "Third boundary"), (3, "Fourth boundary")].map { digits, anchor in
+            try printedLabel(digits, beside: anchor, in: transitionPage, gutterDigits: 3)
+        }
+        let rightEdges = transitionalLabels.map(\.upperBound)
+        try require(rightEdges.max()! - rightEdges.min()! <= 2,
+                    "printed gutter stays right-aligned across 9 → 10 and 99 → 100")
         for line in [2, 10, 100, 1000] {
             let sample = String(repeating: "\n", count: line - 2) + "```plantuml\n19\n```"
             let data = try await FinderPDF().render(try await render(sample))
@@ -220,7 +236,8 @@ struct FinderGutterPackageProbe {
         let hash = SHA256.hash(data: try Data(contentsOf: script)).map { String(format: "%02x", $0) }.joined()
         let receipt: [String: Any] = ["passed": true, "rendererSha256": hash, "numberedPDFPages": on, "unnumberedPDFPages": off,
                                       "minimumGutterInsetPt": minimumGutterInset, "technicalWritingMath": 5,
-                                      "technicalWritingWideFallback": 0, "softWrapGeometry": true]
+                                      "technicalWritingWideFallback": 0, "softWrapGeometry": true,
+                                      "transitionGutterRightEdgesPt": rightEdges]
         print(String(decoding: try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]), as: UTF8.self))
     }
 }

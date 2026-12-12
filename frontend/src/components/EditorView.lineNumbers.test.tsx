@@ -1,8 +1,10 @@
 import { createRef } from 'react'
-import { act, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { foldedRanges } from '@codemirror/language'
 import type { Editor } from '@tiptap/core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { codeHighlightKey } from '../lib/editorCodeHighlight'
+import { defaultConfig } from '../lib/preferences'
 import { renderedLineMarkers } from '../lib/renderedLineNumbers'
 import { useAppStore } from '../store/useAppStore'
 import { EditorView, type EditorViewRef } from './EditorView'
@@ -38,8 +40,19 @@ function positions(editor: Editor, source: string) {
   return renderedLineMarkers(editor.state.doc, source, highlighted)
 }
 
+function copyText(content: HTMLElement) {
+  const clipboard = new Map<string, string>()
+  const event = new Event('copy', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: {
+    clearData: () => clipboard.clear(),
+    setData: (format: string, value: string) => clipboard.set(format, value),
+  } })
+  fireEvent(content, event)
+  return clipboard.get('text/plain')
+}
+
 describe('editor line numbers', () => {
-  beforeEach(() => useAppStore.setState({ documents: [], currentDocument: null, error: null }))
+  beforeEach(() => useAppStore.setState({ documents: [], currentDocument: null, config: defaultConfig, error: null }))
 
   it.each([
     ['LF with final newline', '\n', true],
@@ -82,8 +95,13 @@ describe('editor line numbers', () => {
     expect(positions(editor, edited).filter(marker => marker.kind === 'source').map(marker => marker.number))
       .toEqual([1, 3, 5, 6, 8, 9, 21, 28])
 
+    act(() => editor.commands.setTextSelection({ from: 1, to: 11 }))
+    const renderedSelection = editor.state.selection
+    expect(copyText(editor.view.dom)).toBe('New block.')
     rerender(<EditorView ref={ref} lineNumbers={false} />)
     expect(container.querySelector('.rendered-line-numbers')).toBeNull()
+    expect(editor.state.selection.eq(renderedSelection)).toBe(true)
+    expect(copyText(editor.view.dom)).toBe('New block.')
     act(() => ref.current!.undo())
     expect(ref.current!.getMarkdown()).toBe(source)
     expect(positions(editor, source).some(marker => marker.kind === 'source' && marker.number === 19)).toBe(true)
@@ -110,20 +128,84 @@ describe('editor line numbers', () => {
     expect(ref.current!.getMarkdown()).toBe('Source ' + edited)
   })
 
-  it('reserves source width for the full document at a digit transition', async () => {
-    const source = '1\n\n3\n4\n5\n6\n7\n8\n9'
+  it.each([9, 99])('reserves and releases gutter width after adding a line to %i lines', async boundary => {
+    const source = Array.from({ length: boundary }, (_, index) => index === 1 ? '' : String(index + 1)).join('\r\n')
     const { ref, container } = await mount(source)
+    const renderedDigits = (selector: string) => container.querySelector<HTMLElement>(selector)
+      ?.style.getPropertyValue('--rendered-number-digits')
+    const wysiwyg = '.rendered-gutter-enabled:has(.tiptap)'
+    const preview = '.standalone-preview.rendered-gutter-enabled'
+    expect(renderedDigits(wysiwyg)).toBe(String(String(boundary).length))
     act(() => ref.current!.setMode('source'))
     const cm = await waitFor(() => {
       expect(ref.current!.getEditorView()).toBeTruthy()
       return ref.current!.getEditorView()!
     })
     const spacer = () => container.querySelector('.cm-lineNumbers .cm-gutterElement')?.textContent
-    expect(spacer()).toBe('9')
+    expect(spacer()).toBe(String(boundary))
     act(() => cm.dispatch({ changes: { from: cm.state.doc.length, insert: '\n' } }))
-    expect(spacer()).toBe('99')
+    const next = '9'.repeat(String(boundary + 1).length)
+    expect(spacer()).toBe(next)
+    expect(ref.current!.getMarkdown()).toBe(source + '\r\n')
     act(() => ref.current!.undo())
-    expect(spacer()).toBe('9')
+    expect(spacer()).toBe(String(boundary))
+    expect(ref.current!.getMarkdown()).toBe(source)
+    act(() => ref.current!.redo())
+    expect(spacer()).toBe(next)
+    act(() => ref.current!.setMode('preview'))
+    await waitFor(() => expect(renderedDigits(preview)).toBe(String(next.length)))
+    act(() => ref.current!.setMode('wysiwyg'))
+    await waitFor(() => expect(renderedDigits(wysiwyg)).toBe(String(next.length)))
+    expect(ref.current!.getMarkdown()).toBe(source + '\r\n')
+  })
+
+  it('keeps the physical labels and exact copied range across a folded Source block and Split', async () => {
+    useAppStore.getState().updateConfig({ collapseSource: true })
+    const eol = '\r\n'
+    const source = lines.join(eol)
+    const { ref, container, rerender } = await mount(source)
+    act(() => ref.current!.setMode('source'))
+    const cm = await waitFor(() => {
+      expect(ref.current!.getEditorView()).toBeTruthy()
+      return ref.current!.getEditorView()!
+    })
+    const visibleRows = () => [...container.querySelectorAll('.cm-lineNumbers .cm-gutterElement')]
+      .slice(1).map(element => element.textContent).filter(Boolean)
+    const fold = () => foldedRanges(cm.state).size
+    expect(fold()).toBe(1)
+    expect(visibleRows()).toContain('14')
+    expect(visibleRows()).not.toContain('15')
+    expect(visibleRows()).not.toContain('16')
+    expect(visibleRows()).toContain('17')
+    expect(visibleRows()).toContain('19')
+    expect(visibleRows().slice(0, 8)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+
+    act(() => cm.dispatch({ selection: { anchor: cm.state.doc.line(17).to, head: cm.state.doc.line(18).from } }))
+    const viewSelection = cm.state.selection
+    expect(copyText(cm.contentDOM)).toBe(eol)
+    rerender(<EditorView ref={ref} lineNumbers={false} />)
+    expect(container.querySelector('.cm-lineNumbers')).toBeNull()
+    expect(fold()).toBe(1)
+    expect(cm.state.selection.eq(viewSelection)).toBe(true)
+    expect(copyText(cm.contentDOM)).toBe(eol)
+    rerender(<EditorView ref={ref} lineNumbers />)
+    act(() => ref.current!.setMode('markdown'))
+    await waitFor(() => expect(container.querySelector('.markwriter-preview')).toBeVisible())
+    expect(container.querySelector('.markwriter-preview .rendered-line-numbers')).toBeNull()
+    const placeholder = container.querySelector('.source-fold')
+    expect(placeholder).toHaveTextContent('Mermaid')
+    fireEvent.click(placeholder!)
+    await waitFor(() => expect(fold()).toBe(0))
+    expect(visibleRows()).toEqual(expect.arrayContaining(['14', '15', '16', '17', '19']))
+    expect(cm.state.selection.eq(viewSelection)).toBe(true)
+    expect(ref.current!.getMarkdown()).toBe(source)
+    expect(useAppStore.getState().currentDocument?.isDirty).toBe(false)
+  })
+
+  it('numbers the text after an empty block in a nested list', async () => {
+    const source = '- First\n  -\n  - Nested\n\n## After nested list'
+    const { editor, ref } = await mount(source)
+    expect(positions(editor, source).map(marker => marker.number)).toEqual([1, 3, 5])
     expect(ref.current!.getMarkdown()).toBe(source)
   })
 })

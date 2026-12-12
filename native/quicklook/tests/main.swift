@@ -396,4 +396,27 @@ for eol in ["\n", "\r\n"] {
     for row in [1, 4, 7] { check(numbered.contains("data-ql-line=\"\(row)\""), "native fallback source row \(row)") }
     let off = PreviewRenderer.render(data: Data(source.utf8), extension: "md", lineNumbers: false)
     check(!off.contains("data-ql-line=\""), "no native fallback labels for disabled preference")
+
+    for finalNewline in [false, true] {
+        // Put one fence across both digit boundaries and include an authored empty
+        // row. An unclosed fence reaching EOF has no extra row at the terminator.
+        let lines = Array(repeating: "", count: 7) + ["```unknown", "row nine", "", "row eleven"] +
+            Array(repeating: "", count: 87) + ["row ninety-nine", "row one hundred"]
+        let bytes = Data((lines.joined(separator: eol) + (finalNewline ? eol : "")).utf8)
+        let page = PreviewRenderer.render(data: bytes, extension: "md", lineNumbers: true)
+        let pattern = try NSRegularExpression(pattern: #"data-ql-kind="block" data-ql-line="([0-9]+)""#)
+        let labels = pattern.matches(in: page, range: NSRange(page.startIndex..., in: page)).map {
+            Int((page as NSString).substring(with: $0.range(at: 1)))!
+        }
+        check(labels == Array(9...100), "native unclosed code labels every authored row once, including blank rows")
+        check(page.contains("--ql-digits:3"), "native three-digit gutter reserve")
+        let unnumbered = PreviewRenderer.render(data: bytes, extension: "md", lineNumbers: false)
+        check(!unnumbered.contains("data-ql-line=\""), "native fallback numbering can be disabled")
+        let withoutMarkers = page.replacingOccurrences(of: #"<span aria-hidden="true" data-ql-kind="block" data-ql-line="[0-9]+"></span>"#, with: "", options: .regularExpression)
+        let expected = lines.dropFirst(8).joined(separator: "\n") + (finalNewline ? "\n" : "")
+        for html in [withoutMarkers, unnumbered] {
+            check(html.contains("<code data-language=\"unknown\">" + expected + "</code>"),
+                  "native fallback preserves authored text with either numbering state")
+        }
+    }
 }

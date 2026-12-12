@@ -311,10 +311,11 @@ enum PreviewRenderer {
         var fence: Character? = nil
         var fenceLength = 0
         var fenceInfo = ""
-        func codeBlock() -> String {
+        func codeBlock(terminalNewline: Bool = false) -> String {
             let attribute = fenceInfo.isEmpty ? "" : " data-language=\"\(escape(fenceInfo))\""
             let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + escape($0.element) }
-            return "<pre><code\(attribute)>\(rows.joined(separator: "\n"))</code></pre>"
+            let end = terminalNewline && !rows.isEmpty ? "\n" : ""
+            return "<pre><code\(attribute)>\(rows.joined(separator: "\n"))\(end)</code></pre>"
         }
         func flushParagraph() {
             if !paragraph.isEmpty { body += "<p>\(paragraph.joined(separator: "\n"))</p>"; paragraph.removeAll() }
@@ -341,7 +342,13 @@ enum PreviewRenderer {
                 } else { paragraph.append(label(index + 1) + escape(line)) }
             }
         }
-        if fence != nil { body += codeBlock() }
+        if fence != nil {
+            // The final separator terminates the last code row. The empty
+            // element from splitting at EOF has no separate source anchor.
+            let terminalNewline = code.last == ""
+            if terminalNewline { code.removeLast() }
+            body += codeBlock(terminalNewline: terminalNewline)
+        }
         flushParagraph()
         return page(body, numberedLines: lineNumbers ? lines.count : 0)
     }
