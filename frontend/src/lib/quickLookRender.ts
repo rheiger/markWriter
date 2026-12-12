@@ -213,7 +213,21 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         outputBytes += delta
       } catch { showNotice(pre, fallback) }
     } else if (language === 'mermaid' || language === 'dot' || language === 'graphviz' || language === 'dbml' || language === 'plantuml') {
-      const fallback = 'Diagram preview unavailable. Showing the original source.'
+      // A notice paragraph changes PDF pagination and becomes part of copied source.
+      // An inset outline marks the fallback without changing the block's dimensions.
+      const markFallback = () => {
+        const marked = pre.cloneNode(false) as HTMLElement
+        const before = encoder.encode(marked.outerHTML).length
+        marked.title = 'Diagram preview unavailable. Showing the original source.'
+        marked.setAttribute('aria-description', marked.title)
+        marked.style.outline = '1px dashed currentColor'
+        marked.style.outlineOffset = '-1px'
+        const delta = encoder.encode(marked.outerHTML).length - before
+        if (outputBytes + delta > contentLimit) return
+        marked.append(...pre.childNodes)
+        pre.replaceWith(marked)
+        outputBytes += delta
+      }
       if (source.length > MERMAID_BLOCK_CHARS || diagrams >= MERMAID_BLOCKS || diagramChars + source.length > MERMAID_TOTAL_CHARS ||
           language === 'plantuml' && plantUmlSourceBytes(source) === undefined) {
         showNotice(pre, 'Diagram preview limit exceeded. Showing the original source.')
@@ -226,7 +240,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         let svg: string
         if (language === 'mermaid') {
           const safeSource = safeMermaid(source)
-          if (!safeSource) { showNotice(pre, fallback); continue }
+          if (!safeSource) { markFallback(); continue }
           svg = (await mermaid.render(`mwql-${diagrams}`, safeSource)).svg
         } else if (language === 'plantuml') {
           const input = validatePlantUml(source)
@@ -248,9 +262,9 @@ export async function quickLookRender(html: string, markdown?: string | null): P
         summary.textContent = 'Diagram source'; details.append(summary, pre.cloneNode(true))
         pre.replaceWith(img, details)
         const diagramBytes = encoder.encode(parsed.documentElement.outerHTML).length
-        if (diagramBytes > contentLimit) { img.replaceWith(pre); details.remove(); showNotice(pre, fallback) }
+        if (diagramBytes > contentLimit) { img.replaceWith(pre); details.remove(); markFallback() }
         else outputBytes = diagramBytes
-      } catch { showNotice(pre, fallback) }
+      } catch { markFallback() }
     } else if (language && language !== 'dot' && language !== 'graphviz') {
       const result = highlight(source, language)
       const noticeFallback = () => {

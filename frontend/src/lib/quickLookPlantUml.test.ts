@@ -54,6 +54,20 @@ describe('Finder PlantUML evidence', () => {
     expect(result.querySelector('pre code')?.textContent).toBe(source)
   })
 
+  it.each(['19\n', Array.from({ length: 400 }, (_, index) => `Step ${index}\n`).join('')])(
+    'marks rejected numbered diagrams without adding selectable text or layout blocks (#%#)', async source => {
+      const numbered = empty.replace('<body>', '<body data-ql-numbered>')
+      const result = new DOMParser().parseFromString(await quickLookRender(numbered, fence(source)), 'text/html')
+      const pre = result.querySelector('pre')!
+      expect(result.body.children).toHaveLength(1)
+      expect(result.body.textContent?.trim()).toBe(source.trim())
+      expect(pre.textContent).toBe(source)
+      expect(pre.title).toContain('Diagram preview unavailable')
+      expect(pre.getAttribute('aria-description')).toBe(pre.title)
+      expect(pre.style.outline).toContain('dashed')
+      expect(pre.querySelectorAll('[data-ql-kind="block"]')).toHaveLength(source.trim().split('\n').length)
+    })
+
   it('shares diagram slots with DOT and keeps the last component source expanded', async () => {
     stubRasterizer()
     const markdown = '```dot\ndigraph { Queue -> Worker }\n```\n' + fence(components) + fence(sequence) + fence(classes) + fence(components)

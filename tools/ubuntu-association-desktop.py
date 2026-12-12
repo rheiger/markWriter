@@ -307,6 +307,17 @@ def audit(mode):
                 process.wait(timeout=10)
         return phase
 
+    # A one-time open can update Added Associations (last-used ordering).
+    # Only Default Applications records an explicit choice. A new choice can
+    # match the original fallback and leave Gio's effective handler unchanged.
+    phase["openWithChecks"] = {}
+
+    def check_choice(action):
+        current = {"default": mime_state()["default"], "explicitDefaults": explicit_defaults()}
+        phase["openWithChecks"][action] = current
+        assert current["explicitDefaults"] == choices, (mode, action, choices, current)
+        assert current["default"] == mime["default"], (mode, action, mime, current)
+
     directory = ROOT / "association-fixtures"
     directory.mkdir(exist_ok=True)
     first = directory / "A Grüße 文件.md"
@@ -328,6 +339,7 @@ def audit(mode):
     choose_markwriter(window, first, mode)
     owner = wait("cold shell open of Unicode Markdown", lambda: active_document(first))
     assert owner["content"].encode() == originals[first]
+    check_choice("cold")
     phase["coldOpen"] = first.name
     cold_editor = wait("MarkWriter application window", editor_window)
     phase["openWithPid"] = int(command("xdotool", "getwindowpid", cold_editor))
@@ -336,6 +348,7 @@ def audit(mode):
         choose_markwriter(window, second, "fresh-warm")
         opened = wait("warm Open With of .md", lambda: active_document(second))
         assert opened["content"].encode() == originals[second]
+        check_choice("warm")
         phase["warmOpen"] = second.name
     if mode == "existing":
         # Edit the visible buffer in the installed WebView. Observe the dirty
@@ -351,13 +364,16 @@ def audit(mode):
         choose_markwriter(window, second, "warm")
         second_doc = wait("warm shell open of .markdown", lambda: active_document(second))
         assert second_doc["content"].encode() == originals[second]
+        check_choice("warm")
         choose_markwriter(window, first, "reopen")
         wait("reopened dirty owner selected", lambda: workspace()["activeId"] == owner["id"])
         wait("reopened editor in the foreground", lambda: command("xdotool", "getactivewindow") == editor)
+        check_choice("reopen")
         choose_markwriter(window, first, "multiselect", multiple=True)
         for path in (third, fourth):
             opened = wait(f"{path.name} from one actual Nautilus multiselect", lambda: observe(path))
             assert opened["content"].encode() == originals[path]
+        check_choice("multiselect")
         same_path = [doc for doc in documents() if doc.get("path") == str(first)]
         assert len(same_path) == 1
         assert same_path[0]["id"] == owner["id"] and same_path[0]["isDirty"]
@@ -370,8 +386,10 @@ def audit(mode):
         assert path.read_bytes() == source and path.stat().st_mtime_ns == baseline[path]
     phase["sourcePreserved"] = True
     assert int(command("xdotool", "getwindowpid", editor_window())) == phase["openWithPid"]
-    assert mime_state()["default"] == mime["default"], mime_state()
     phase["defaultAfterOpenWith"] = mime_state()["default"]
+    phase["explicitDefaultsAfterOpenWith"] = explicit_defaults()
+    assert phase["defaultAfterOpenWith"] == mime["default"], phase
+    assert phase["explicitDefaultsAfterOpenWith"] == choices, phase
     return phase
 
 

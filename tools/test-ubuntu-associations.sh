@@ -37,7 +37,9 @@ profile() {
   mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 }
 check_desktop() {
-  xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -c '
+  # Bound even blocking X11 calls such as xdotool --sync. GNU timeout owns
+  # a separate process group for this X server, bus and their clients.
+  timeout --verbose --kill-after=15s 5m xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -c '
     openbox >"$MARKWRITER_ASSOCIATION_EVIDENCE/$1-openbox.log" 2>&1 &
     manager=$!
     trap "kill $manager 2>/dev/null || true" EXIT
