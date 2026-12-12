@@ -87,6 +87,31 @@ describe('static Finder Markdown with the editor closed', () => {
       expect(doc.querySelector('annotation')?.textContent).toBe(source + '\n')
       expect(doc.querySelector('template')?.content.querySelector('code')?.textContent).toBe(source + '\n')
     })
+  it.each(['aligned', 'align*', 'align', 'alignedat', 'alignat', 'alignat*'])(
+    'aligns the remaining cells when %s omits trailing columns', async env => {
+      const arg = env.includes('at') ? '{2}' : ''
+      const source = String.raw`\begin{${env}}${arg} E &= mc^2 & z &= 42 \\ f(x) &= y \\ z \end{${env}}`
+      const doc = await render(['```math', source, '```'].join('\n'))
+      const table = doc.querySelector('mtable[columnalign="right left right left"]')!
+      const pair = ['text-align:right', 'text-align:left']
+      expect([...table.children].map(row => [...row.children]
+        .filter(cell => !cell.hasAttribute('class')).map(cell => cell.getAttribute('style'))))
+        .toEqual([[...pair, ...pair], pair, [pair[0]]])
+      expect(table.querySelector('.mtr-glue[style], .mml-eqn-num[style]')).toBeNull()
+      expect(doc.querySelector('annotation')?.textContent).toBe(source + '\n')
+    })
+  it('honors an unpaired final right column without restyling a mixed-alignment array', async () => {
+    const aligned = String.raw`\begin{aligned} E &= mc^2 & z \\ f(x) &= y \end{aligned}`
+    const array = String.raw`\begin{array}{rlc} a & b & c \\ x & y & z \end{array}`
+    const doc = await render(['```math', aligned, '```', '', '```math', array, '```'].join('\n'))
+    const [odd, mixed] = doc.querySelectorAll('mtable')
+    expect(odd.getAttribute('columnalign')).toBe('right left right')
+    expect([...odd.querySelectorAll('mtd')].map(cell => cell.getAttribute('style'))).toEqual([
+      'text-align:right', 'text-align:left', 'text-align:right', 'text-align:right', 'text-align:left',
+    ])
+    expect(mixed.getAttribute('columnalign')).toBe('right left center')
+    expect(mixed.querySelector('mtd[style]')).toBeNull()
+  })
   it('retains malformed, external and oversized math as numbered literal source', async () => {
     for (const source of [String.raw`\frac{`, String.raw`\href{https://example.test}{x}`, 'x'.repeat(17000)]) {
       const doc = await render(['```math', source, '```'].join('\n'))
