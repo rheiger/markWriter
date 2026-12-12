@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { ownedDescendants, processInventory } from './owned-process.mjs'
@@ -74,6 +75,13 @@ export async function verifyUbuntuPreviewSetup({
   await wait(async () => (await readOptional(decision)) && !(await bodyHas('Don’t ask again')), 'opt-out saved')
   assert.deepEqual(JSON.parse(await readFile(decision, 'utf8')), { version, choice: 'never' })
   await restart()
+  // Opening Help dismisses the offer. Observe the restarted editor first.
+  for (let sample = 0; sample < 12; sample++) {
+    assert.equal(await bodyHas('Don’t ask again'), false, 'no opt-out prompt after restart')
+    assert.equal(await bodyHas('Review preview setup'), false, 'no setup offer after restart')
+    await delay(200)
+  }
+  assert.deepEqual(JSON.parse(await readFile(decision, 'utf8')), { version, choice: 'never' })
   await help()
   for (const text of ['Ubuntu 26.04', 'x86-64 (amd64)', 'GNOME', 'GNOME Files (Nautilus)', '50.0-0ubuntu0.1',
     absent, 'Test and troubleshoot offline', 'sha256sum --ignore-missing -c SHA256SUMS', 'sh ./install.sh disable']) {
@@ -85,6 +93,7 @@ export async function verifyUbuntuPreviewSetup({
   `, setup), [true, sample])
   await close()
   assert.equal(await bodyHas('Don’t ask again'), false, 'first-run offer stays opted out after restart')
+  assert.deepEqual(JSON.parse(await readFile(decision, 'utf8')), { version, choice: 'never' })
 
   await help()
   await button(install)
