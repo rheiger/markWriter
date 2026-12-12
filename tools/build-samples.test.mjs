@@ -90,9 +90,16 @@ function tableRows(section) {
   })
 }
 
+function guideText(text) {
+  // A Windows checkout can use CRLF for documentation outside the ZIP.
+  return text.replaceAll('\r\n', '\n')
+}
+
 test('indexes every archive fixture and probe exactly once', async () => {
-  const matrix = await readFile(join(root, 'docs/shell-preview-matrix.md'), 'utf8')
-  const index = await readFile(join(root, 'docs/sample-fixture-coverage.md'), 'utf8')
+  const matrix = guideText(await readFile(join(root, 'docs/shell-preview-matrix.md'), 'utf8'))
+  const index = guideText(await readFile(join(root, 'docs/sample-fixture-coverage.md'), 'utf8'))
+  assert.equal(guideText(matrix.replaceAll('\n', '\r\n')), matrix)
+  assert.equal(guideText(index.replaceAll('\n', '\r\n')), index)
   const prioritySection = matrix.split('## Priority cases\n')[1].split('## Other shells\n')[0]
   const priority = tableRows(prioritySection)
 
