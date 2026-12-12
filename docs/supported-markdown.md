@@ -7,7 +7,7 @@ When MarkWriter cannot verify a change within the affected source blocks, it kee
 MarkWriter supports common Markdown and GFM tables, tasks, fenced code, Mermaid and offline [DOT](dot-security.md) and [DBML](dbml-2.7.md) diagrams, plus explicit math fences. Use **Help → User Guide** for editing instructions and feature limits. Diagram and math rendering is bounded; unsupported or oversized input remains readable as source. HTML export is self-contained and contains static diagram output.
 
 When a Mermaid or DOT fence fails to render, Preview, Split, WYSIWYG and HTML export show a diagnostic and the original fence content. Other fences can still render within the applicable limits.
-Mermaid source is limited to 50,000 UTF-16 code units per fence in the app and HTML export. Finder uses its separate limit of 8,192 UTF-16 code units per diagram.
+Mermaid source is limited to 50,000 UTF-16 code units per fence in the app and HTML export. Finder uses its separate limit of 8,192 UTF-16 code units per diagram. When a diagram fails to render, Finder marks the original source with a dashed outline so the explanation stays out of copied PDF text. Diagram size and shared budget limits still have a separate notice.
 
 Find and Replace is scoped to the current document. Source mode searches Markdown, including folded content; rendered mode searches editable text and excludes opaque diagram interiors. See [regular-expression search](regex-search.md) for syntax, limits and replacement behavior. The source and rendered editor fonts are independent display settings.
 
