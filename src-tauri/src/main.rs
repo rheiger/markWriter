@@ -19,6 +19,8 @@ mod settings_profile;
 mod window_preferences;
 #[cfg(target_os = "linux")]
 mod linux_open;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod preview_setup;
 #[cfg(target_os = "windows")]
 mod windows_install;
 #[cfg(target_os = "windows")]
@@ -346,6 +348,12 @@ fn main() {
             update_policy::open_update_link,
             sample_download::download_sample_files,
             sample_download::cancel_sample_download,
+            #[cfg(target_os = "linux")]
+            preview_setup::preview_setup_status,
+            #[cfg(target_os = "linux")]
+            preview_setup::preview_setup_diagnostics,
+            #[cfg(target_os = "linux")]
+            preview_setup::preview_setup_confirm_test,
             window_service::take_os_open,
             sql_import::pick_sql_source,
             settings_profile::import_settings_profile,
