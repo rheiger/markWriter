@@ -38,7 +38,12 @@ for unused in $(seq 1 45); do
 done
 [ -n "$window" ] || { echo 'Nautilus window did not appear' >&2; exit 1; }
 if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
+  # GNOME can still own the keyboard in its first-login Activities overview.
+  # Leave it before activating Files and verify the foreground window.
+  xdotool key --clearmodifiers Escape
+  sleep 1
   timeout 15 xdotool windowactivate --sync "$window"
+  [ "$(xdotool getactivewindow)" = "$window" ] || { echo 'Files did not gain focus' >&2; exit 1; }
 else
   xdotool windowfocus --sync "$window"
 fi
