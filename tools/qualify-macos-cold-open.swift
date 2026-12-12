@@ -9,8 +9,23 @@ struct OpenFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
+#if !COLD_OPEN_PROFILE_TEST
 @main
+#endif
 struct ColdOpen {
+    static let extensions = ["md", "markdown", "mdown", "mkd"]
+
+    @MainActor static func configuration(for profile: URL) throws -> NSWorkspace.OpenConfiguration {
+        // Keep the anonymous release requests for the separate live menu check.
+        let preferences: [String: Any] = ["version": 1, "config": ["automaticUpdateChecks": false]]
+        try JSONSerialization.data(withJSONObject: preferences)
+            .write(to: profile.appendingPathComponent("preferences.json"), options: .withoutOverwriting)
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.environment = ["MARKWRITER_PROFILE_DIR": profile.path]
+        return config
+    }
+
     @MainActor static func main() async throws {
         guard CommandLine.arguments.count == 4 else { throw OpenFailure("Expected the installed app, new scratch directory and DMG") }
         let app = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
@@ -20,16 +35,14 @@ struct ColdOpen {
         let package = URL(fileURLWithPath: CommandLine.arguments[3])
         func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
         var cases = [[String: String]]()
-        for ext in ["md", "markdown", "mdown", "mkd"] {
+        for ext in extensions {
             let profile = root.appendingPathComponent("profile-" + ext)
             try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false)
             let file = root.appendingPathComponent("Cold launch – sample." + ext)
             let text = "# Cold launch " + ext + "\r\n\r\nCafé"
             let original = Data(text.utf8)
             try original.write(to: file, options: .withoutOverwriting)
-            let config = NSWorkspace.OpenConfiguration()
-            config.createsNewApplicationInstance = true
-            config.environment = ["MARKWRITER_PROFILE_DIR": profile.path]
+            let config = try configuration(for: profile)
             let running = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: config)
             guard running.executableURL?.resolvingSymlinksInPath().path == expectedBinary.path else {
                 throw OpenFailure("Launch Services returned an unexpected executable")
