@@ -69,3 +69,15 @@ test('v2.35 requires the additional Debian qualification record', async t => {
   await rm(join(directory, 'dolphin-debian.preview.json'))
   await assert.rejects(verifyShellPreviewAssets(directory, { version, source }), /dolphin-debian\.preview\.json/)
 })
+
+test('Debian Sushi requires its own installed evidence starting with 2.36.2', async t => {
+  const component = ['sushi-debian', 'debian-13-x64-sushi-preview.zip', 'Debian 13 amd64 / GNOME Files']
+  const prior = await staged(t, '2.36.1')
+  assert.equal((await verifyShellPreviewAssets(prior, { version: '2.36.1', source })).length, 4)
+  const version = '2.36.2'
+  const directory = await staged(t, version, [...targets, component])
+  const results = await verifyShellPreviewAssets(directory, { version, source })
+  assert.deepEqual(results.map(record => record.component), [...targets, component].map(([id]) => id))
+  await rm(join(directory, 'sushi-debian.preview.json'))
+  await assert.rejects(verifyShellPreviewAssets(directory, { version, source }), /sushi-debian\.preview\.json/)
+})
