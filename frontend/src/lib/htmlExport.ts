@@ -6,16 +6,19 @@ import { mathRenderer, createMathBudget } from './mathRenderer'
 import { plantumlRenderer } from './plantumlRenderer'
 import { PlantUmlBudget } from './plantumlBudget'
 import { showFenceSourceFallback } from './fenceFallback'
+import { MERMAID_INPUT_LIMIT, validateMermaidInput } from './mermaidInput'
 import tokenCss from './codeHighlight.css?inline'
 
 // Use the same parser as Preview; diagrams become inline SVG for offline viewing.
 export async function createHtmlExport(source: string, owner = `export:${crypto.randomUUID()}`, highlighting = true,
   detectUnlabeledCodeFences = true): Promise<string> {
   const doc = new DOMParser().parseFromString(renderMarkdownHtml(source, highlighting, detectUnlabeledCodeFences), 'text/html')
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'default' })
+  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+    maxTextSize: MERMAID_INPUT_LIMIT, theme: 'default' })
   for (const element of Array.from(doc.querySelectorAll<HTMLElement>('[data-type="mermaid"]'))) {
     const chart = element.getAttribute('data-chart') ?? ''
     try {
+      validateMermaidInput(chart)
       const { svg } = await mermaid.render(`export-${crypto.randomUUID()}`, chart)
       element.innerHTML = svg
     } catch (error) {

@@ -3,6 +3,7 @@ import mermaid from 'mermaid'
 import { useAppStore } from '../store/useAppStore'
 import { useResolvedDark } from '../lib/theme'
 import { showFenceSourceFallback } from '../lib/fenceFallback'
+import { MERMAID_INPUT_LIMIT, validateMermaidInput } from '../lib/mermaidInput'
 
 interface MermaidRendererProps {
   chart: string
@@ -24,6 +25,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
     mermaid.initialize({
       startOnLoad: false,
       suppressErrorRendering: true,
+      maxTextSize: MERMAID_INPUT_LIMIT,
       theme: isDark ? 'dark' : 'default',
       themeVariables: {
         // Light theme colors
@@ -45,6 +47,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
 
     const renderDiagram = async () => {
       try {
+        validateMermaidInput(chart)
         // Clear the container
         container.innerHTML = ''
         
