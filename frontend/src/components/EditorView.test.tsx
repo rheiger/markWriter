@@ -36,6 +36,35 @@ async function wysiwyg(ref: React.RefObject<EditorViewRef>) {
 describe('document fidelity with real editors', () => {
   beforeEach(() => useAppStore.setState({ documents: [], currentDocument: null, error: null }))
 
+  it.each([[6, 14], [14, 6], [11, 11]])('restores a native source range reset on focus (%d → %d)', async (anchor, head) => {
+    const source = 'draft existing text'
+    const { ref } = await mount(source)
+    await markdown(ref)
+    const view = ref.current!.getEditorView()!
+    act(() => {
+      view.dispatch({ changes: { from: source.length, insert: '!' }, selection: { anchor, head } })
+      view.contentDOM.blur()
+    })
+    // Model Chromium's dialog teardown. The browser collapses its selection
+    // even though CodeMirror retained the correct anchor and head.
+    const focus = view.focus.bind(view)
+    const reset = vi.spyOn(view, 'focus').mockImplementationOnce(() => {
+      focus()
+      const first = view.domAtPos(0)
+      document.getSelection()!.collapse(first.node, first.offset)
+    })
+    const dirty = useAppStore.getState().currentDocument
+    act(() => ref.current!.focus())
+    reset.mockRestore()
+    const selection = document.getSelection()!
+    expect(view.posAtDOM(selection.anchorNode!, selection.anchorOffset)).toBe(anchor)
+    expect(view.posAtDOM(selection.focusNode!, selection.focusOffset)).toBe(head)
+    expect(view.state.selection.main).toMatchObject({ anchor, head })
+    expect(useAppStore.getState().currentDocument).toBe(dirty)
+    act(() => ref.current!.undo())
+    expect(ref.current!.getMarkdown()).toBe(source)
+  })
+
   it('preserves the untouched paragraph and final LF in the #201 reproduction', async () => {
     const source = 'Intro paragraph.\n\nFirst wrapped line\ncontinues on the second line\nand ends on the third.\n'
     const { ref, editor } = await mount(source)

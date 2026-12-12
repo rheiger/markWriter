@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { retryOfflineUpdate, expectedUpdateDialog, ubuntu2604, verifyUpdateDialog } from './update-check-acceptance.mjs'
+import { retryOfflineUpdate, expectedUpdateDialog, ubuntu2604, updateFixture, updateFixtureInput, verifyUpdateDialog } from './update-check-acceptance.mjs'
 
 const ubuntu = 'ID=ubuntu\nVERSION_ID="26.04"\n'
 const candidate = { network: 'online', version: '2.36.4', publicVersion: '2.35.10' }
@@ -66,6 +66,39 @@ test('online acceptance rejects every partial, failed, stale or ambiguous outcom
   verifyUpdateDialog(available, available)
   assert.throws(() => verifyUpdateDialog(current, offline))
   assert.throws(() => verifyUpdateDialog(available, offline))
+})
+
+test('the trusted fixture input selects exactly the original word and releases all modifiers', () => {
+  const held = new Set()
+  const control = '\uE009', shift = '\uE008'
+  let text = updateFixture, anchor = text.length, head = anchor
+  function send(actions) {
+    for (const { type, value } of actions) {
+      if (type === 'keyUp') {
+        assert.ok(held.delete(value))
+        continue
+      }
+      assert.equal(type, 'keyDown')
+      assert.ok(!held.has(value))
+      held.add(value)
+      if (value === control || value === shift) continue
+      if (held.has(control)) {
+        assert.ok(value === '\uE011' || value === '\uE010')
+        head = value === '\uE011' ? 0 : text.length
+      } else if (value === '\uE012') head--
+      else {
+        text = text.slice(0, head) + (held.has(shift) ? value.toUpperCase() : value) + text.slice(head)
+        head++
+      }
+      if (!held.has(shift) || value !== '\uE012') anchor = head
+    }
+    assert.equal(held.size, 0)
+  }
+  const input = updateFixtureInput()
+  send(input.insert)
+  assert.equal(text, ' Unsaved update-check edit.' + updateFixture)
+  send(input.select)
+  assert.equal(text.slice(head, anchor), 'existing')
 })
 
 test('offline retry cannot reuse the original error when the click does nothing', async () => {
