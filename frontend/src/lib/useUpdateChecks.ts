@@ -18,6 +18,9 @@ export type UpdateCheckResult =
   | AvailableUpdate
   | { kind: 'current'; version: string }
   | { kind: 'networkUnavailable' }
+  | { kind: 'rateLimited' }
+  | { kind: 'incomplete' }
+  | { kind: 'serviceUnavailable' }
   | { kind: 'unsupported'; reason: string }
 
 export function useUpdateChecks(enabled: boolean, discover: () => Promise<UpdateCheckResult>) {

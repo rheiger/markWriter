@@ -85,3 +85,14 @@ it.each([
   expect(openLink).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: 'Upgrade Now' })).toBeNull()
 })
+
+it.each([
+  ['rateLimited', 'GitHub is limiting requests'],
+  ['incomplete', 'The release list was incomplete'],
+  ['serviceUnavailable', 'The release service is unavailable'],
+] as const)('does not offer downloads or a current verdict for %s', async (kind, message) => {
+  render(<UpdateDialog check={async () => ({ kind })} openLink={vi.fn()} onClose={vi.fn()} />)
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(message))
+  expect(screen.getByRole('status')).not.toHaveTextContent('up to date')
+  expect(screen.queryByRole('button', { name: /^Open / })).not.toBeInTheDocument()
+})
