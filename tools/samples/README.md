@@ -53,9 +53,18 @@ binary plist control decodes to readable XML. The RPM `.spec` control
 displays literal text.
 
 On Windows x64, the installer supplies a basic Markdown preview for
-`*.md` and `*.markdown` in the Explorer Preview pane. On Ubuntu 26.04 x64,
-the optional Sushi provider renders basic Markdown in Nautilus Space.
-The optional Dolphin plugin supplies Markdown thumbnails on Ubuntu 26.04
-x64 and Debian 13 amd64. Linux companions use the system's `text/markdown`
-classification. Try `source-fidelity.md` in each available shell. Use the
+`*.md` and `*.markdown` in the Explorer Preview pane.
+
+On Linux, install the companion for your distribution and try
+`source-fidelity.md`. Select it in GNOME Files and press **Space**, or
+enable previews in Dolphin to see its thumbnail. Both companions use the
+system’s `text/markdown` classification.
+
+| System | GNOME Files | Dolphin |
+| --- | --- | --- |
+| Debian 13 amd64 | Sushi 46.0-2 viewer ZIP | Dolphin thumbnail DEB |
+| Ubuntu 26.04 x64 | Sushi 50.0-0ubuntu0.1 viewer ZIP | Dolphin thumbnail DEB |
+
+The editor DEB targets Ubuntu 26.04. Both distributions can use the
+preview companions independently of the editor. Use the
 standalone source and data examples in Finder with MarkWriter's provider.
