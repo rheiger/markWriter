@@ -96,3 +96,49 @@ it.each([
   expect(screen.getByRole('status')).not.toHaveTextContent('up to date')
   expect(screen.queryByRole('button', { name: /^Open / })).not.toBeInTheDocument()
 })
+
+it.each([
+  'networkUnavailable', 'rateLimited', 'serviceUnavailable', 'incomplete', 'error',
+] as const)('retries %s in place and only offers a download after successful discovery', async kind => {
+  const next = Promise.withResolvers<UpdateCheckResult>()
+  const check = vi.fn<() => Promise<UpdateCheckResult>>()
+  if (kind === 'error') check.mockRejectedValueOnce(new Error('private connection error'))
+  else check.mockResolvedValueOnce({ kind })
+  check.mockReturnValueOnce(next.promise)
+  const onAvailable = vi.fn()
+  const openLink = vi.fn()
+  render(<UpdateDialog check={check} onAvailable={onAvailable} openLink={openLink} onClose={vi.fn()} />)
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.getByRole('status')).not.toHaveTextContent(/private|up to date|is available/)
+  expect(screen.queryByRole('button', { name: /^Open / })).toBeNull()
+  expect(check).toHaveBeenCalledOnce()
+  retry.focus()
+  fireEvent.click(retry)
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+  expect(screen.getByRole('status')).toHaveTextContent('Checking for updates…')
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(check).toHaveBeenCalledTimes(2)
+  next.resolve(available)
+  expect(await screen.findByRole('button', { name: 'Open installer download' })).toBeVisible()
+  expect(onAvailable).toHaveBeenCalledExactlyOnceWith(available)
+  expect(openLink).not.toHaveBeenCalled()
+})
+
+it('ignores a retry that settles after the user closes the dialog', async () => {
+  const next = Promise.withResolvers<UpdateCheckResult>()
+  const check = vi.fn().mockResolvedValueOnce({ kind: 'networkUnavailable' }).mockReturnValueOnce(next.promise)
+  const onAvailable = vi.fn()
+  const view = render(<UpdateDialog check={check} onAvailable={onAvailable} openLink={vi.fn()} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  view.unmount()
+  next.resolve(available)
+  await next.promise
+  expect(onAvailable).not.toHaveBeenCalled()
+})
+
+it('does not retry or offer downloads for a browser-only session', async () => {
+  render(<UpdateDialog check={async () => ({ kind: 'unsupported', reason: 'Open the desktop app.' })}
+    openLink={vi.fn()} onClose={vi.fn()} />)
+  expect(await screen.findByText(/Updates are unavailable/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^(Retry|Open )/ })).toBeNull()
+})

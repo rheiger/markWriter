@@ -723,7 +723,23 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         redo(editorViewRef.current)
       }
     },
-    focus: focusVisibleView,
+    focus: () => {
+      const view = showSource ? editorViewRef.current : null
+      const restoring = view && view.contentDOM.ownerDocument.activeElement !== view.contentDOM
+      focusVisibleView()
+      if (!restoring || view.contentDOM.ownerDocument.activeElement !== view.contentDOM || view.composing) return
+      // Chromium can reset the native caret to zero on dialog dismissal while
+      // CodeMirror still caches and draws the old range. The next key would
+      // import that zero into the editor. Reconcile only the focused view.
+      const selection = view.contentDOM.ownerDocument.getSelection()
+      const { anchor, head } = view.state.selection.main
+      if (!selection?.isCollapsed || (anchor === 0 && head === 0)) return
+      if (selection.focusNode && (!view.contentDOM.contains(selection.focusNode) ||
+        view.posAtDOM(selection.focusNode, selection.focusOffset) !== 0)) return
+      const start = view.domAtPos(anchor), end = view.domAtPos(head)
+      if (view.posAtDOM(start.node, start.offset) !== anchor || view.posAtDOM(end.node, end.offset) !== head) return
+      selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset)
+    },
     getSelectionIdentity: () => {
       if (!canEdit()) return null
       if (editorMode === 'wysiwyg') return tiptap && !tiptap.isDestroyed
