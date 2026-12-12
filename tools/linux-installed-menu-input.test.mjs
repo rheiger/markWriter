@@ -6,7 +6,7 @@ const binary = '/usr/bin/markwriter'
 const client = '111'
 const pid = 21
 
-function fixture({ foreign = false, ambiguous = false, focusedDocument = false, changedOwner = false,
+function fixture({ initialSearchFailure = null, foreign = false, ambiguous = false, focusedDocument = false, changedOwner = false,
  stolenFocus = false, wrongPointer = false, movedPointer = false, shiftedMenu = false, wrongGeometry = false, failedClick = false, noActiveWindow = false, title = 'Untitled' } = {}) {
  const calls = []
  let active = noActiveWindow ? null : foreign ? '999' : '888'
@@ -26,7 +26,9 @@ function fixture({ foreign = false, ambiguous = false, focusedDocument = false, 
    const [command] = args
    calls.push(args)
    switch (command) {
-   case 'search': return ambiguous ? '112\n111' : client
+   case 'search':
+    if (initialSearchFailure && calls.length === 1) throw initialSearchFailure
+    return ambiguous ? '112\n111' : client
    case 'getactivewindow':
     if (!active) throw Object.assign(new Error('no active X11 window'), { code: 1 })
     return stolenFocus && moved ? '999' : active
@@ -95,5 +97,31 @@ for (const [options, reason] of [
 test('does not retry a click after dispatch might have started', async () => {
  const { calls, click } = fixture({ failedClick: true })
  await assert.rejects(click, /click transport lost/)
+ assert.equal(calls.filter(([command]) => command === 'click').length, 1)
+})
+
+
+test('waits for the first titled X11 window before opening the installed menu', async () => {
+ const initialSearchFailure = Object.assign(new Error('not yet mapped'), { code: 1, stdout: '', stderr: '' })
+ const { calls, click } = fixture({ initialSearchFailure })
+ await click()
+ assert.equal(calls.filter(([command]) => command === 'search').length, 2)
+ assert.equal(calls.filter(([command]) => command === 'click').length, 1)
+})
+
+test('a real X11 search error still prevents input', async () => {
+ const initialSearchFailure = Object.assign(new Error('display lost'), { code: 1, stdout: '', stderr: 'display lost' })
+ const { calls, click } = fixture({ initialSearchFailure })
+ await assert.rejects(click, /display lost/)
+ assert.deepEqual(calls.map(([command]) => command), ['search'])
+})
+
+test('repeats enumeration when a transient window disappears during X_QueryTree', async () => {
+ const initialSearchFailure = Object.assign(new Error('window gone'), {
+  code: 1, stdout: '', stderr: 'X Error of failed request:  BadWindow (invalid Window parameter)\n  Major opcode of failed request:  15 (X_QueryTree)\n',
+ })
+ const { calls, click } = fixture({ initialSearchFailure })
+ await click()
+ assert.equal(calls.filter(([command]) => command === 'search').length, 2)
  assert.equal(calls.filter(([command]) => command === 'click').length, 1)
 })
