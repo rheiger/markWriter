@@ -68,6 +68,25 @@ describe('static Finder Markdown with the editor closed', () => {
     expect(doc.querySelector('annotation')?.textContent).toBe(source + '\n')
     expect(doc.querySelector('template')?.content.querySelector('code')?.textContent).toBe(source + '\n')
   })
+  it.each([['align', ''], ['alignat', '{1}']])(
+    'aligns only the equation cells in %s, including a nested aligned expression', async (env, arg) => {
+      const source = String.raw`\begin{${env}}${arg} E &= mc^2 \\ f(x) &= \begin{aligned} a &= 2 \\ b &= 4 \end{aligned} \end{${env}}`
+      const doc = await render(['```math', source, '```'].join('\n'))
+      const [outer, nested] = doc.querySelectorAll('mtable')
+      expect(outer.children).toHaveLength(2)
+      for (const row of outer.children) {
+        expect([...row.children].map(cell => [cell.getAttribute('class'), cell.getAttribute('style')])).toEqual([
+          ['mtr-glue', null], [null, 'text-align:right'], [null, 'text-align:left'],
+          ['mtr-glue', null], ['mml-eqn-num', null],
+        ])
+      }
+      expect(nested.children).toHaveLength(2)
+      for (const row of nested.children) {
+        expect([...row.children].map(cell => cell.getAttribute('style'))).toEqual(['text-align:right', 'text-align:left'])
+      }
+      expect(doc.querySelector('annotation')?.textContent).toBe(source + '\n')
+      expect(doc.querySelector('template')?.content.querySelector('code')?.textContent).toBe(source + '\n')
+    })
   it('retains malformed, external and oversized math as numbered literal source', async () => {
     for (const source of [String.raw`\frac{`, String.raw`\href{https://example.test}{x}`, 'x'.repeat(17000)]) {
       const doc = await render(['```math', source, '```'].join('\n'))
