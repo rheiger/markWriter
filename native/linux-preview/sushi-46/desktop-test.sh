@@ -1,46 +1,56 @@
 #!/bin/sh
-# Run in a disposable, isolated D-Bus/Xvfb desktop with the renderer enabled.
+# Run on a disposable GNOME login or isolated D-Bus/Xvfb desktop.
 # Requires nautilus, gnome-sushi, xdotool and python3-pyatspi.
 set -eu
 mode=${1:-formatted}
 case "$mode" in formatted|raw) ;; *) echo "Expected formatted or raw" >&2; exit 2 ;; esac
 export MARKWRITER_PREVIEW_EXPECT="$mode"
+phase=${MARKWRITER_PREVIEW_PHASE:-$mode}
+evidence=${MARKWRITER_EVIDENCE_DIR:-${RUNNER_TEMP:-/tmp}/shell-preview-evidence}
+mkdir -p "$evidence"
+if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
+  test "${MARKWRITER_DISPOSABLE:-}" = 1
+fi
 : "${DISPLAY:?run under Xvfb}"
 : "${DBUS_SESSION_BUS_ADDRESS:?run under dbus-run-session}"
 testdir=$(mktemp -d "${TMPDIR:-/tmp}/markwriter-nautilus-XXXXXX")
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
-    evidence=${MARKWRITER_EVIDENCE_DIR:-${RUNNER_TEMP:-/tmp}/shell-preview-evidence}
-    mkdir -p "$evidence"
-    xdotool search --onlyvisible --name '.*' getwindowname %@ > "$evidence/sushi-$mode-windows.txt" 2>&1 || :
-    import -window root "$evidence/sushi-$mode-failure.png" || :
+    xdotool search --onlyvisible --name '.*' getwindowname %@ > "$evidence/sushi-$phase-windows.txt" 2>&1 || :
+    import -window root "$evidence/sushi-$phase-failure.png" || :
   fi
   [ -z "${nautilus_pid:-}" ] || kill "$nautilus_pid" 2>/dev/null || :
   rm -rf "$testdir"
 }
 trap cleanup EXIT HUP INT TERM
-printf '# MarkWriterSushiAcceptanceHeading\n\nMarkWriterSushiAcceptanceBody\n' > "$testdir/preview.md"
+printf '# MarkWriterSushiAcceptanceHeading\n\nMarkWriterSushiAcceptanceBody\n\n![offline](https://example.invalid/image.png)\n' > "$testdir/preview.md"
 fixture="$testdir/preview.md"
 before_hash=$(sha256sum "$fixture" | cut -d' ' -f1)
 before_stat=$(stat -c '%s %y' "$fixture")
-nautilus --new-window --select "$fixture" >/tmp/markwriter-nautilus-test.log 2>&1 &
+nautilus --new-window --select "$fixture" >"$evidence/sushi-$phase-nautilus.log" 2>&1 &
 nautilus_pid=$!
 window=''
-for unused in 1 2 3 4 5 6 7 8 9 10; do
+for unused in $(seq 1 45); do
   window=$(xdotool search --onlyvisible --name "$(basename "$testdir")" 2>/dev/null | head -1 || :)
   [ -n "$window" ] && break
   sleep 1
 done
 [ -n "$window" ] || { echo 'Nautilus window did not appear' >&2; exit 1; }
-xdotool windowfocus --sync "$window"
-# Click the only visible fixture tile in a fixed-size disposable window.
+if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
+  timeout 15 xdotool windowactivate --sync "$window"
+else
+  xdotool windowfocus --sync "$window"
+fi
+# The directory contains exactly one synthetic file. Avoid theme-dependent tile coordinates.
 xdotool windowsize "$window" 890 550
 sleep 4
-xdotool mousemove --sync --window "$window" 284 122 click 1
+xdotool key --clearmodifiers ctrl+a
 sleep 1
 xdotool key space
-if /usr/bin/python3 - <<'PY' 
+/usr/bin/python3 - "$testdir/sushi-pid" <<'PY'
+import sys
+from gi.repository import Gio, GLib
 import time
 import os
 import pyatspi
@@ -60,8 +70,20 @@ def find(node, depth=0):
         except Exception: pass
         return any(find(child, depth+1) for child in node)
     except Exception: return False
-for _ in range(40):
-    if find(pyatspi.Registry.getDesktop(0)):
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+for _ in range(60):
+    try:
+        pid, = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            GLib.Variant('(s)', ('org.gnome.NautilusPreviewer',)),
+            GLib.VariantType.new('(u)'), Gio.DBusCallFlags.NONE, 1000, None).unpack()
+    except GLib.Error:
+        time.sleep(.25)
+        continue
+    if any(app.get_process_id() == pid and find(app) for app in pyatspi.Registry.getDesktop(0)):
+        with open(sys.argv[1], 'x') as record:
+            record.write(str(pid))
+        print('org.gnome.NautilusPreviewer pid=' + str(pid))
         print('Nautilus Space exposed the expected ' + expect + ' Markdown text')
         break
     time.sleep(.25)
@@ -80,16 +102,18 @@ else:
     dump(pyatspi.Registry.getDesktop(0))
     raise SystemExit('No accessible ' + expect + ' Sushi document after Nautilus Space')
 PY
-then
-  :
-else
-  evidence=${MARKWRITER_EVIDENCE_DIR:-${RUNNER_TEMP:-/tmp}/shell-preview-evidence}
-  mkdir -p "$evidence"
-  xdotool search --onlyvisible --name '.*' getwindowname %@ > "$evidence/sushi-$mode-windows.txt" 2>&1 || :
-  import -window root "$evidence/sushi-$mode-failure.png" || :
-  printf 'before sha256=%s size/mtime=%s\n' "$before_hash" "$before_stat" > "$evidence/sushi-$mode-fixture.txt"
-  printf 'after sha256=%s size/mtime=%s\n' "$(sha256sum "$fixture" | cut -d' ' -f1)" "$(stat -c '%s %y' "$fixture")" >> "$evidence/sushi-$mode-fixture.txt"
-  exit 1
+sleep 1
+import -window root "$evidence/sushi-$phase.png"
+if [ "${MARKWRITER_TEST_IN_SESSION:-}" = 1 ]; then
+  # A login bus survives between phases. Restart only its identified preview service.
+  pid=$(cat "$testdir/sushi-pid")
+  kill "$pid"
+  nautilus --quit
+  for unused in 1 2 3 4 5; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then echo 'Sushi did not stop' >&2; exit 1; fi
 fi
 
 after_hash=$(sha256sum "$fixture" | cut -d' ' -f1)

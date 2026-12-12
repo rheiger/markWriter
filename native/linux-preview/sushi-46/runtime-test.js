@@ -1,4 +1,4 @@
-/* Run only against an isolated Sushi 46 installation under Xvfb. */
+/* Run only against an isolated Sushi installation. */
 imports.gi.versions.Gtk = '3.0';
 imports.gi.versions.GtkSource = '4';
 imports.gi.versions.Sushi = '1.0';
@@ -15,6 +15,10 @@ Gio.resources_register(resource);
 imports.searchPath.unshift('resource:///org/gnome/NautilusPreviewer/js');
 const handler = imports.ui.mimeHandler;
 const viewer = imports.viewers.markwriterMarkdown;
+const userViewers = GLib.build_filenamev([GLib.get_user_data_dir(), 'sushi', 'viewers']);
+print('Sushi viewer search paths: ' + JSON.stringify(imports.viewers.searchPath));
+if (!imports.viewers.searchPath.includes(userViewers))
+    throw new Error('Missing XDG viewer search path: ' + userViewers);
 if (handler.getKlass('text/markdown') !== viewer.Klass)
     throw new Error('Markdown renderer was not selected by Sushi');
 if (handler.getKlass('text/plain') === viewer.Klass)
@@ -44,4 +48,4 @@ if (!errorText.includes('up to 256 KiB')) throw new Error('Oversized file was no
 bigWidget.destroy();
 file.delete(null);
 Gio.File.new_for_path(dir).delete(null);
-print('Sushi 46 dispatch and renderer smoke test passed');
+print('Sushi 1.0 dispatch and renderer smoke test passed');
