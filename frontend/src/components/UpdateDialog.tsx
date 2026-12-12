@@ -5,6 +5,17 @@ import { Modal } from './Modal'
 
 type State = { kind: 'checking' } | UpdateCheckResult | { kind: 'error' }
 
+function retryMessage(state: State) {
+  switch (state.kind) {
+    case 'networkUnavailable': return 'Could not reach the release service. Check your connection and try again.'
+    case 'rateLimited': return 'Could not check for updates. GitHub is limiting requests. Wait before trying again.'
+    case 'incomplete': return 'Could not check for updates. The release list was incomplete. Try again later.'
+    case 'serviceUnavailable': return 'Could not check for updates. The release service is unavailable. Try again later.'
+    case 'error': return 'Could not check for updates. Try again later.'
+    default: return null
+  }
+}
+
 export function UpdateDialog({ check, initialUpdate, onAvailable, onChoice, openLink, onClose, fallbackFocus }: {
   check: () => Promise<UpdateCheckResult>
   initialUpdate?: AvailableUpdate
@@ -15,6 +26,9 @@ export function UpdateDialog({ check, initialUpdate, onAvailable, onChoice, open
   fallbackFocus?: () => void
 }) {
   const [state, setState] = useState<State>(initialUpdate ?? { kind: 'checking' })
+  const [attempt, setAttempt] = useState(0)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const failure = retryMessage(state)
   const [pending, setPending] = useState<'download' | 'choice' | null>(null)
   const operation = useRef<typeof pending>(null)
   const [actionError, setActionError] = useState('')
@@ -31,7 +45,14 @@ export function UpdateDialog({ check, initialUpdate, onAvailable, onChoice, open
       if (!cancelled) setState({ kind: 'error' })
     })
     return () => { cancelled = true }
-  }, [check, initialUpdate, onAvailable])
+  }, [attempt, check, initialUpdate, onAvailable])
+
+  const retry = () => {
+    // The retry button disappears during discovery. Keep focus inside the modal.
+    closeButton.current?.focus()
+    setState({ kind: 'checking' })
+    setAttempt(value => value + 1)
+  }
 
   const run = async (kind: NonNullable<typeof pending>, action: () => Promise<void>) => {
     if (operation.current) return
@@ -57,20 +78,20 @@ export function UpdateDialog({ check, initialUpdate, onAvailable, onChoice, open
   return <Modal title="Check for Updates" onClose={close} fallbackFocus={fallbackFocus}>
     <div role="status" aria-live="polite">
       {state.kind === 'checking' && <p>Checking for updates…</p>}
-      {state.kind === 'current' && <p>Version {state.version} is up to date.</p>}
+      {state.kind === 'current' && <p>{`Version ${state.version} is up to date.`}</p>}
       {state.kind === 'available' && <>
-        <p>Version {state.version} is available (installed: {state.currentVersion}).</p>
+        <p>{`Version ${state.version} is available (installed: ${state.currentVersion}).`}</p>
         {state.installer.kind === 'unavailable' && <p>{state.installer.reason === 'unsupportedPlatform'
           ? 'Installer matching is unavailable for this platform.'
           : 'This release has no matching installer for this platform.'}</p>}
       </>}
-      {state.kind === 'networkUnavailable' && <p>Could not reach the release service. Check your connection and try again.</p>}
+      {failure && <p>{failure}</p>}
       {state.kind === 'unsupported' && <p>Updates are unavailable: {state.reason}</p>}
-      {state.kind === 'error' && <p>Could not check for updates. Try again later.</p>}
     </div>
     {actionError && <p role="alert">{actionError}</p>}
     <div className="dialog-actions update-dialog-actions">
-      <button type="button" disabled={pending === 'choice'} onClick={close}>Close</button>
+      <button ref={closeButton} type="button" disabled={pending === 'choice'} onClick={close}>Close</button>
+      {failure && <button type="button" onClick={retry}>Retry</button>}
       {state.kind === 'available' && onChoice && <>
         <button type="button" disabled={pending !== null} onClick={() => void run('choice', () => onChoice(state, 'skip'))}>
           Skip This Release

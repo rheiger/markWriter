@@ -103,6 +103,12 @@ jobs:
             unzip -q "$archive" -d "$sample_dir"
           fi
           cmp "$sample_dir/source-fidelity.md" tools/fixtures/source-fidelity/installed.input.md
+      - name: Resolve the public stable version independently of the installed checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          public_version=$(node tools/public-update-version.mjs)
+          echo "MARKWRITER_PUBLIC_VERSION=$public_version" >> "$GITHUB_ENV"
       - name: Install external native test driver
         if: runner.os != 'macOS'
         run: cargo install tauri-driver --version 2.1.0 --locked
@@ -116,7 +122,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/test-windows-interactive-upgrade.ps1
-      - name: Install Windows package and block internet for its WebView
+      - name: Install Windows package, check updates online and restrict the app for offline tests
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/install-package-windows.ps1
@@ -158,6 +164,12 @@ jobs:
           sudo --preserve-env=MARKWRITER_BINARY,MARKWRITER_PROFILE_DIR,PATH,GITHUB_SHA,ImageOS,ImageVersion unshare --net bash tools/package-test-linux.sh
         env:
           GDK_BACKEND: x11
+      - name: Check the installed Ubuntu editor online with a fresh profile
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '0'
+        run: xvfb-run -a dbus-run-session -- bash tools/package-desktop-linux.sh --update-online
       - name: Seal and qualify the final macOS DMG
         if: runner.os == 'macOS'
         run: bash tools/install-package-macos.sh
