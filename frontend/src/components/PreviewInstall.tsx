@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { addonNames, describeFailure, previewSetup, type InstallReply, type InstallRequest,
-  type OfferChoice, type PackageResult, type PreviewAction, type PreviewAddon, type PreviewSetupStatus } from '../lib/previewSetup'
+  type OfferChoice, type PackageResult, type PreviewAction, type PreviewAddon, type PreviewDiagnostics, type PreviewSetupStatus } from '../lib/previewSetup'
 
 export function PreviewOffer({ open, hidden, onOpen }: { open: boolean, hidden: boolean, onOpen: () => void }) {
   const [offer, setOffer] = useState<PreviewAddon[]>([])
@@ -59,8 +59,8 @@ function PackageFeedback({ addon, submit, busy }: {
 }) {
   const select = `preview-package-result-${useId().replaceAll(':', '')}`
   const [result, setResult] = useState<PackageResult | ''>('')
-  return <>
-    <p role="status">Sent the request to the system handler. Installation is unconfirmed. After installing, choose Recheck setup.
+  return <div role="group" aria-label={`${addonNames[addon]} package result`}>
+    <p role="status">Sent the {addonNames[addon]} request to the system handler. Installation is unconfirmed. After installing, choose Recheck setup.
       {addon === 'sushi' && ' Then install the bundled viewer if the Sushi build matches.'}
       {addon === 'dolphin' && ' Enable MarkWriter Markdown in Dolphin’s preview settings.'}</p>
     <p>If no installer opens, use the manual instructions below. MarkWriter cannot see the external prompt.</p>
@@ -72,10 +72,13 @@ function PackageFeedback({ addon, submit, busy }: {
       </select>
       <button type="button" disabled={busy || !result} onClick={() => { if (result) submit(result) }}>Record result locally</button>
     </div>
-  </>
+  </div>
 }
 
-export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
+const addons = ['sushi', 'dolphin'] as const
+
+export function PreviewInstall({ status, diagnostics, checking, busy, setBusy, recheck }: {
+  diagnostics: PreviewDiagnostics | null
   status: PreviewSetupStatus | null
   checking: boolean
   busy: boolean
@@ -83,12 +86,22 @@ export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
   recheck: () => Promise<void>
 }) {
   const actions = status?.actions ?? []
-  const [reply, setReply] = useState<InstallReply | null>(null)
+  const [reply, setReply] = useState<(InstallReply & { addon: PreviewAddon }) | null>(null)
+  const [handoffs, setHandoffs] = useState<Partial<Record<PreviewAddon, string>>>({})
+  useEffect(() => {
+    // A later removal must not bring back a prompt that already completed.
+    setHandoffs(previous => {
+      const next = { ...previous }
+      if (status?.sushiPackage === 'installed') delete next.sushi
+      if (status?.dolphinPackage === 'installed') delete next.dolphin
+      return next
+    })
+  }, [status?.sushiPackage, status?.dolphinPackage])
   const [action, setAction] = useState<PreviewAction | null>(null)
   const [error, setError] = useState(false)
   const [cancelError, setCancelError] = useState(false)
   const pending = useRef(false)
-  const run = async (request: InstallRequest) => {
+  const run = async (addon: PreviewAddon, request: InstallRequest) => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
@@ -98,7 +111,13 @@ export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
     setAction(request.kind === 'install' ? request.action : null)
     try {
       const result = await previewSetup.install(request)
-      setReply(result)
+      setReply({ ...result, addon })
+      const { outcome } = result
+      if (outcome.kind === 'handoff') {
+        setHandoffs(previous => ({ ...previous, [addon]: outcome.token }))
+      } else if (request.kind === 'packageResult' || outcome.kind === 'verified') {
+        setHandoffs(previous => ({ ...previous, [addon]: undefined }))
+      }
       await recheck()
     } catch {
       setError(true)
@@ -111,11 +130,11 @@ export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
     if (!await previewSetup.cancelDownload().catch(() => false)) setCancelError(true)
   }
   const outcome = reply?.outcome
-  const packageInstalled = action === 'installDolphin' ? status?.dolphinPackage === 'installed' : status?.sushiPackage === 'installed'
-  const showFeedback = outcome?.kind === 'handoff' && !packageInstalled
+  const failed = reply?.outcome.kind === 'failed' && !reply.storageUnavailable && diagnostics?.failures[reply.addon]
+  const showFeedback = addons.some(addon => handoffs[addon])
   const verified = outcome?.kind === 'verified' && status?.sushiViewer === 'matching' && status.sushiPackage === 'installed'
   if (!actions.length && !error && !busy && !reply?.storageUnavailable && !showFeedback && !verified &&
-    outcome?.kind !== 'failed' && outcome?.kind !== 'cancelled') return null
+    !failed && outcome?.kind !== 'cancelled') return null
   return <section className="preview-setup-section" aria-label="Optional installation">
     <h3>Optional installation</h3>
     {actions.includes('enableSushi') && <p>Install the bundled viewer offline for this account only. Existing or modified viewers are preserved.</p>}
@@ -124,7 +143,7 @@ export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
     {actions.some(value => value !== 'enableSushi') && <p>Review any system-wide package changes and dependencies in your installer. MarkWriter never asks for a password.</p>}
     <div className="preview-setup-diagnostic-actions">
       {actions.map(value => <button type="button" key={value} disabled={busy || checking}
-        onClick={() => void run({ kind: 'install', action: value })}>{actionLabels[value]}</button>)}
+        onClick={() => void run(value === 'installDolphin' ? 'dolphin' : 'sushi', { kind: 'install', action: value })}>{actionLabels[value]}</button>)}
       {busy && action === 'installDolphin' && <button type="button" onClick={() => void cancel()}>Cancel download</button>}
     </div>
     {busy && <p role="status">Checking optional setup…</p>}
@@ -134,9 +153,12 @@ export function PreviewInstall({ status, checking, busy, setBusy, recheck }: {
       {outcome?.kind === 'failed' && ' ' + describeFailure(outcome).reason}</p>}
     {!busy && verified && <p role="status">Viewer files verified for this account. Sign out and back in, then test Space in Files.</p>}
     {!busy && outcome?.kind === 'cancelled' && <p role="status">Setup cancelled. Previous diagnostics are unchanged.</p>}
-    {!busy && outcome?.kind === 'failed' && !reply?.storageUnavailable &&
-      <p role="alert">Optional setup failed. {describeFailure(outcome).reason} Recheck setup before retrying.</p>}
-    {!busy && showFeedback && <PackageFeedback addon={action === 'installDolphin' ? 'dolphin' : 'sushi'} busy={busy}
-      submit={result => void run({ kind: 'packageResult', token: outcome.token, result })} />}
+    {!busy && failed &&
+      <p role="alert">Optional setup failed. {describeFailure(failed).reason} Recheck setup before retrying.</p>}
+    {addons.map(addon => {
+      const token = handoffs[addon]
+      return token && <PackageFeedback key={token} addon={addon} busy={busy || checking}
+        submit={result => void run(addon, { kind: 'packageResult', token, result })} />
+    })}
   </section>
 }

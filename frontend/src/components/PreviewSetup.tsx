@@ -135,7 +135,7 @@ function SetupDialog({ version, onClose, fallbackFocus, diagnostics, refresh }: 
       {releaseError && <p role="alert">Could not open the browser. Use the matching release under github.com/rheiger/markWriter/releases.</p>}
       {probe === 'checking' && <p role="status">Checking this system…</p>}
       {probe === 'failed' && <p role="alert">Could not check this system. Try again or open the Linux preview topic in the User Guide.</p>}
-      <PreviewInstall status={status} checking={probe === 'checking'} busy={busy} setBusy={setBusy}
+      <PreviewInstall status={status} diagnostics={diagnostics} checking={probe === 'checking'} busy={busy} setBusy={setBusy}
         recheck={async () => { await Promise.all([check(), refresh()]) }} />
       <PreviewSetupInstructions status={status} version={version} />
     </div>

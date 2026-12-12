@@ -313,26 +313,43 @@ struct Handoff {
     token: Uuid,
 }
 
-static HANDOFF: Mutex<Option<Handoff>> = Mutex::new(None);
+// Each window can have a separate external prompt for each add-on. Only
+// a new dispatch in the same slot supersedes its previous one-use token.
+#[derive(Default)]
+struct Handoffs(Vec<Handoff>);
 
-fn take_handoff(slot: &mut Option<Handoff>, token: Uuid, window: &str) -> Result<Addon, String> {
-    let addon = slot
-        .as_ref()
-        .filter(|h| h.token == token && h.window == window)
-        .ok_or("Recheck this package handoff.")?
-        .addon;
-    *slot = None;
-    Ok(addon)
+impl Handoffs {
+    fn discard(&mut self, window: &str, addon: Addon) {
+        self.0.retain(|h| h.window != window || h.addon != addon);
+    }
+
+    fn remember(&mut self, window: &str, addon: Addon, token: Uuid) {
+        self.discard(window, addon);
+        self.0.push(Handoff {
+            window: window.into(),
+            addon,
+            token,
+        });
+    }
+
+    fn take(&mut self, window: &str, token: Uuid) -> Result<Addon, String> {
+        let index = self
+            .0
+            .iter()
+            .position(|h| h.window == window && h.token == token)
+            .ok_or("Recheck this package handoff.")?;
+        Ok(self.0.swap_remove(index).addon)
+    }
 }
+
+static HANDOFFS: Mutex<Handoffs> = Mutex::new(Handoffs(Vec::new()));
 
 pub(super) static ACTIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static DOWNLOAD: Mutex<Option<(String, oneshot::Sender<()>)>> = Mutex::new(None);
 
-pub(super) fn discard_handoff(addon: Addon) {
-    if let Ok(mut slot) = HANDOFF.lock() {
-        if slot.as_ref().is_some_and(|h| h.addon == addon) {
-            *slot = None;
-        }
+pub(super) fn discard_handoff(window: &str, addon: Addon) {
+    if let Ok(mut handoffs) = HANDOFFS.lock() {
+        handoffs.discard(window, addon);
     }
 }
 
@@ -490,29 +507,24 @@ pub(crate) async fn preview_setup_install(
     if !desktop_user() {
         return Err("Use the desktop account.".into());
     }
-    let handoff = || HANDOFF.lock().map_err(|_| "Package status unavailable.");
+    let handoffs = || HANDOFFS.lock().map_err(|_| "Package status unavailable.");
     let (addon, outcome) = match request {
         Request::Install { action } => {
             let outcome = install(&window, action)
                 .await
                 .unwrap_or_else(|diagnostic| Outcome::Failed { diagnostic });
-            let mut slot = handoff()?;
             if let Outcome::Handoff { token } = outcome {
-                *slot = Some(Handoff {
-                    window: window.label().into(),
-                    addon: action.addon(),
-                    token,
-                });
-            } else if !matches!(outcome, Outcome::Cancelled)
-                && slot.as_ref().is_some_and(|h| h.addon == action.addon())
-            {
-                *slot = None;
+                let windows = window.app_handle().webview_windows();
+                let mut pending = handoffs()?;
+                pending.0.retain(|h| windows.contains_key(&h.window));
+                pending.remember(window.label(), action.addon(), token);
+            } else if matches!(outcome, Outcome::Verified) {
+                discard_handoff(window.label(), action.addon());
             }
             (action.addon(), outcome)
         }
         Request::PackageResult { token, result } => {
-            let mut slot = handoff()?;
-            let addon = take_handoff(&mut slot, token, window.label())?;
+            let addon = handoffs()?.take(window.label(), token)?;
             (addon, result.outcome())
         }
     };

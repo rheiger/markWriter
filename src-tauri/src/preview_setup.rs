@@ -684,6 +684,7 @@ pub(crate) async fn preview_setup_diagnostics(app: tauri::AppHandle) -> Diagnost
 #[tauri::command]
 pub(crate) async fn preview_setup_confirm_test(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     addon: Addon,
     failure_id: uuid::Uuid,
 ) -> Result<(), String> {
@@ -700,7 +701,7 @@ pub(crate) async fn preview_setup_confirm_test(
             AttemptResult::VerifiedSuccess,
             Some(failure_id),
         )?;
-        installer::discard_handoff(addon);
+        installer::discard_handoff(window.label(), addon);
         Ok(())
     })
     .await

@@ -189,18 +189,12 @@ async fn download_cancellation_is_window_bound_and_stops_before_placement() {
 #[test]
 fn external_results_are_single_use_bound_to_window_and_cannot_supply_paths_or_urls() {
     let token = Uuid::new_v4();
-    let mut slot = Some(Handoff {
-        window: "requesting-window".into(),
-        addon: Addon::Sushi,
-        token,
-    });
-    assert!(take_handoff(&mut slot, Uuid::new_v4(), "requesting-window").is_err());
-    assert!(take_handoff(&mut slot, token, "unrelated-window").is_err());
-    assert_eq!(
-        take_handoff(&mut slot, token, "requesting-window"),
-        Ok(Addon::Sushi)
-    );
-    assert!(take_handoff(&mut slot, token, "requesting-window").is_err());
+    let mut pending = Handoffs::default();
+    pending.remember("requesting-window", Addon::Sushi, token);
+    assert!(pending.take("requesting-window", Uuid::new_v4()).is_err());
+    assert!(pending.take("unrelated-window", token).is_err());
+    assert_eq!(pending.take("requesting-window", token), Ok(Addon::Sushi));
+    assert!(pending.take("requesting-window", token).is_err());
     for input in [
         r#"{"kind":"install","action":"installDolphin","url":"https://example.invalid"}"#,
         r#"{"kind":"install","action":"enableSushi","path":"private"}"#,
@@ -240,4 +234,22 @@ fn original_manual_disable_removes_only_the_identical_bundled_viewer() {
     fs::write(&viewer, "user edit").unwrap();
     assert!(!disable());
     assert_eq!(fs::read(&viewer).unwrap(), b"user edit");
+}
+
+#[test]
+fn handoffs_survive_unrelated_actions_and_only_replace_the_same_window_and_addon() {
+    let mut pending = Handoffs::default();
+    let [old, other_app, other_window, new] = std::array::from_fn(|_| Uuid::new_v4());
+    pending.remember("first", Addon::Sushi, old);
+    pending.remember("first", Addon::Dolphin, other_app);
+    pending.remember("second", Addon::Sushi, other_window);
+    pending.remember("first", Addon::Sushi, new);
+    assert!(pending.take("first", old).is_err());
+    assert!(pending.take("second", new).is_err());
+    assert_eq!(pending.take("first", new), Ok(Addon::Sushi));
+    assert!(pending.take("first", new).is_err());
+    pending.discard("first", Addon::Sushi);
+    assert_eq!(pending.take("first", other_app), Ok(Addon::Dolphin));
+    assert_eq!(pending.take("second", other_window), Ok(Addon::Sushi));
+    assert!(pending.0.is_empty());
 }

@@ -354,3 +354,60 @@ it('removes stale handoff feedback once the system package is detected on rechec
   expect(screen.queryByText(/Installation is unconfirmed/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Record result locally' })).toBeNull()
 })
+
+it('clears a repaired Dolphin failure alert while preserving a separate Sushi warning', async () => {
+  const diagnostic = { step: 'locatePackage', reason: 'networkUnavailable', exitStatus: null } as const
+  install = async () => {
+    diagnostics = { ...noFailures, failures: {
+      sushi: failure, dolphin: { id: '00000000-0000-0000-0000-000000000002', diagnostic },
+    } }
+    return { outcome: { kind: 'failed', diagnostic }, storageUnavailable: false }
+  }
+  render(<PreviewSetup {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Download and open Dolphin package…' }))
+  expect(await screen.findByText(/Optional setup failed/)).toBeVisible()
+  status = { ...cleanStatus, dolphinPackage: 'installed', dolphinPreference: 'listed', actions: ['enableSushi'] }
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck setup' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm test passed for Dolphin thumbnails' }))
+  await waitFor(() => expect(screen.queryByText(/Optional setup failed/)).toBeNull())
+  expect(screen.queryByRole('heading', { name: 'Dolphin thumbnails setup failed' })).toBeNull()
+  expect(screen.getByRole('heading', { name: 'GNOME Files / Sushi setup failed' })).toBeVisible()
+})
+
+it('keeps separate feedback and selected values across cancellation, replacement and recording', async () => {
+  status = { ...cleanStatus, sushiPackage: 'missing', actions: ['installSushi', 'installDolphin'] }
+  const sushi = '00000000-0000-0000-0000-000000000011'
+  const dolphin = '00000000-0000-0000-0000-000000000012'
+  const replacement = '00000000-0000-0000-0000-000000000013'
+  const tokens = [sushi, null, dolphin, replacement]
+  install = async request => {
+    const token = request.kind === 'install' && tokens.shift()
+    return { outcome: token ? { kind: 'handoff', token } : { kind: 'cancelled' }, storageUnavailable: false }
+  }
+  render(<PreviewSetup {...props} />)
+  const openSushi = await screen.findByRole('button', { name: 'Open Sushi package handler…' })
+  const openDolphin = screen.getByRole('button', { name: 'Download and open Dolphin package…' })
+  fireEvent.click(openSushi)
+  const first = within(await screen.findByRole('group', { name: 'GNOME Files / Sushi package result' }))
+  const input = first.getByRole('combobox')
+  fireEvent.change(input, { target: { value: 'permissionDenied' } })
+  fireEvent.click(openDolphin)
+  expect(await screen.findByText(/Setup cancelled/)).toBeVisible()
+  expect(input).toHaveValue('permissionDenied')
+  fireEvent.click(openDolphin)
+  const second = within(await screen.findByRole('group', { name: 'Dolphin thumbnails package result' }))
+  expect(input).toHaveValue('permissionDenied')
+  fireEvent.change(second.getByRole('combobox'), { target: { value: 'packageManagerBusy' } })
+  fireEvent.click(openSushi)
+  await waitFor(() => expect(input).not.toBeInTheDocument())
+  const replaced = within(screen.getByRole('group', { name: 'GNOME Files / Sushi package result' }))
+  expect(replaced.getByRole('combobox')).toHaveValue('')
+  expect(second.getByRole('combobox')).toHaveValue('packageManagerBusy')
+  fireEvent.click(second.getByRole('button', { name: 'Record result locally' }))
+  expect(invoke).toHaveBeenCalledWith('preview_setup_install', { request: { kind: 'packageResult', token: dolphin, result: 'packageManagerBusy' } })
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Dolphin thumbnails package result' })).toBeNull())
+  fireEvent.change(replaced.getByRole('combobox'), { target: { value: 'cancelled' } })
+  fireEvent.click(replaced.getByRole('button', { name: 'Record result locally' }))
+  expect(invoke).toHaveBeenCalledWith('preview_setup_install', { request: { kind: 'packageResult', token: replacement, result: 'cancelled' } })
+  await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+})
