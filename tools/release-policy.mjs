@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict'
 
-// The maintainer authorized this stable release after installed qualification.
-export const releasePolicy = Object.freeze({ version: '2.35.10', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.35.md' })
+// Draft staging only. Tagging and stable publication require separate installed reviews.
+export const releasePolicy = Object.freeze({ version: '2.36.3', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.36.md' })
 
 export const rollbackBaseline = Object.freeze({
-  version: '2.34.0',
-  source: 'e916c0ddd9c1b24c20e44703896f5605dbdb337b',
+  version: '2.35.10',
+  source: '23e514a9b6b6a08f602341772cdf0f515744b77f',
   packages: {
     'macos-arm64': {
-      packageSha256: '0a18ac3e72001f3d8ce12b20cf39a4c4bea882be7813c75f95cf1058aae7a4ea',
-      executableSha256: '8c6d6fb6791c48ac8b4159170a6bd6dd71cb86c141356e1fce5138b57dacb97e',
+      packageSha256: 'd9bcf5488e2a30313ef753c9d6d772cf5792ecb787be85c46739af1eefd143cb',
+      executableSha256: 'b29b5256d99cd7b48d021c46f6fa9ad0175de0200d52ea6cdf75186c85b406f7',
     },
     'windows-x64': {
-      packageSha256: 'f0014516b1f05975d19b5f801290d5019545bd0dded7ca76bf06fe631c6325a9',
-      executableSha256: '2383b2b5ffaf20585f1a12ea1168b56ed808d1069463d935053d4986dc0a7ced',
+      packageSha256: '3be841b31f69fe7b58c6c043a1c36b31634c3908b6becf2e74ca89d67cfbf82c',
+      executableSha256: '0aa91ae59b3f51294d0060b78fbf715ca78b3d92d749ad958ccfb358bab0b9c8',
     },
     'ubuntu-26.04-x64': {
-      packageSha256: 'c2aa334e6cdfc0b87ea6c7a0dad1200b9c0166e0a8cf5b8e70488e13889a3df1',
-      executableSha256: '67952d251ab40cc48d5944416e8b0f63a9ba85f22c80157503b261820aa0f867',
+      packageSha256: 'c2feeca391fb9dad296010bd8b3fefaceb6b30d593bbb1c27aa38f90612c4ae8',
+      executableSha256: '2a915eddd5598928045a4db2e8732c1ce6b052a0edf2d69013f1bcd6cf1443bb',
     },
   },
 })
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[2345]\./.test(version)
+  return /^2\.3[23456]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {
