@@ -65,6 +65,9 @@ export function UpdateDialog({ check, initialUpdate, onAvailable, onChoice, open
           : 'This release has no matching installer for this platform.'}</p>}
       </>}
       {state.kind === 'networkUnavailable' && <p>Could not reach the release service. Check your connection and try again.</p>}
+      {state.kind === 'rateLimited' && <p>Could not check for updates. GitHub is limiting requests. Try again later.</p>}
+      {state.kind === 'incomplete' && <p>Could not check for updates. The release list was incomplete. Try again later.</p>}
+      {state.kind === 'serviceUnavailable' && <p>Could not check for updates. The release service is unavailable. Try again later.</p>}
       {state.kind === 'unsupported' && <p>Updates are unavailable: {state.reason}</p>}
       {state.kind === 'error' && <p>Could not check for updates. Try again later.</p>}
     </div>
