@@ -87,6 +87,7 @@ it('finds the native sample download instructions in the offline guide', () => {
 
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search help' }), { target: { value: 'download sample files' } })
   expect(screen.getByRole('heading', { name: 'Getting started' })).toBeVisible()
+  expect(screen.getByText('1 topic found')).toBeVisible()
   expect(screen.getByText(/Help → Download Sample Files…/)).toBeVisible()
   expect(screen.getByText(/the MarkWriter Samples subfolder in your Downloads folder/)).toBeVisible()
   expect(screen.getByText(/extract the ZIP to a writable folder/i)).toBeVisible()
