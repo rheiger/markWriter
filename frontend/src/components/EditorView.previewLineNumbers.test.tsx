@@ -90,6 +90,91 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function nativeSelectAll(target: Element = document.body) {
+  const event = new Event('selectstart', { bubbles: true, cancelable: true })
+  fireEvent(target, event)
+  return event.defaultPrevented
+}
+
+function copySelection(target: Element) {
+  const event = new Event('copy', { bubbles: true, cancelable: true })
+  const setData = vi.fn()
+  Object.defineProperty(event, 'clipboardData', { value: { setData } })
+  fireEvent(target, event)
+  return { prevented: event.defaultPrevented, writes: setData.mock.calls }
+}
+
+it.each([true, false])('bounds native Select All and escaped copies to standalone Preview with gutters %s', async lineNumbers => {
+  mockGeometry()
+  const source = '# Title\n\nA **rendered** paragraph.'
+  open('fixture', source)
+  const ref = createRef<EditorViewRef>()
+  const view = render(<><span>Other tab</span><EditorView ref={ref} lineNumbers={lineNumbers} /><span>Private path</span></>)
+  act(() => ref.current!.setMode('preview'))
+  const preview = await view.findByRole('region', { name: 'Read-only Markdown preview' })
+  await waitFor(() => expect(preview.querySelector('strong')).toHaveTextContent('rendered'))
+  expect(preview).toHaveFocus()
+  expect(nativeSelectAll()).toBe(true)
+  const selection = document.getSelection()!
+  expect(selection.toString()).toBe(preview.textContent)
+  expect(selection.toString()).toMatch(/^Title\n+A rendered paragraph\.\s*$/)
+  expect(ref.current!.getSelection()).toBe(preview.textContent)
+  expect(copySelection(preview)).toEqual({ prevented: false, writes: [] })
+
+  const word = preview.querySelector('strong [data-mw-text]')!.firstChild!
+  selection.setBaseAndExtent(word, 6, word, 1)
+  expect(nativeSelectAll(word.parentElement!)).toBe(false)
+  expect(copySelection(preview)).toEqual({ prevented: false, writes: [] })
+  expect(selection.toString()).toBe('ender')
+  expect(selection.anchorOffset).toBe(6)
+
+  // Even a native range already spanning the page may not copy app chrome.
+  selection.selectAllChildren(document.body)
+  expect(copySelection(document.body)).toEqual({ prevented: true, writes: [['text/plain', preview.textContent]] })
+  selection.setBaseAndExtent(word, 1, view.getByText('Private path').firstChild!, 3)
+  const clipped = copySelection(document.body)
+  expect(clipped.writes).toEqual([['text/plain', preview.textContent!.slice(preview.textContent!.indexOf('rendered') + 1)]])
+  expect(selection.anchorNode).toBe(word)
+  expect(selection.anchorOffset).toBe(1)
+  expect(selection.focusNode).toBe(preview)
+  selection.setBaseAndExtent(word, 6, view.getByText('Other tab').firstChild!, 0)
+  expect(copySelection(document.body).writes).toEqual([['text/plain', 'Title\nA render']])
+  expect(selection.anchorNode).toBe(word)
+  expect(selection.anchorOffset).toBe(6)
+  expect(selection.focusNode).toBe(preview)
+  expect(selection.focusOffset).toBe(0)
+  expect(documentState().currentDocument).toMatchObject({ id: 'fixture', content: source, revision: 1, isDirty: false })
+})
+
+it('leaves form controls, dialogs, inactive tabs and Split selection under their normal owners', async () => {
+  open('other', 'Other')
+  open('first', 'First')
+  const ref = createRef<EditorViewRef>()
+  const view = render(<><input aria-label="Search" /><EditorView ref={ref} lineNumbers={false} /></>)
+  act(() => ref.current!.setMode('preview'))
+  const preview = await view.findByRole('region', { name: 'Read-only Markdown preview' })
+  await waitFor(() => expect(preview).toHaveTextContent('First'))
+  const input = view.getByRole('textbox', { name: 'Search' })
+  input.focus()
+  expect(nativeSelectAll()).toBe(false)
+  expect(copySelection(input)).toEqual({ prevented: false, writes: [] })
+  preview.focus()
+  const dialog = document.createElement('dialog')
+  dialog.open = true
+  view.container.append(dialog)
+  expect(nativeSelectAll()).toBe(false)
+  dialog.remove()
+  act(() => documentState().activateDocument('other'))
+  preview.focus()
+  expect(nativeSelectAll()).toBe(false)
+  act(() => documentState().activateDocument('first'))
+  act(() => ref.current!.setMode('markdown'))
+  await waitFor(() => expect(ref.current!.getEditorView()).toBeTruthy())
+  preview.focus()
+  expect(nativeSelectAll()).toBe(false)
+  expect(copySelection(preview)).toEqual({ prevented: false, writes: [] })
+})
+
 it.each([
   ['LF with final newline', '\n', true],
   ['LF without final newline', '\n', false],

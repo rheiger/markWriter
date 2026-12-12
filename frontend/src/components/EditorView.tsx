@@ -1141,6 +1141,54 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   }, [isDark, config.syntaxHighlighting, config.detectUnlabeledCodeFences, config.syncPreview, active, documentId, reloadCount, showPreview, viewMode])
 
   useLayoutEffect(() => {
+    const root = previewRef.current
+    if (!active || !standalonePreview || !root) return
+    const owner = root.ownerDocument
+    const ownsSelection = () => {
+      const state = useAppStore.getState()
+      return owner.activeElement === root && liveViewMode.current === 'preview' &&
+        state.currentDocument?.id === documentId && !state.windowBusy && !owner.querySelector('dialog[open]')
+    }
+    // WebKit's native Select All targets the body, even with Preview focused.
+    // A menu command need not dispatch a keydown. Leave local drags alone.
+    const selectAll = (event: Event) => {
+      if (event.target !== owner.body || event.defaultPrevented || !ownsSelection()) return
+      event.preventDefault()
+      owner.getSelection()?.selectAllChildren(root)
+    }
+    // Preserve native copy for ordinary ranges. If a range crosses into app
+    // chrome, copy only its intersection with the rendered document.
+    const copy = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || !ownsSelection()) return
+      const selection = owner.getSelection()
+      if (!selection || selection.isCollapsed) return
+      if (selection.rangeCount === 1 && root.contains(selection.anchorNode) && root.contains(selection.focusNode)) return
+      event.preventDefault()
+      if (selection.rangeCount !== 1) return
+      const range = selection.getRangeAt(0)
+      if (!range.intersectsNode(root)) return
+      const forward = selection.anchorNode === range.startContainer && selection.anchorOffset === range.startOffset
+      const start = root.contains(range.startContainer)
+        ? [range.startContainer, range.startOffset] as const : [root, 0] as const
+      const end = root.contains(range.endContainer)
+        ? [range.endContainer, range.endOffset] as const : [root, root.childNodes.length] as const
+      // Selection serializes rendered block breaks. Range.toString() can join
+      // a heading directly to the next paragraph.
+      if (forward) selection.setBaseAndExtent(...start, ...end)
+      else selection.setBaseAndExtent(...end, ...start)
+      if (root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
+        event.clipboardData?.setData('text/plain', selection.toString())
+      }
+    }
+    owner.addEventListener('selectstart', selectAll)
+    owner.addEventListener('copy', copy)
+    return () => {
+      owner.removeEventListener('selectstart', selectAll)
+      owner.removeEventListener('copy', copy)
+    }
+  }, [active, standalonePreview, documentId])
+
+  useLayoutEffect(() => {
     const root = previewRef.current, scroller = previewScrollRef.current, overlay = previewGutterRef.current
     if (!previewLineNumbers || !root || !scroller || !overlay) return
     const gutter = observePreviewLineNumbers(root, scroller, overlay, () => {
