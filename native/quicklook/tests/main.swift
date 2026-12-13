@@ -235,10 +235,54 @@ check(longPage.contains("<pre><!---->&#13;\n" + edgeRun + cluster + "<wbr>&lt;wb
       longPage.contains("e\u{301}<wbr>b\n") && longPage.contains("&#13;\nlast\n\n</pre>"),
       "soft breaks preserve whole graphemes, escaped markup and original line endings")
 for sample in [String(repeating: "x", count: 65_536), String(repeating: "🧪", count: 32_768),
-               String(repeating: "word\tword word\r\n", count: 6000),
-               "@interface Marker\n" + String(repeating: "x", count: 70_000)] {
+               String(repeating: "word\tword word\r\n", count: 6000)] {
     check(!PreviewRenderer.render(data: Data(sample.utf8), extension: "m").contains("<wbr>"),
-          "short, whitespace-bounded and highlighted source keep the existing markup")
+          "short and whitespace-bounded source keep the existing markup")
+}
+let longRun = String(repeating: "x", count: 70_000) + "FINAL"
+let declaration = "@interface Marker : NSObject\n- (void)show;\n@end\n" +
+    "@implementation Marker\n- (void)show { NSLog(@\"Café\"); }\n@end\n"
+for (suffix, language) in [("m", "objectivec"), ("mm", "objectivecpp"), ("c", "c"), ("swift", "swift"), ("css", "css")] {
+    let source = declaration + longRun
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+    check(page.contains("<pre data-language=\"\(language)\">") &&
+          page.components(separatedBy: "<wbr>").count - 1 == 17 &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun + "</pre>"),
+          "recognized \(suffix) has a complete, wrappable HTML fallback even below the color limit")
+}
+for count in [65_535, 65_536, 65_537] {
+    let source = declaration + String(repeating: "x", count: count - declaration.utf16.count)
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: "m")
+    check(page.contains("<wbr>") == (count > 65_536), "soft breaks use total UTF-16 length at \(count)")
+}
+for (suffix, source, marker) in [
+    ("json", "{\"a\":\"\(longRun)\"}", "&quot;a&quot; : &quot;"),
+    ("jsonl", "\"\(longRun)\"\ntrue", "Line 2</p>"),
+    ("ndjson", longRun, "Line 1: invalid JSON"),
+    ("xml", "<a>\(longRun)</a>", "Formatted XML"),
+    ("xml", "<a b=\"\(longRun)\"/>", "Literal text"),
+    ("yaml", "key: \(longRun)", "Formatted YAML"),
+    ("yml", "key: \"\(longRun)\"", "Literal text")
+] {
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+    check(page.contains(marker) && page.contains("<wbr>") &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun),
+          "\(suffix) preserves the long value in \(marker)")
+}
+let pairedLines = String(repeating: "a", count: 40_000) + "\n" + String(repeating: "b", count: 40_000)
+for (markdown, numbered, expected) in [
+    ("~~~c\n" + pairedLines + "\n~~~", false, pairedLines),
+    ("~~~c\n" + longRun + "\n~~~", true, longRun),
+    ("    " + longRun, false, longRun),
+    (longRun + String(repeating: "\n", count: 4096) + longRun, true, longRun)
+] {
+    let page = PreviewRenderer.render(data: Data(markdown.utf8), extension: "md", lineNumbers: numbered)
+    let unwrapped = page.replacingOccurrences(of: "<wbr>", with: "")
+    check(page.contains("<wbr>") && unwrapped.contains(expected), "Markdown fallback preserves long code runs")
+    if markdown.hasPrefix(longRun) {
+        check(page.components(separatedBy: "<wbr>").count - 1 == 34 && page.contains("data-ql-line=\"4096\"") &&
+              !page.contains("data-ql-line=\"4097\""), "wraps before and after the source gutter cap")
+    }
 }
 print("Objective-C and Objective-C++ source tests passed")
 

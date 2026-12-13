@@ -28,7 +28,7 @@ enum PreviewRenderer {
 
     private static func literal(_ text: String, notice: String, language: String? = nil) -> String {
         let attribute = language.map { " data-language=\"\(escape($0))\"" } ?? ""
-        let content = language == nil ? literalContent(text) : sourceContent(text)
+        let content = sourceContent(text)
         return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(content)</pre>")
     }
 
@@ -81,7 +81,7 @@ enum PreviewRenderer {
             return literal(text, notice: reason + " Showing literal text.")
         case "json":
             guard let result = JSONFormatter.format(text) else { return literal(text, notice: "Invalid JSON or formatting limit exceeded; showing Literal text.") }
-            return page("<pre data-language=\"json\">\(escape(result))</pre>")
+            return page("<pre data-language=\"json\">\(sourceContent(result))</pre>")
         case "jsonb": return jsonSource(text)
         case "jsonl", "ndjson":
             let lines = normalizedLines(text)
@@ -94,10 +94,10 @@ enum PreviewRenderer {
                 let record: String
                 if let value = JSONFormatter.format(line, outputLimit: 2_097_152 - total) {
                     result = "Line \(index + 1)\n\(value)"
-                    record = "<p>Line \(index + 1)</p><pre data-language=\"json\">\(escape(value))</pre>"
+                    record = "<p>Line \(index + 1)</p><pre data-language=\"json\">\(sourceContent(value))</pre>"
                 } else {
                     result = "Line \(index + 1): invalid JSON or formatting limit exceeded\n\(line)"
-                    record = "<p>Line \(index + 1): invalid JSON or formatting limit exceeded</p><pre>\(escape(line))</pre>"
+                    record = "<p>Line \(index + 1): invalid JSON or formatting limit exceeded</p><pre>\(sourceContent(line))</pre>"
                 }
                 total += result.utf8.count + 2
                 guard total <= 2_097_152 else { return literal(text, notice: "JSON Lines exceeds output limit; showing Literal text.") }
@@ -106,14 +106,14 @@ enum PreviewRenderer {
             return page("<p class=\"notice\">JSON Lines</p>\(formatted.joined(separator: "\n"))")
         case "xml":
             if let formatted = SimpleXMLFormatter.format(text) {
-                return page("<p class=\"notice\">Formatted XML (element-only subset)</p><pre data-language=\"xml\">\(escape(formatted))</pre>")
+                return page("<p class=\"notice\">Formatted XML (element-only subset)</p><pre data-language=\"xml\">\(sourceContent(formatted))</pre>")
             }
             return literal(text, notice: "Literal text; XML is invalid or outside the supported element-only subset.", language: "xml")
         case "plist":
             return literal(text, notice: "Unrecognized XML property list; showing literal text.")
         case "yaml", "yml":
             if let formatted = formatSimpleYAML(text) {
-                return page("<p class=\"notice\">Formatted YAML (block mapping/list subset; syntax not validated)</p><pre data-language=\"yaml\">\(escape(formatted))</pre>")
+                return page("<p class=\"notice\">Formatted YAML (block mapping/list subset; syntax not validated)</p><pre data-language=\"yaml\">\(sourceContent(formatted))</pre>")
             }
             return literal(text, notice: "Literal text; quotes, block scalars, anchors, aliases, flow collections and other YAML constructs are not formatted.", language: "yaml")
         // Headers are ambiguous; treat .h as C without inferring its contents.
@@ -180,19 +180,20 @@ enum PreviewRenderer {
         ["md", "markdown", "mdown", "mkd"].contains(ext.lowercased())
     }
 
-    private static func sourceContent(_ text: String) -> String {
+    private static func escapedSource(_ text: String) -> String {
         let preserved = escape(text).replacingOccurrences(of: "\r", with: "&#13;")
         // An HTML parser otherwise drops the first newline immediately after <pre>.
         let firstLine = text.utf8.first.map { $0 == 10 || $0 == 13 } == true ? "<!---->" : ""
         return firstLine + preserved
     }
 
-    // WebKit can overprint an unbroken word across its HTML text
+    // All standalone source can reach the PDF path, even with a language
+    // marker. WebKit can overprint an unbroken word across its HTML text
     // nodes at 65,536 UTF-16 units. Add soft wrap opportunities without inserting
     // source characters. Split before escaping, and only between graphemes.
-    private static func literalContent(_ text: String) -> String {
+    private static func sourceContent(_ text: String, inLongBlock: Bool = false) -> String {
         let interval = 4096
-        guard text.utf16.count > 65_536 else { return sourceContent(text) }
+        guard text.utf8.count > interval, inLongBlock || text.utf16.count > 65_536 else { return escapedSource(text) }
         var start = text.startIndex
         var runBytes = 0
         var result = ""
@@ -203,13 +204,13 @@ enum PreviewRenderer {
                 continue
             }
             if runBytes >= interval {
-                result += sourceContent(String(text[start..<index])) + "<wbr>"
+                result += escapedSource(String(text[start..<index])) + "<wbr>"
                 start = index
                 runBytes = 0
             }
             runBytes += character.utf8.count
         }
-        return result + sourceContent(String(text[start...]))
+        return result + escapedSource(String(text[start...]))
     }
 
     private static func source(_ text: String, language: String) -> String {
@@ -319,8 +320,8 @@ enum PreviewRenderer {
 
     private static func numberedSource(_ text: String, notice: String) -> String {
         let lines = normalizedLines(text)
-        let numbered = lines.prefix(4096).enumerated().map { marker($0.offset + 1) + escape($0.element) }
-        let extra = lines.count > 4096 ? "\n" + escape(lines.dropFirst(4096).joined(separator: "\n")) : ""
+        let numbered = lines.prefix(4096).enumerated().map { marker($0.offset + 1) + sourceContent($0.element) }
+        let extra = lines.count > 4096 ? "\n" + sourceContent(lines.dropFirst(4096).joined(separator: "\n")) : ""
         return page("<p class=\"notice\">\(escape(notice))</p><pre>\(numbered.joined(separator: "\n"))\(extra)</pre>", numberedLines: lines.count)
     }
 
@@ -330,6 +331,9 @@ enum PreviewRenderer {
             return numberedSource(text, notice: "Large Markdown preview. Showing source with line numbers for the first 4,096 lines.")
         }
         func label(_ line: Int, kind: String = "source") -> String { lineNumbers ? marker(line, kind: kind) : "" }
+        // Consecutive unnumbered rows may share a single WebKit text node.
+        let longDocument = !lineNumbers && text.utf16.count > 65_536
+        func row(_ text: String) -> String { sourceContent(text, inLongBlock: longDocument) }
         var codeStart = 0
         var body = "<p class=\"notice\">Basic Markdown preview. Tables, inline formatting and diagrams appear as source.</p>"
         var code: [String] = []
@@ -339,7 +343,7 @@ enum PreviewRenderer {
         var fenceInfo = ""
         func codeBlock(terminalNewline: Bool = false) -> String {
             let attribute = fenceInfo.isEmpty ? "" : " data-language=\"\(escape(fenceInfo))\""
-            let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + escape($0.element) }
+            let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + row($0.element) }
             let end = terminalNewline && !rows.isEmpty ? "\n" : ""
             return "<pre><code\(attribute)>\(rows.joined(separator: "\n"))\(end)</code></pre>"
         }
@@ -365,7 +369,7 @@ enum PreviewRenderer {
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 if hashes > 0 && hashes <= 6 && line.dropFirst(hashes).first == " " {
                     flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(escape(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
-                } else { paragraph.append(label(index + 1) + escape(line)) }
+                } else { paragraph.append(label(index + 1) + row(line)) }
             }
         }
         if fence != nil {

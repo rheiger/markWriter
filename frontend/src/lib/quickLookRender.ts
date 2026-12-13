@@ -159,6 +159,58 @@ async function rasterize(svg: string): Promise<string> {
   } finally { URL.revokeObjectURL(url) }
 }
 
+// Swift inserts empty <wbr> elements between graphemes in long source.
+// Keep their UTF-16 offsets through tokenization of the complete, unbroken
+// source. Never splice into serialized entities, tags or token class names.
+function sourceBreaks(target: Element): number[] {
+  const breaks: number[] = []
+  let offset = 0
+  for (let child = target.firstChild; child; child = child.nextSibling) {
+    if (child instanceof Text) offset += child.length
+    else if (child instanceof Element && child.localName === 'wbr') breaks.push(offset)
+  }
+  return breaks
+}
+
+function insertSourceBreaks(target: Element, breaks: number[]) {
+  const doc = target.ownerDocument
+  const walk = doc.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+  let offset = 0, next = 0
+  while (next < breaks.length) {
+    const node = walk.nextNode() as Text | null
+    if (!node) break
+    const end = offset + node.length
+    let start = 0
+    while (next < breaks.length && breaks[next] <= end) {
+      const split = breaks[next++] - offset
+      node.before(node.data.slice(start, split), doc.createElement('wbr'))
+      start = split
+    }
+    if (start) node.deleteData(0, start)
+    offset = end
+  }
+}
+
+// Markdown replaces the native fallback, so its code blocks have no Swift
+// offsets. Only inspect long words, advancing to the end of a whole grapheme.
+function wrapMarkdownCode(code: Element) {
+  const source = code.textContent ?? ''
+  if (source.length <= 65_536) return
+  const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(source)
+  const breaks: number[] = []
+  for (const run of source.matchAll(/[^ \t\r\n]+/g)) {
+    const end = run.index + run[0].length
+    let start = run.index
+    while (start + 4096 < end) {
+      const glyph = segments.containing(start + 4095)
+      if (!glyph) break
+      start = glyph.index + glyph.segment.length
+      if (start < end) breaks.push(start)
+    }
+  }
+  if (breaks.length) insertSourceBreaks(code, breaks)
+}
+
 export async function quickLookRender(html: string, markdown?: string | null): Promise<string> {
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   if (typeof markdown === 'string') {
@@ -166,6 +218,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
     const numbered = parsed.body.hasAttribute('data-ql-numbered')
     fragment.innerHTML = renderQuickLookMarkdown(markdown, numbered)
     parsed.body.replaceChildren(fragment.content)
+    for (const code of parsed.querySelectorAll('pre > code')) wrapMarkdownCode(code)
     if (numbered) anchorFinderSoftBreaks(parsed)
     if (numbered && markdown.split(/\r\n?|\n/, FINDER_NUMBERED_LINES + 1).length > FINDER_NUMBERED_LINES) {
       const notice = parsed.createElement('p')
@@ -308,9 +361,11 @@ export async function quickLookRender(html: string, markdown?: string | null): P
           highlighted = highlighted.replace(/\r/g, '&#13;')
           if (target === pre && /^[\r\n]/.test(source)) highlighted = '<!---->' + highlighted
         }
-        const addedBytes = encoder.encode(highlighted).length - encoder.encode(target.innerHTML).length
+        const breaks = sourceBreaks(target)
+        const addedBytes = encoder.encode(highlighted).length + breaks.length * '<wbr>'.length - encoder.encode(target.innerHTML).length
         if (outputBytes + addedBytes <= contentLimit) {
           target.innerHTML = highlighted
+          if (breaks.length) insertSourceBreaks(target, breaks)
           outputBytes += addedBytes
         } else if (language === 'sql') noticeFallback()
         else if (standalone && language === 'css') noticeCSSFallback('CSS preview output limit exceeded.')
