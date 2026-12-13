@@ -15,9 +15,9 @@ jobs:
       matrix:
         scenario: [dolphin-offline, sushi-no-handler]
     env:
-      SOURCE: 'ab2773c144b8a0760e177135ec8e58e22c081f04'
-      PRODUCER: '49035993871'
-      PIN: '3a89bc0a0b49df986dcb3fa4b135caaaadc36686fc3140b5ce6c78e02aec8928'
+      SOURCE: '9af4e460d663f89a2534c409f48f799116d62c53'
+      PRODUCER: '49046584823'
+      PIN: 'c9f8ef54ed619b3fdcd7f3492944d95355245c4d86353d92f03b01afa3d81508'
       LANE: ${{ matrix.scenario }}
       KIT: .github/qualification/s8236
       DEB: packages/MarkWriter-2.36.12-ubuntu-26.04-x64.deb
