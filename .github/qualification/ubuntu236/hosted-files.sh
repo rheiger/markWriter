@@ -49,8 +49,8 @@ for script in chooser.py hosted-tools.py verify-chooser.py; do
   printf '%s  %s\n' "$sha" "$path" | sha256sum --check
   install -m 644 "$path" "$kit/$script"
 done
-for script in files-lifecycle.py incumbent_seed.py x11-session.sh; do install -m 644 "$here/$script" "$kit/$script"; done
-# Keep the source chooser pinned and apply the reviewed title/preseed overlay to the isolated copy.
+for script in files-lifecycle.py incumbent_seed.py visible_body.py x11-session.sh; do install -m 644 "$here/$script" "$kit/$script"; done
+# Keep the source chooser pinned and apply the reviewed title/preseed/body overlay to the isolated copy.
 python3 -B - "$kit/chooser.py" <<'PY_TITLE'
 from pathlib import Path
 import sys
@@ -60,10 +60,19 @@ src = p.read_text()
 for old, new in [
     ('r".*Open (?:File|Items).*"', 'r"Open (?:File|Items)"'),
     ('xwin+width//2-180,ywin+12,360,57', 'xwin+width//2-80,ywin+27,160,38'),
-    ('import pyatspi', 'import pyatspi\nfrom incumbent_seed import displace_text_default'),
+    ('import pyatspi',
+     'import pyatspi\nfrom incumbent_seed import displace_text_default\nfrom visible_body import body_ocr'),
     ('    incumbent=chooser(window,a[0],"initial-incumbent","Text Editor",True)',
      '    displace_text_default(sys.modules[__name__], window, *a[:3], "initial-incumbent-preseed", initial)\n'
      '    incumbent=chooser(window,a[0],"initial-incumbent","Text Editor",True)'),
+    ('''        with Image.open(probe) as image:
+            image.crop((x,y,x+w,y+h)).resize((2*w,2*h)).save(crop)
+        text=ocr(crop)
+        return text if sentinel.lower() in re.sub(r"[^A-Za-z0-9]","",text).lower() else None''',
+     '''        variants=evidence/f"{label}-ocr-variants.json"
+        text=body_ocr(run,probe,crop,(x,y,w,h),sentinel,variants)
+        assert run("xdotool","getactivewindow")==window
+        return text'''),
 ]:
     if src.count(old) != 1:
         raise SystemExit("Unexpected Files chooser title observer")
