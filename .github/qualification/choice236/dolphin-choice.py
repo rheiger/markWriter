@@ -95,6 +95,9 @@ def label_point(tsv, popup, pattern, scale=3):
     matches = []
     for items in groups.values():
         row = ' '.join(word['text'].strip() for word in items).casefold()
+        # Tesseract can split a terminal ellipsis into several TSV words.
+        row = re.sub(r' *\. *\. *\.$', '...', row)
+        row = re.sub(r' +…$', '…', row)
         if not re.fullmatch(pattern,row):
             continue
         # The first label words are sufficient for the gesture. Avoid centering on a remote arrow/shortcut.
