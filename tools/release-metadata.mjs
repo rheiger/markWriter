@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
+import { assertGutterRows } from './editor-gutter-geometry.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
 import { releasePolicy, rollbackBaseline, draftReleaseArgs, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
@@ -212,6 +213,9 @@ async function collectEditorLineNumbersReceipt(source, executableSha256, package
    !observations.previewResumesAfterDiagram.source.includes(String(line)) &&
    !observations.previewResumesAfterDiagram.fallback.includes(String(line))))
   assert.ok(['30', '31'].every(line => observations.previewReadableFallback.fallback.includes(line)))
+  assertGutterRows('fallback', observations.previewReadableFallback.rows)
+  const longCode = await json('package-acceptance-results/long-code-evidence.json')
+  assertGutterRows('python', longCode.gutterRows)
   assert.ok(observations.crlfPreviewWithoutFinalNewline.source.includes('19'))
   assert.deepEqual(observations.unchangedFiles, {
    lfSha256: fixtureSha256, crlfSha256, lfSavedSha256: fixtureSha256, crlfSavedSha256: crlfSha256,

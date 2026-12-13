@@ -1,6 +1,6 @@
 # MarkWriter PI 2.36 line-number acceptance
 
-This covers [#283](https://github.com/rheiger/markWriter/issues/283) against the 2.36.13 package. Capture results against the exact candidate commit and installed artifacts.
+This covers [#283](https://github.com/rheiger/markWriter/issues/283) against the 2.36.14 package. Capture results against the exact candidate commit and installed artifacts.
 
 | Slice | Earlier installed evidence | Automated check for S10 | Installed readback |
 | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ Identify the installed package, app and Quick Look executable by source commit, 
 2. Open each short boundary file in Source. Go to EOF and press Return. Capture 9→10 and 99→100 at the end of each file and compare the right edge and width with the unchanged top of the document. Undo and Redo. Save As at each history checkpoint. Compare original bytes after Undo and original bytes plus one CRLF after Redo. Check standalone Preview and WYSIWYG reserve the wider gutter after Redo.
 3. With each LF/CRLF × terminal-newline variant, capture Source, Split, WYSIWYG and Preview. In WYSIWYG and Preview check nested lines 6 and 7, code numbers 1 and 2, a blank continuation for the long code row, the Mermaid gap at 14–17 and the heading at 19. Exercise Light and Dark with readable source and distinct snippet colors. Select and copy across a line break with numbers toggled on and off. In WYSIWYG insert one character, Undo and Redo, and verify caret, selection and exact saved bytes. In Preview confirm keyboard input leaves the document unchanged and selection/copy contains only authored visible text.
 4. In the current window toggle View → Line Numbers. Traverse tabs and views and confirm the override persists. Set the default off in Settings and cancel. Reopen Settings to confirm it stayed on. Apply off, open a second window and verify the new window follows the saved default. Quit and relaunch the same profile to confirm the override clears and the setting remains off. Open a legacy-profile copy with a version 1 settings record lacking the line-number key and confirm it defaults on.
+5. Check [#350](https://github.com/rheiger/markWriter/issues/350) on each installed editor. In standalone Preview, scroll to the malformed Mermaid block. Confirm 30 sits beside `flowchart LR` and 31 beside the indented `Draft --> [`. In WYSIWYG, open the long Python fixture and confirm snippet 1 beside `def long_python_probe():` and 2 beside `score = 0.0`. Check the captures for overlap and clipped numbers. The installed Ubuntu and Windows checks also record the positions of both pairs in `editor-line-numbers.json` and `long-code-evidence.json`.
 
 ## Finder with the editor closed
 

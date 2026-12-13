@@ -141,16 +141,21 @@ function collectMarkers(root: HTMLElement, map: PreviewMap): Marker[] {
   return Array.from(markers).sort(([a], [b]) => a - b).map(([, marker]) => marker)
 }
 
-function glyphRect(range: Range, { node, offset }: TextPoint): DOMRect | undefined {
+export function glyphRect(range: Range, { node, offset }: TextPoint): DOMRect | undefined {
   // A mapped offset may be the second UTF-16 unit of a surrogate pair.
   const unit = node.data.charCodeAt(offset), previous = node.data.charCodeAt(offset - 1)
   if (unit >= 0xdc00 && unit <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) offset--
   range.setStart(node, offset)
   range.setEnd(node, offset + ((node.data.codePointAt(offset) ?? 0) > 0xffff ? 2 : 1))
-  const rect = Array.from(range.getClientRects()).find(box => box.height > 0)
+  // WebKitGTK may return a zero-width box at the end of the previous
+  // line before the actual glyph. Keep indentation on its first visual row.
+  const boxes = Array.from(range.getClientRects())
+  const rect = boxes.find(box => box.width > 0 && box.height > 0)
   if (rect) return rect
+  // A blank line has no ink. Prefer its start caret over the break's boxes.
   range.collapse(true)
   return Array.from(range.getClientRects()).find(box => box.height > 0)
+    ?? boxes.reverse().find(box => box.height > 0)
 }
 
 export function observePreviewLineNumbers(
