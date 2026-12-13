@@ -96,16 +96,6 @@ jobs:
           cat native/quicklook/PreviewRenderer.swift native/quicklook/SimpleXMLFormatter.swift \
             native/quicklook/JSONFormatter.swift native/quicklook/FinderBinaryPlist.swift native/quicklook/SafeFileReader.swift \
             native/quicklook/tests/main.swift | xcrun swift -
-      - name: Check long source selection and glyph positions in Finder PDFs
-        if: runner.os == 'macOS'
-        timeout-minutes: 3
-        run: |
-          xcrun swiftc -parse-as-library -O \
-            native/quicklook/PreviewRenderer.swift native/quicklook/FinderPDF.swift \
-            native/quicklook/SimpleXMLFormatter.swift native/quicklook/JSONFormatter.swift \
-            native/quicklook/FinderBinaryPlist.swift native/quicklook/tests/LongSourcePDF.swift \
-            -o "$RUNNER_TEMP/quicklook-long-source"
-          "$RUNNER_TEMP/quicklook-long-source"
       - name: Select stable Rust
         run: |
           rustup toolchain install 1.90.0 --profile minimal
@@ -121,6 +111,10 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci --prefix frontend
       - run: npm run build --prefix frontend
+      - name: Check long source selection and glyph positions in Finder PDFs
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: bash native/quicklook/tests/check-long-source.sh
       - name: Build the bundled Windows preview handler
         if: runner.os == 'Windows'
         shell: pwsh
