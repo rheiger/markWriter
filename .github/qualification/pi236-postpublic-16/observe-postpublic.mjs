@@ -25,14 +25,22 @@ const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
 function pickerFailure(error) {
   if (error?.killed) return 'native-helper-terminated'
   if (error?.code === 'ENOENT') return 'native-helper-unavailable'
-  const text = String(error?.stderr ?? '')
-  if (text.includes('No ordinary OS file dialog')) return 'native-dialog-not-found'
-  if (text.includes('No File name input')) return 'native-field-not-found'
-  if (text.includes('Installed test application process')) return 'native-owner-not-found'
-  if (text.includes('original visible package dialog')) return 'native-ownership-changed'
-  if (text.includes('Native filename Edit')) return 'native-field-rejected'
-  if (text.includes('No normal Open/Save') || text.includes('confirmation button') ||
-      text.includes('Confirmation has no supported')) return 'native-button-failure'
+  switch (String(error?.stderr ?? '').trim()) {
+    case 'native-preflight': return 'native-preflight'
+    case 'native-initialize': return 'native-initialize'
+    case 'native-owner-not-found': return 'native-owner-not-found'
+    case 'native-dialog-not-foreground': return 'native-dialog-not-foreground'
+    case 'native-ownership-changed': return 'native-ownership-changed'
+    case 'native-address-band': return 'native-address-band'
+    case 'native-address-focus': return 'native-address-focus'
+    case 'native-address-set': return 'native-address-set'
+    case 'native-address-submit': return 'native-address-submit'
+    case 'native-address-not-confirmed': return 'native-address-not-confirmed'
+    case 'native-select-folder-button': return 'native-select-folder-button'
+    case 'native-selection-changed': return 'native-selection-changed'
+    case 'native-select-folder-click': return 'native-select-folder-click'
+    case 'native-dialog-still-visible': return 'native-dialog-still-visible'
+  }
   return 'native-helper-failed'
 }
 
@@ -272,23 +280,24 @@ try {
     'The published update check changed the synthetic dirty document')
   phase = 'prepare-native-sample-folder'
   const destination = await mkdtemp(join(runnerTemp, 'markwriter-public-samples-'))
-  const nativeDiagnostics = await mkdtemp(join(runnerTemp, 'markwriter-public-dialog-diagnostics-'))
+  const helper = join(runnerTemp, 'markwriter-postpublic-tools', 'select-public-folder.ps1')
+  assert.equal(sha256(await readFile(helper)), '23f659d77c57f6964422d28288df1c9c308f8db400d9a65d8a7a37df479baa24')
+  assert.ok(samePath(destination, await exactPath(destination)) && (await lstat(destination)).isDirectory())
   assert.deepEqual(await readdir(destination), [], 'Expected an empty synthetic destination')
   phase = 'invoke-help-samples'
   await menu('Help', 'Download Sample Files…')
   phase = 'choose-native-sample-folder'
   const picker = await exec('pwsh', [
-    '-NoProfile', '-File', join(workspace, 'tools', 'package-dialog-windows.ps1'),
-    '-Path', destination, '-SampleAction', 'choose-folder',
+    '-NoProfile', '-NonInteractive', '-File', helper, '-Path', destination,
   ], {
     cwd: workspace, timeout: 85_000, windowsHide: true,
-    env: { ...driverEnv, MARKWRITER_PACKAGE_DIALOG_EVIDENCE: nativeDiagnostics },
+    env: driverEnv,
   }).catch(error => {
     phase = pickerFailure(error)
     throw error
   })
   phase = 'native-picker-completion-marker'
-  assert.ok(picker.stdout.includes('Completed OS dialog: Choose Folder for MarkWriter Samples'),
+  assert.ok(picker.stderr === '' && picker.stdout.trim() === 'Completed OS dialog: Choose Folder for MarkWriter Samples',
     'Expected evidence of the ordinary native destination chooser')
 
   phase = 'verify-actual-help-download'

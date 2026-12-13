@@ -36,7 +36,8 @@ jobs:
           New-Item -ItemType Directory -Path $tool | Out-Null
           $pins = @{
             'public-inputs.mjs' = '856529f20811cb71c25db3a05dbfa97946bfc2cd018f867fca31d44069317971'
-            'observe-postpublic.mjs' = '09023566d3c3f1f64387bf376c7b15bfc86ddd5b52394480e1b1fa444a38ee16'
+            'observe-postpublic.mjs' = 'd130b47c0d631e0b8cca32492fe5831d31d814584f5328af07926a4df3e06dad'
+            'select-public-folder.ps1' = '23f659d77c57f6964422d28288df1c9c308f8db400d9a65d8a7a37df479baa24'
             'reviewed-index.json' = $env:REVIEWED_INDEX_SHA256
           }
           foreach ($name in $pins.Keys) {
