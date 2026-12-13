@@ -191,9 +191,9 @@ enum PreviewRenderer {
     // marker. WebKit can overprint an unbroken word across its HTML text
     // nodes at 65,536 UTF-16 units. Add soft wrap opportunities without inserting
     // source characters. Split before escaping, and only between graphemes.
-    private static func sourceContent(_ text: String, inLongBlock: Bool = false) -> String {
+    private static func sourceContent(_ text: String, markdownRow: Bool = false) -> String {
         let interval = 4096
-        guard text.utf8.count > interval, inLongBlock || text.utf16.count > 65_536 else { return escapedSource(text) }
+        guard text.utf8.count > interval, markdownRow || text.utf16.count > 65_536 else { return escapedSource(text) }
         var start = text.startIndex
         var runBytes = 0
         var result = ""
@@ -331,9 +331,9 @@ enum PreviewRenderer {
             return numberedSource(text, notice: "Large Markdown preview. Showing source with line numbers for the first 4,096 lines.")
         }
         func label(_ line: Int, kind: String = "source") -> String { lineNumbers ? marker(line, kind: kind) : "" }
-        // Consecutive unnumbered rows may share a single WebKit text node.
-        let longDocument = !lineNumbers && text.utf16.count > 65_536
-        func row(_ text: String) -> String { sourceContent(text, inLongBlock: longDocument) }
+        // Proportional Markdown text can clip its final row well before the
+        // parser split. Apply the same bounded wrapping with or without labels.
+        func row(_ text: String) -> String { sourceContent(text, markdownRow: true) }
         var codeStart = 0
         var body = "<p class=\"notice\">Basic Markdown preview. Tables, inline formatting and diagrams appear as source.</p>"
         var code: [String] = []
@@ -368,7 +368,7 @@ enum PreviewRenderer {
             else {
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 if hashes > 0 && hashes <= 6 && line.dropFirst(hashes).first == " " {
-                    flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(escape(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
+                    flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(row(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
                 } else { paragraph.append(label(index + 1) + row(line)) }
             }
         }

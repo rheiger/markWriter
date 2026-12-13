@@ -191,24 +191,27 @@ function insertSourceBreaks(target: Element, breaks: number[]) {
   }
 }
 
-// Markdown replaces the native fallback, so its code blocks have no Swift
-// offsets. Only inspect long words, advancing to the end of a whole grapheme.
-function wrapMarkdownCode(code: Element) {
-  const source = code.textContent ?? ''
-  if (source.length <= 65_536) return
+// Rich Markdown replaces the entire native fallback. A single unbroken
+// word can span adjacent text nodes and different inline styles. Measure
+// graphemes in the combined text and put the breaks back into the same DOM.
+// A font transition can overlap well before the 65,536-unit parser split.
+const MARKDOWN_WRAP_INTERVAL = 4096
+function wrapMarkdownText(body: HTMLElement) {
+  const source = body.textContent ?? ''
+  if (source.length <= MARKDOWN_WRAP_INTERVAL) return
   const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(source)
   const breaks: number[] = []
   for (const run of source.matchAll(/[^ \t\r\n]+/g)) {
     const end = run.index + run[0].length
     let start = run.index
-    while (start + 4096 < end) {
-      const glyph = segments.containing(start + 4095)
+    while (start + MARKDOWN_WRAP_INTERVAL < end) {
+      const glyph = segments.containing(start + MARKDOWN_WRAP_INTERVAL - 1)
       if (!glyph) break
       start = glyph.index + glyph.segment.length
       if (start < end) breaks.push(start)
     }
   }
-  if (breaks.length) insertSourceBreaks(code, breaks)
+  if (breaks.length) insertSourceBreaks(body, breaks)
 }
 
 export async function quickLookRender(html: string, markdown?: string | null): Promise<string> {
@@ -218,7 +221,7 @@ export async function quickLookRender(html: string, markdown?: string | null): P
     const numbered = parsed.body.hasAttribute('data-ql-numbered')
     fragment.innerHTML = renderQuickLookMarkdown(markdown, numbered)
     parsed.body.replaceChildren(fragment.content)
-    for (const code of parsed.querySelectorAll('pre > code')) wrapMarkdownCode(code)
+    if (markdown.length > MARKDOWN_WRAP_INTERVAL) wrapMarkdownText(parsed.body)
     if (numbered) anchorFinderSoftBreaks(parsed)
     if (numbered && markdown.split(/\r\n?|\n/, FINDER_NUMBERED_LINES + 1).length > FINDER_NUMBERED_LINES) {
       const notice = parsed.createElement('p')

@@ -13,7 +13,7 @@ struct LongSourcePDF {
     }
 
     @MainActor
-    private static func checkSelection(_ html: String, source: String, highlighted: Bool = false) async throws {
+    private static func checkSelection(_ html: String, source: String, selector: String = "pre", highlighted: Bool = false) async throws {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -25,22 +25,22 @@ struct LongSourcePDF {
         }
         require(!web.isLoading, "WebKit did not load the literal preview")
         let matches = try await web.callAsyncJavaScript("""
-            const pre = document.querySelector('pre'), range = document.createRange();
-            range.selectNodeContents(pre);
+            const block = document.querySelector(selector), range = document.createRange();
+            range.selectNodeContents(block);
             const selection = window.getSelection();
             selection.removeAllRanges();
             selection.addRange(range);
-            return pre.textContent === source && selection.toString() === source &&
-                !!pre.querySelector('span[class^="hljs-"]') === highlighted &&
+            return block.textContent === source && selection.toString() === source &&
+                !!block.querySelector('span[class^="hljs-"]') === highlighted &&
                 !document.querySelector('script, iframe, img, pre :not(wbr, span, code)');
-            """, arguments: ["source": source, "highlighted": highlighted], in: nil, contentWorld: .defaultClient)
+            """, arguments: ["selector": selector, "source": source, "highlighted": highlighted], in: nil, contentWorld: .defaultClient)
         require(matches as? Bool == true, "source, highlighting, markup or WebKit selection changed")
     }
 
     @MainActor
     private static func checkPDF(_ label: String, html: String, source: String,
-                                 notice: String = "", highlighted: Bool = false) async throws {
-        try await checkSelection(html, source: source, highlighted: highlighted)
+                                 notice: String = "", selector: String = "pre", highlighted: Bool = false) async throws {
+        try await checkSelection(html, source: source, selector: selector, highlighted: highlighted)
         let bytes = try await FinderPDF().render(html)
         guard let pdf = PDFDocument(data: bytes), let selected = pdf.selectionForEntireDocument?.string else {
             throw CocoaError(.coderInvalidValue)
@@ -65,8 +65,8 @@ struct LongSourcePDF {
             }
         }
         require(collisions.isEmpty, "\(label): overlapping or clipped PDF glyphs on pages \(collisions.sorted())")
-        require(pdf.pageCount > 1 && pdf.pageCount <= 128 && visible >= expected.count, "missing PDF glyphs")
-        require(selected.filter { !$0.isWhitespace } == expected, "PDF selection lost notice, source or tail")
+        require(pdf.pageCount > 1 && pdf.pageCount <= 128 && visible >= expected.count, "\(label): missing PDF glyphs")
+        require(selected.filter { !$0.isWhitespace } == expected, "\(label): PDF selection lost notice, source or tail")
         print("\(label) passed on \(pdf.pageCount) pages with \(visible) visible glyphs")
     }
 
@@ -121,5 +121,31 @@ struct LongSourcePDF {
             throw CocoaError(.coderInvalidValue)
         }
         try await checkPDF("Markdown code", html: markdown, source: run + "\n")
+
+        // Inline Markdown also replaces the basic preview. The page cap is
+        // unchanged, so use a small heading that fits the 128-page limit.
+        let bold = String(repeating: "x", count: 23_000)
+        let inline = String(repeating: "x", count: 23_500)
+        let link = String(repeating: "x", count: 23_750)
+        let styled = "**" + bold + "**`" + inline + "`[" + link + "](safe)FINAL"
+        let literalStyles = "**" + bold + "**`" + bold + "`FINAL"
+        let fallbackText = PreviewRenderer.render(data: Data(literalStyles.utf8), extension: "md")
+        try await checkPDF("basic Markdown", html: fallbackText, source: literalStyles,
+                           notice: "Basic Markdown preview. Tables, inline formatting and diagrams appear as source.",
+                           selector: "p:not(.notice)")
+
+        for (label, selector, input, text) in [
+            ("paragraph", "p", run, run),
+            ("heading", "h6", "###### " + run, run),
+            ("inline code", "p > code", "`" + run + "`", run),
+            ("mixed styles", "p", styled, bold + inline + link + "FINAL"),
+            ("shorter style change", "p", "**" + bold + "**`x`FINAL", bold + "xFINAL")
+        ] {
+            let native = PreviewRenderer.render(data: Data(input.utf8), extension: "md")
+            guard let rich = await QuickLookWebRenderer.enrich(native, markdown: input, scriptURL: script) else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            try await checkPDF("Markdown " + label, html: rich, source: text, selector: selector)
+        }
     }
 }

@@ -269,16 +269,26 @@ for (suffix, source, marker) in [
           page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun),
           "\(suffix) preserves the long value in \(marker)")
 }
+let shorterWord = String(repeating: "x", count: 23_000)
+let literalStyles = "**" + shorterWord + "**`" + shorterWord + "`FINAL"
+for numbered in [false, true] {
+    let page = PreviewRenderer.render(data: Data(literalStyles.utf8), extension: "md", lineNumbers: numbered)
+    check(page.contains("<wbr>") && page.replacingOccurrences(of: "<wbr>", with: "").contains(literalStyles),
+          "basic Markdown wraps long words before the parser split in both gutter modes")
+}
 let pairedLines = String(repeating: "a", count: 40_000) + "\n" + String(repeating: "b", count: 40_000)
 for (markdown, numbered, expected) in [
     ("~~~c\n" + pairedLines + "\n~~~", false, pairedLines),
     ("~~~c\n" + longRun + "\n~~~", true, longRun),
     ("    " + longRun, false, longRun),
+    ("# " + longRun, false, "<h1>" + longRun + "</h1>"),
+    ("###### " + longRun, true, longRun + "</h6>"),
+    ("intro\n\n" + longRun, true, longRun + "</p>"),
     (longRun + String(repeating: "\n", count: 4096) + longRun, true, longRun)
 ] {
     let page = PreviewRenderer.render(data: Data(markdown.utf8), extension: "md", lineNumbers: numbered)
     let unwrapped = page.replacingOccurrences(of: "<wbr>", with: "")
-    check(page.contains("<wbr>") && unwrapped.contains(expected), "Markdown fallback preserves long code runs")
+    check(page.contains("<wbr>") && unwrapped.contains(expected), "Markdown fallback preserves long text and code")
     if markdown.hasPrefix(longRun) {
         check(page.components(separatedBy: "<wbr>").count - 1 == 34 && page.contains("data-ql-line=\"4096\"") &&
               !page.contains("data-ql-line=\"4097\""), "wraps before and after the source gutter cap")
