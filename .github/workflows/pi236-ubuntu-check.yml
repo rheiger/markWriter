@@ -1,0 +1,59 @@
+name: Ubuntu desktop package transitions
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths: ['.github/workflows/pi236-ubuntu-check.yml', '.github/qualification/ubuntu236/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {kind: 'editor', lane: 'files', run: '49046584823', artifact: '16648781445'}
+          - {kind: 'sushi', lane: 'sushi', run: '49046584827', artifact: '16646814365'}
+          - {kind: 'dolphin', lane: 'dolphin', run: '49046584827', artifact: '16647446756'}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 36
+    env:
+      SOURCE: '9af4e460d663f89a2534c409f48f799116d62c53'
+      INPUT_PIN: 'c922f783923e831b81210f5ec3de27bf4ce977737f9bcff2f3003061ecd8c6e4'
+      PHASE: 'candidate'
+      KIND: ${{ matrix.kind }}
+      LANE: ${{ matrix.lane }}
+      ROOT: .github/qualification/ubuntu236
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the reviewed production package
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          artifact-ids: ${{ matrix.artifact }}
+          merge-multiple: true
+          path: ${{ env.ROOT }}/input/candidate
+      - name: Verify provenance and install graphical dependencies
+        run: bash "$ROOT/prepare.sh"
+      - name: Observe real package changes in the disposable desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ubuntu-extra-$LANE"
+          case "$KIND" in
+            editor) bash "$ROOT/hosted-files.sh" "$ROOT/input" "$INPUT_PIN" "$SOURCE" "$out" ;;
+            sushi|dolphin) bash "$ROOT/hosted-companion.sh" "$ROOT/input" "$INPUT_PIN" "$SOURCE" "$out" "$KIND" ;;
+            *) exit 16 ;;
+          esac
+      - name: Retain synthetic evidence, including incomplete attempts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubuntu-transition-${{ matrix.lane }}
+          path: ${{ runner.temp }}/ubuntu-extra-${{ matrix.lane }}/
+          if-no-files-found: error
+          retention-days: 10
