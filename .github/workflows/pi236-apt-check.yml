@@ -15,12 +15,12 @@ jobs:
       matrix:
         scenario: [sushi-apt-cancel]
     env:
-      SOURCE: '4f2d8757affcdd571581c1938dbcf17361753759'
-      PRODUCER: '49071725208'
-      PIN: '86886ab242ad9104f93db1a2df34416ddf23bddf337d16f0f0e4fb8e1585960c'
+      SOURCE: '64795ad80cca27f2ec67552e80607361e932a198'
+      PRODUCER: '49092004776'
+      PIN: 'b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20'
       LANE: ${{ matrix.scenario }}
       KIT: .github/qualification/apt236
-      DEB: packages/MarkWriter-2.36.14-ubuntu-26.04-x64.deb
+      DEB: packages/MarkWriter-2.36.16-ubuntu-26.04-x64.deb
       MANIFEST: packages/ubuntu-26.04-x64.manifest.json
     defaults:
       run:
@@ -34,9 +34,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin 4f2d8757affcdd571581c1938dbcf17361753759 a0f004b844fc20e8f100b63189667f5173419091
-          test "$(git rev-parse 4f2d8757affcdd571581c1938dbcf17361753759^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
-          test "$(git rev-parse a0f004b844fc20e8f100b63189667f5173419091^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
+          git fetch --no-tags origin 64795ad80cca27f2ec67552e80607361e932a198 055d266424a9bd1c295c7cef64129cab66792d4a
+          test "$(git rev-parse 64795ad80cca27f2ec67552e80607361e932a198^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
+          test "$(git rev-parse 055d266424a9bd1c295c7cef64129cab66792d4a^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.22.2'
@@ -45,7 +45,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.PRODUCER }}
-          artifact-ids: '16660435476'
+          artifact-ids: '16667108499'
           merge-multiple: true
           path: packages/
       - name: Check the reviewed editor and production manifest

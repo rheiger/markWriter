@@ -66,7 +66,7 @@ previous=previous.deb
 candidate=candidate.deb
 probe=./baseline-kio_test
 before_version=2.35.10
-after_version=2.36.14
+after_version=2.36.16
 test "$(dpkg-deb -f "$previous" Version)" = "$before_version"
 test "$(dpkg-deb -f "$candidate" Version)" = "$after_version"
 test "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" != installed

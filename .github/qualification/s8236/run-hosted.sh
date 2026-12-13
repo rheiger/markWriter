@@ -18,24 +18,24 @@ case "$lane" in dolphin-offline|sushi-no-handler) ;; *) exit 2 ;; esac
 [[ $out = /* && ! -e $out && ! -L $out ]]
 source /etc/os-release
 test "$ID:$VERSION_ID:$(dpkg --print-architecture)" = ubuntu:26.04:amd64
-reviewed=a0f004b844fc20e8f100b63189667f5173419091
-tree=1b9c2a5e9aa2f49e1264075a51f28f997623b38a
+reviewed=055d266424a9bd1c295c7cef64129cab66792d4a
+tree=817986951162f6454acba0c7e2cea2784d27bc1f
 test "$(git -C "$repo" rev-parse "$reviewed^{tree}")" = "$tree"
 sha() { sha256sum "$1" | cut -d ' ' -f 1; }
 test "$(sha "$manifest")" = "$manifest_pin"
-jq -e '.version=="2.36.14" and .platform=="ubuntu-26.04-x64" and .architecture=="x64" and .acceptance.passed == true' "$manifest" >/dev/null
+jq -e '.version=="2.36.16" and .platform=="ubuntu-26.04-x64" and .architecture=="x64" and .acceptance.passed == true' "$manifest" >/dev/null
 build_source=$(jq -er .source "$manifest")
 build_deb=$(jq -er .asset.sha256 "$manifest")
 build_elf=$(jq -er .binaryInspection.sha256 "$manifest")
 [[ $build_source =~ ^[0-9a-f]{40}$ && $build_deb =~ ^[0-9a-f]{64}$ && $build_elf =~ ^[0-9a-f]{64}$ ]]
-test "$build_source" = 4f2d8757affcdd571581c1938dbcf17361753759
-test "$manifest_pin" = 86886ab242ad9104f93db1a2df34416ddf23bddf337d16f0f0e4fb8e1585960c
-test "$build_deb" = 08e9077d75228504b3c384fc83eb35960087b813edc93c3a336fd446ab3761b4
-test "$build_elf" = 5ff92a2435f85411bfd599d1455623cf7a7dee21ee7a8cb4ab55193b8dbf47d7
+test "$build_source" = 64795ad80cca27f2ec67552e80607361e932a198
+test "$manifest_pin" = b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20
+test "$build_deb" = 657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb
+test "$build_elf" = 26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354
 test "$(git -C "$repo" rev-parse "$build_source^{tree}")" = "$tree"
 test "$(sha "$deb")" = "$build_deb"
 test "$(stat -c %s "$deb")" = "$(jq -er .asset.size "$manifest")"
-test "$(dpkg-query -W -f='${db:Status-Status}:${Version}:${Architecture}' mark-writer)" = installed:2.36.14:amd64
+test "$(dpkg-query -W -f='${db:Status-Status}:${Version}:${Architecture}' mark-writer)" = installed:2.36.16:amd64
 test "$(sha /usr/bin/markwriter)" = "$build_elf"
 test "$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - usr/bin/markwriter | sha256sum | cut -d ' ' -f 1)" = "$build_elf"
 here=$(cd "$(dirname "$0")" && pwd)

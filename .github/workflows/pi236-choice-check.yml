@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      SUBJECT: '4f2d8757affcdd571581c1938dbcf17361753759'
-      PRODUCER: '49071725208'
-      DEB: MarkWriter-2.36.14-ubuntu-26.04-x64.deb
-      DEB_SHA: '08e9077d75228504b3c384fc83eb35960087b813edc93c3a336fd446ab3761b4'
-      ELF_SHA: '5ff92a2435f85411bfd599d1455623cf7a7dee21ee7a8cb4ab55193b8dbf47d7'
+      SUBJECT: '64795ad80cca27f2ec67552e80607361e932a198'
+      PRODUCER: '49092004776'
+      DEB: MarkWriter-2.36.16-ubuntu-26.04-x64.deb
+      DEB_SHA: '657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb'
+      ELF_SHA: '26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,14 +25,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin 4f2d8757affcdd571581c1938dbcf17361753759 a0f004b844fc20e8f100b63189667f5173419091
-          test "$(git rev-parse 4f2d8757affcdd571581c1938dbcf17361753759^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
-          test "$(git rev-parse a0f004b844fc20e8f100b63189667f5173419091^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
+          git fetch --no-tags origin 64795ad80cca27f2ec67552e80607361e932a198 055d266424a9bd1c295c7cef64129cab66792d4a
+          test "$(git rev-parse 64795ad80cca27f2ec67552e80607361e932a198^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
+          test "$(git rev-parse 055d266424a9bd1c295c7cef64129cab66792d4a^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.PRODUCER }}
-          artifact-ids: '16660435476'
+          artifact-ids: '16667108499'
           merge-multiple: true
           path: packages/
       - name: Verify the exact tested package before installation
@@ -43,15 +43,15 @@ jobs:
           test "$GITHUB_REPOSITORY" = rheiger/markWriter
           test "$GITHUB_REF" = refs/heads/codex/pi236-public-check
           git fetch --no-tags origin "$SUBJECT"
-          test "$(git rev-parse "$SUBJECT^{tree}")" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
+          test "$(git rev-parse "$SUBJECT^{tree}")" = 817986951162f6454acba0c7e2cea2784d27bc1f
           git diff --exit-code "$SUBJECT" HEAD -- tools/ubuntu-ci-apt.sh tools/setup-linux-packages.sh
           cd packages
-          printf '%s  %s\n' '86886ab242ad9104f93db1a2df34416ddf23bddf337d16f0f0e4fb8e1585960c' ubuntu-26.04-x64.manifest.json | sha256sum -c -
+          printf '%s  %s\n' 'b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20' ubuntu-26.04-x64.manifest.json | sha256sum -c -
           printf '%s  %s\n' "$DEB_SHA" "$DEB" | sha256sum -c -
           test "$(dpkg-deb -f "$DEB" Package)" = mark-writer
-          test "$(dpkg-deb -f "$DEB" Version)" = 2.36.14
+          test "$(dpkg-deb -f "$DEB" Version)" = 2.36.16
           test "$(dpkg-deb -f "$DEB" Architecture)" = amd64
-          jq -e --arg version 2.36.14 --arg source "$SUBJECT" --arg build "$PRODUCER" \
+          jq -e --arg version 2.36.16 --arg source "$SUBJECT" --arg build "$PRODUCER" \
             --arg file "$DEB" --arg deb "$DEB_SHA" --arg elf "$ELF_SHA" '
             .source==$source and .version==$version and .buildRun==$build and
             .asset.name==$file and .asset.sha256==$deb and .binaryInspection.sha256==$elf and

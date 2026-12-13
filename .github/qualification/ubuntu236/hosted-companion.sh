@@ -97,7 +97,7 @@ if [[ $kind = sushi ]]; then
   run_sushi formatted "$candidate_inner"
 else
   assert_package "$previous" markwriter-dolphin-preview 2.35.10
-  assert_package "$candidate" markwriter-dolphin-preview 2.36.14
+  assert_package "$candidate" markwriter-dolphin-preview 2.36.16
   test "$(state markwriter-dolphin-preview)" = absent
   dpkg-query -W dolphin kio-extras libqt6core6t64 libkf6kiogui6 > "$evidence/runtime.txt"
   for role in baseline candidate; do
@@ -186,9 +186,9 @@ PY_CHOICE
     printf '%s\t%s\t%s\n' "$phase" "$expected" "$selected" >> "$evidence/phases.tsv"
   }
   phase=baseline-enabled; dolphin_frame enabled
-  phase=upgraded; dolphin_install "$candidate" 2.36.14 "$candidate_inner"; dolphin_frame enabled
+  phase=upgraded; dolphin_install "$candidate" 2.36.16 "$candidate_inner"; dolphin_frame enabled
   phase=rolled-back; dolphin_install "$previous" 2.35.10 "$previous_inner"; dolphin_frame enabled
-  phase=candidate-return; dolphin_install "$candidate" 2.36.14 "$candidate_inner"; dolphin_frame enabled
+  phase=candidate-return; dolphin_install "$candidate" 2.36.16 "$candidate_inner"; dolphin_frame enabled
   phase=removed
   removal_config=$(config_sha)
   sudo dpkg --remove markwriter-dolphin-preview 2>&1 | tee "$evidence/$phase-install.log"

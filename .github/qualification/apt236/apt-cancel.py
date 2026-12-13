@@ -7,8 +7,8 @@ HEADER='Install additional software?'
 BODY="Do you want to install package 'gnome-sushi'?"
 URI='apt:gnome-sushi'
 VER='0.5.2ubuntu24'
-SOURCE='4f2d8757affcdd571581c1938dbcf17361753759'
-ELF='5ff92a2435f85411bfd599d1455623cf7a7dee21ee7a8cb4ab55193b8dbf47d7'
+SOURCE='64795ad80cca27f2ec67552e80607361e932a198'
+ELF='26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354'
 def need(ok,label):
     if not ok:raise ValueError(label)
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
