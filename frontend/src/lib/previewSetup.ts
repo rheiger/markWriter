@@ -2,6 +2,15 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 export type PreviewAddon = 'sushi' | 'dolphin'
+export type PreviewAction = 'enableSushi' | 'installSushi' | 'installDolphin'
+export type OfferChoice = 'reviewed' | 'skipVersion' | 'never'
+export type PackageResult = 'cancelled' | 'permissionDenied' | 'packageManagerBusy' | 'dependencyUnavailable' | 'networkUnavailable' | 'operationFailed'
+export type InstallRequest = { kind: 'install', action: PreviewAction } | { kind: 'packageResult', token: string, result: PackageResult }
+export type InstallReply = {
+  outcome: { kind: 'cancelled' } | { kind: 'verified' } | { kind: 'handoff', token: string }
+    | { kind: 'failed', diagnostic: PreviewFailure['diagnostic'] }
+  storageUnavailable: boolean
+}
 export type PreviewTarget = 'debian13' | 'ubuntu2604'
 export type FileManager = 'nautilus' | 'dolphin' | 'thunar' | 'nemo' | 'caja' | 'pcmanfm' | 'pcmanfmQt' | 'cosmicFiles'
 type PackageStatus = 'unknown' | 'missing' | 'installed' | 'incompatible'
@@ -20,6 +29,7 @@ export interface PreviewSetupStatus {
   sushiViewer: SushiViewer
   dolphinPackage: PackageStatus
   dolphinPreference: DolphinPreference
+  actions: PreviewAction[]
 }
 
 const steps = {
@@ -80,7 +90,7 @@ export const targets = {
 
 export const previewTestFile = '# MarkWriter Preview Test\n\nThis is **bold** text.\n\n- First item\n- Second item\n'
 
-export function describeFailure({ diagnostic }: PreviewFailure) {
+export function describeFailure({ diagnostic }: Pick<PreviewFailure, 'diagnostic'>) {
   return {
     step: steps[diagnostic.step],
     reason: reasons[diagnostic.reason],
@@ -108,6 +118,10 @@ export function canConfirmPreview(status: PreviewSetupStatus | null, addon: Prev
 }
 
 export const previewSetup = {
+  offer: () => invoke<PreviewAddon[]>('preview_setup_offer'),
+  decide: (choice: OfferChoice) => invoke<void>('preview_setup_decide', { choice }),
+  install: (request: InstallRequest) => invoke<InstallReply>('preview_setup_install', { request }),
+  cancelDownload: () => invoke<boolean>('preview_setup_cancel'),
   status: () => invoke<PreviewSetupStatus>('preview_setup_status'),
   diagnostics: () => invoke<PreviewDiagnostics>('preview_setup_diagnostics'),
   confirmTest: (addon: PreviewAddon, failureId: string) =>
