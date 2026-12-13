@@ -1,0 +1,49 @@
+#!/bin/bash
+# Ordinary hosted Ubuntu X11 observer. All installation is completed before entry.
+set -euo pipefail
+umask 077
+test "$#" = 6
+test "${GITHUB_ACTIONS:-}:${RUNNER_ENVIRONMENT:-}:${RUNNER_OS:-}:${GITHUB_REPOSITORY:-}" = true:github-hosted:Linux:rheiger/markWriter
+test "$(id -u)" -ne 0
+source /etc/os-release
+test "$ID:$VERSION_ID:$(dpkg --print-architecture)" = ubuntu:26.04:amd64
+source_pin=$1
+asset=$(realpath -e "$2")
+deb_pin=$3
+elf_pin=$4
+mode=$6
+[[ $source_pin =~ ^[a-f0-9]{40}$ && $deb_pin =~ ^[a-f0-9]{64}$ && $elf_pin =~ ^[a-f0-9]{64}$ ]]
+case "$mode" in inventory|lifecycle) ;; *) exit 2 ;; esac
+test "$(ip -o link show | wc -l)" -eq 1
+ip -o link show lo >/dev/null
+test -z "$(ip route show)$(ip -6 route show)"
+test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
+test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
+test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$source_pin^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+printf '%s  %s\n' "$deb_pin" "$asset" "$elf_pin" /usr/bin/markwriter | sha256sum --check
+test "$(dpkg-deb -f "$asset" Package)" = mark-writer
+test "$(dpkg-deb -f "$asset" Version)" = 2.36.12
+test "$(dpkg-deb -f "$asset" Architecture)" = amd64
+test "$(dpkg-query -W -f='${db:Status-Status}:${Version}:${Architecture}' mark-writer)" = installed:2.36.12:amd64
+runtime=$(realpath -e "$RUNNER_TEMP")
+parent=$(realpath -e "$(dirname "$5")")
+[[ $parent = "$runtime" || $parent = "$runtime/"* ]]
+evidence="$parent/$(basename "$5")"
+mkdir "$evidence"
+work=$(mktemp -d "$runtime/mw-dolphin-choice.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir "$work"/{home,config,data,cache,state,runtime,profile}
+printf '%s\n' '{"version":1,"config":{"automaticUpdateChecks":false}}' > "$work/profile/preferences.json"
+dpkg-query -W dolphin kate libkf6kiowidgets6 libwebkit2gtk-4.1-0 at-spi2-core > "$evidence/environment.txt"
+printf 'source=%s\nscratch=%s\ndebSha256=%s\nelfSha256=%s\nmode=%s\n' "$source_pin" "$GITHUB_SHA" "$deb_pin" "$elf_pin" "$mode" >> "$evidence/environment.txt"
+env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+  XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=x11 \
+  QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 GDK_BACKEND=x11 NO_AT_BRIDGE=0 GSK_RENDERER=cairo LANGUAGE=en LC_ALL=C.UTF-8 \
+  MARKWRITER_PROFILE_DIR="$work/profile" MW_DOLPHIN_EVIDENCE="$evidence" MW_DOLPHIN_ROOT="$work" \
+  timeout --verbose --kill-after=10s 9m xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
+    openbox >"$MW_DOLPHIN_EVIDENCE/window-manager.log" 2>&1 &
+    manager=$!
+    trap "kill $manager 2>/dev/null || true" EXIT
+    /usr/bin/python3 -B "$1" "$2" "$3"
+  ' bash "$here/dolphin-choice.py" "$mode" "$elf_pin" 2>&1 | tee "$evidence/suite.log"

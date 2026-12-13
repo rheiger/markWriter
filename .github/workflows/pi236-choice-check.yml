@@ -1,0 +1,83 @@
+name: Ubuntu Dolphin editor selection
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths: ['.github/workflows/pi236-choice-check.yml', '.github/qualification/choice236/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      SUBJECT: ab2773c144b8a0760e177135ec8e58e22c081f04
+      PRODUCER: '49035993871'
+      DEB: MarkWriter-2.36.12-ubuntu-26.04-x64.deb
+      DEB_SHA: d1ef47fd39184c376d301245be473be2eb680ee4558c392da5f7a90f967705cd
+      ELF_SHA: a25dbf1ed2cdb3107667971d568092473b55969a0ba2142ab222e288c5736947
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRODUCER }}
+          name: package-ubuntu-26.04-x64
+          path: packages/
+      - name: Verify the exact tested package before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = rheiger/markWriter
+          test "$GITHUB_REF" = refs/heads/codex/pi236-public-check
+          git fetch --no-tags origin "$SUBJECT"
+          test "$(git rev-parse "$SUBJECT^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+          git diff --exit-code "$SUBJECT" HEAD -- tools/ubuntu-ci-apt.sh tools/setup-linux-packages.sh
+          cd packages
+          printf '%s  %s\n' "$DEB_SHA" "$DEB" | sha256sum -c -
+          test "$(dpkg-deb -f "$DEB" Package)" = mark-writer
+          test "$(dpkg-deb -f "$DEB" Version)" = 2.36.12
+          test "$(dpkg-deb -f "$DEB" Architecture)" = amd64
+          jq -e --arg version 2.36.12 --arg source "$SUBJECT" --arg build "$PRODUCER" \
+            --arg file "$DEB" --arg deb "$DEB_SHA" --arg elf "$ELF_SHA" '
+            .source==$source and .version==$version and .buildRun==$build and
+            .asset.name==$file and .asset.sha256==$deb and .binaryInspection.sha256==$elf and
+            .acceptance.passed==true and .acceptance.source==$source' ubuntu-26.04-x64.manifest.json
+      - name: Install the desktop and runtime in this disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/setup-linux-packages.sh package
+          source tools/ubuntu-ci-apt.sh
+          ubuntu_apt_install -y --no-install-recommends dolphin kate kio-extras python3-gi python3-pil iproute2
+          test ! -e /usr/bin/markwriter
+          sudo dpkg --install "packages/$DEB"
+          printf '%s  %s\n' "$ELF_SHA" /usr/bin/markwriter | sha256sum -c -
+      - name: Cancel a fresh chooser and exercise one-time and persistent opening
+        shell: bash
+        run: |
+          set -euo pipefail
+          kit="$GITHUB_WORKSPACE/.github/qualification/choice236"
+          account=$(id -un)
+          for mode in inventory lifecycle; do
+            sudo unshare --net runuser -u "$account" -- env -i \
+              PATH=/usr/bin:/bin HOME="$HOME" USER="$account" LOGNAME="$account" LANG=C.UTF-8 \
+              GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_OS="$RUNNER_OS" \
+              GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_SHA="$GITHUB_SHA" \
+              RUNNER_TEMP="$RUNNER_TEMP" bash "$kit/run-choice.sh" "$SUBJECT" "$GITHUB_WORKSPACE/packages/$DEB" \
+              "$DEB_SHA" "$ELF_SHA" "$RUNNER_TEMP/dolphin-choice-$mode" "$mode"
+          done
+      - name: Keep the synthetic chooser observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dolphin-editor-choice
+          path: |
+            ${{ runner.temp }}/dolphin-choice-inventory/
+            ${{ runner.temp }}/dolphin-choice-lifecycle/
+          if-no-files-found: error
+          retention-days: 10
