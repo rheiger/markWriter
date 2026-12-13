@@ -33,6 +33,92 @@ export function checkDiagnostic(diagnostic, condition) {
   else assert.ok(Number.isInteger(diagnostic.exitStatus) && diagnostic.exitStatus > 0 && diagnostic.exitStatus <= 255)
 }
 
+export function armRecheckObserver(heading) {
+  const slot = '__markwriterS8Recheck'
+  if (window[slot]) throw new Error('Recheck observer is already armed')
+  const dialogs = [...document.querySelectorAll('dialog[open][aria-label="Preview Setup"]')]
+  if (dialogs.length !== 1) throw new Error('Expected one open Preview Setup dialog')
+  const setup = dialogs[0]
+  const buttons = label => [...setup.querySelectorAll('button')].filter(node => node.textContent.trim() === label)
+  const matches = buttons('Recheck setup')
+  if (matches.length !== 1) throw new Error('Expected one Recheck button')
+  const button = matches[0]
+  const busyText = 'Checking this system…'
+  const statusNode = node => node.nodeType === Node.ELEMENT_NODE &&
+    node.matches('[role="status"]') && node.textContent.trim() === busyText
+  const state = () => ({
+    sameOpenDialog: setup.isConnected && setup.open &&
+      document.querySelector('dialog[open][aria-label="Preview Setup"]') === setup,
+    sameButton: button.isConnected && buttons('Recheck setup').length === 1 && buttons('Recheck setup')[0] === button,
+    ready: !button.disabled && button.getAttribute('aria-disabled') === 'false',
+    busy: [...setup.querySelectorAll('[role="status"]')].some(statusNode),
+    platformReady: buttons('Open companion downloads').length === 1 &&
+      setup.innerText.includes('Detected file managers'),
+    failureVisible: [...setup.querySelectorAll('.preview-setup-failure h3')]
+      .some(node => node.textContent.trim() === heading),
+    error: [...setup.querySelectorAll('[role="alert"]')].some(node =>
+      /Could not check this system|Saved preview setup diagnostics could not be read/.test(node.textContent)),
+  })
+  const settled = value => value.sameOpenDialog && value.sameButton && value.ready &&
+    !value.busy && value.platformReady && value.failureVisible && !value.error
+  const initial = state()
+  if (!settled(initial)) throw new Error('Recheck dialog has not settled')
+  let trustedClicks = 0
+  const transitions = []
+  const statusMutations = []
+  const acceptClick = event => {
+    if (!event.isTrusted || !button.contains(event.target)) return
+    trustedClicks++
+  }
+  const observe = records => {
+    if (trustedClicks !== 1) return
+    const attributes = records.filter(record =>
+      record.type === 'attributes' && record.target === button && record.attributeName === 'aria-disabled')
+    attributes.forEach((record, index) => {
+      // Old values retain the order even if two commits reach one observer callback.
+      const next = index + 1 < attributes.length
+        ? attributes[index + 1].oldValue
+        : button.getAttribute('aria-disabled')
+      if (record.oldValue !== next) transitions.push([record.oldValue, next])
+    })
+    for (const record of records) {
+      if (record.type !== 'childList') continue
+      if ([...record.addedNodes].some(statusNode)) statusMutations.push('appeared')
+      if ([...record.removedNodes].some(statusNode)) statusMutations.push('disappeared')
+    }
+  }
+  setup.addEventListener('click', acceptClick, true)
+  const observer = new MutationObserver(observe)
+  observer.observe(setup, {
+    subtree: true, childList: true, attributes: true, attributeOldValue: true,
+    attributeFilter: ['aria-disabled'],
+  })
+  window[slot] = {
+    read() {
+      observe(observer.takeRecords())
+      return { initial, final: state(), trustedClicks, transitions, statusMutations }
+    },
+    remove() {
+      observer.disconnect()
+      setup.removeEventListener('click', acceptClick, true)
+      delete window[slot]
+    },
+  }
+  return true
+}
+
+export function requireCompletedRecheck(observed) {
+  const settled = {
+    sameOpenDialog: true, sameButton: true, ready: true, busy: false,
+    platformReady: true, failureVisible: true, error: false,
+  }
+  assert.deepEqual(observed.initial, settled)
+  assert.equal(observed.trustedClicks, 1)
+  assert.deepEqual(observed.transitions, [['false', 'true'], ['true', 'false']])
+  assert.deepEqual(observed.statusMutations, ['appeared', 'disappeared'])
+  assert.deepEqual(observed.final, settled)
+}
+
 export async function verifyUbuntuPreviewSetup(context) {
   const { root, profile, dir, artifacts, version, driverPid, binary,
     run, click, wait, menu, open, mode, dialog, restart, screenshot } = context
@@ -115,9 +201,36 @@ export async function verifyUbuntuPreviewSetup(context) {
   await wait(() => text(attention), 'startup warning surviving restart')
   await snapshot('restarted-warning')
   await help()
-  await button('Recheck setup')
-  await wait(() => text(condition.title + ' setup failed'), 'Recheck cannot clear a live failure')
-  assert.deepEqual(JSON.parse(await readFile(diag, 'utf8')), retained)
+  const heading = condition.title + ' setup failed'
+  await wait(() => run(`
+    const windows = [...document.querySelectorAll('dialog[open][aria-label="Preview Setup"]')];
+    if (windows.length !== 1) return false;
+    const setup = windows[0];
+    const buttons = [...setup.querySelectorAll('button')];
+    const recheck = buttons.find(b => b.textContent.trim() === 'Recheck setup');
+    return recheck?.getAttribute('aria-disabled') === 'false' && !recheck.disabled &&
+      buttons.some(b => b.textContent.trim() === 'Open companion downloads') &&
+      setup.innerText.includes('Detected file managers') && setup.innerText.includes(arguments[0]);
+  `, heading), 'settled Preview Setup before new Recheck')
+  assert.equal(await run('return (' + armRecheckObserver.toString() + ')(arguments[0])', heading), true)
+  let recheck
+  try {
+    await button('Recheck setup')
+    recheck = await wait(async () => {
+      const observed = await run('return window.__markwriterS8Recheck.read()')
+      requireCompletedRecheck(observed)
+      return observed
+    }, 'trusted Recheck click, busy, and successful completion in the same dialog')
+    assert.deepEqual(JSON.parse(await readFile(diag, 'utf8')), retained)
+    await write(join(artifacts, 'recheck.json'), recheck)
+    await snapshot('rechecked-condition')
+  } catch (error) {
+    const observed = await run('return window.__markwriterS8Recheck.read()').catch(() => null)
+    await write(join(artifacts, 'recheck-incomplete.json'), { observed, error: String(error) })
+    throw error
+  } finally {
+    await run('window.__markwriterS8Recheck?.remove()')
+  }
   await button('Close')
 
   const fixture = join(dir, 's8-real-condition.md')
@@ -142,7 +255,7 @@ export async function verifyUbuntuPreviewSetup(context) {
   await write(join(artifacts, 'result.json'), {
     supplemental: true, passed: true, lane, version, source: process.env.GITHUB_SHA, condition,
     cancel: cancelled, consent: approved, persistedAcrossRestart: true, noPackageOrViewerPlaced: true,
-    editorSaveAndExport: true, diagnostic: retained.failures[condition.addon].diagnostic,
+    editorSaveAndExport: true, recheckCompleted: Boolean(recheck), diagnostic: retained.failures[condition.addon].diagnostic,
   })
 }
 
