@@ -20,6 +20,7 @@ $env:MARKWRITER_PREVIEW_RESULT = $result
 $traceName = 'NT Kernel Logger'
 $traceDir = Join-Path $env:RUNNER_TEMP ('markwriter-explorer-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $traceDir | Out-Null
+$env:MARKWRITER_EDITOR_ATTEMPTS = Join-Path $traceDir 'editor-attempts.jsonl'
 $tracePath = Join-Path $traceDir 'process.etl'
 $traceXml = Join-Path $traceDir 'process.xml'
 $traceSummary = Join-Path $traceDir 'summary.txt'
@@ -37,9 +38,6 @@ try {
         & logman.exe stop $traceName -ets | Out-Host
         if ($LASTEXITCODE) { throw 'Could not stop Explorer dispatch evidence collection.' }
     }
-    if ($fixtureExit) { throw 'Installed Explorer acceptance failed.' }
-    $report = Get-Content -Raw -LiteralPath $result | ConvertFrom-Json -AsHashtable -DateKind String
-    $opening = $report.fileOpening
     if ((Get-Item -LiteralPath $tracePath).Length -ge ($traceMaxMiB * 1MB)) { throw 'Explorer dispatch trace reached its size limit.' }
     & tracerpt.exe $tracePath -o $traceXml -of XML -summary $traceSummary -y | Out-Host
     if ($LASTEXITCODE) { throw 'Could not decode Explorer dispatch evidence.' }
@@ -76,6 +74,31 @@ try {
         $observation.dispatched = $dispatch
         $observation.Remove('paths')
     }
+    $direct = @()
+    if (Test-Path -LiteralPath $env:MARKWRITER_EDITOR_ATTEMPTS) {
+        foreach ($line in Get-Content -LiteralPath $env:MARKWRITER_EDITOR_ATTEMPTS) {
+            $attempt = $line | ConvertFrom-Json -AsHashtable -DateKind String
+            Read-FixtureDispatch $attempt
+            if (!$attempt.selectionVerified) {
+                $attempt.requested = $attempt.selected
+                $attempt.selected = @()
+            }
+            $direct += $attempt
+        }
+        ConvertTo-Json -InputObject $direct -Depth 6 | Set-Content -LiteralPath "$result.double-click.json" -Encoding utf8
+    }
+    if ($fixtureExit) { throw 'Installed Explorer acceptance failed. Check the double-click evidence if activation was reached.' }
+    if ($direct.Count -ne 2 -or $direct[0].phase -ne 'cold' -or $direct[1].phase -ne 'warm' -or
+        $direct[0].editorPid -ne $direct[1].editorPid) { throw 'Missing cold and warm activation evidence from one editor.' }
+    foreach ($attempt in $direct) {
+        if (!$attempt.selectionVerified -or !$attempt.doubleClickSent -or !$attempt.displayed -or
+            !$attempt.dispatched.ContainsKey($attempt.selected[0])) {
+            throw "Unconfirmed Explorer dispatch or editor delivery for $($attempt.phase)."
+        }
+    }
+    $report = Get-Content -Raw -LiteralPath $result | ConvertFrom-Json -AsHashtable -DateKind String
+    $opening = $report.fileOpening
+    $opening.doubleClicks = $direct
     Read-FixtureDispatch $opening.control
     Read-FixtureDispatch $opening.batch
     Read-FixtureDispatch $opening.closingControl

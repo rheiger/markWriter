@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Baseline','Upgrade','Remove','Rollback')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('Fresh','Prepare','Baseline','Upgrade','OptIn','Remove','Rollback')][string]$Phase,
     [Parameter(Mandatory)][ValidatePattern('\A(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z')][string]$CandidateVersion,
+    [ValidateSet('Competing','Unselected')][string]$Scenario = 'Competing',
     [switch]$ConfirmOfflineGuest
 )
 
@@ -25,6 +26,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) 
     throw 'Run from ordinary, non-elevated PowerShell in the signed-in guest desktop.'
 }
 
+. "$PSScriptRoot/windows-editor-registration.ps1"
 $statePath = Join-Path $PSScriptRoot 'state'
 $receiptPath = Join-Path $statePath 'receipt.json'
 $profile = Join-Path $statePath 'profile'
@@ -155,11 +157,16 @@ function Assert-PreservedFiles($State) {
         throw 'The synthetic saved file or isolated workspace changed during the package operation.'
     }
 }
-function Read-MarkdownChoice {
-    $root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md'
-    $latest = Get-ItemProperty -LiteralPath "$root\UserChoiceLatest\ProgId" -ErrorAction SilentlyContinue
-    $protected = Get-ItemProperty -LiteralPath "$root\UserChoiceLatest" -ErrorAction SilentlyContinue
-    $legacy = Get-ItemProperty -LiteralPath "$root\UserChoice" -ErrorAction SilentlyContinue
+function Read-MarkdownChoice($Extension) {
+    $root = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Extension"
+    # Treat an unreadable key as a failed observation, never as evidence
+    # that a clean account has no explicit choice.
+    function Read-ChoiceKey($Path) {
+        if (Test-Path -LiteralPath $Path) { Get-ItemProperty -LiteralPath $Path }
+    }
+    $latest = Read-ChoiceKey "$root\UserChoiceLatest\ProgId"
+    $protected = Read-ChoiceKey "$root\UserChoiceLatest"
+    $legacy = Read-ChoiceKey "$root\UserChoice"
     $progId = $latest.ProgId
     if (!$progId) { $progId = Read-DefaultValue "$root\UserChoiceLatest\ProgId" }
     if (!$progId) { $progId = $protected.ProgId }
@@ -167,11 +174,12 @@ function Read-MarkdownChoice {
         $hash = if ($latest.Hash) { $latest.Hash } elseif ($protected.Hash) { $protected.Hash }
         return @{ ProgId = $progId; Hash = $hash; Source = 'UserChoiceLatest' }
     }
+    if ($legacy.ProgId -and !$legacy.Hash) { throw "Incomplete legacy user choice for $Extension." }
     if ($legacy.ProgId -and $legacy.Hash) {
         return @{ ProgId = $legacy.ProgId; Hash = $legacy.Hash; Source = 'UserChoice' }
     }
 }
-function Read-EffectiveMarkdownProgId {
+function Read-EffectiveMarkdownProgId($Extension) {
     if (!('MarkWriter89Shell' -as [type])) {
         Add-Type @'
 using System.Runtime.InteropServices;
@@ -185,52 +193,85 @@ public static class MarkWriter89Shell {
     [uint32]$length = 32768
     $result = [Text.StringBuilder]::new([int]$length)
     # ASSOCSTR_PROGID, with flags 0 to include the user's effective choice.
-    $status = [MarkWriter89Shell]::AssocQueryStringW(0, 20, '.md', $null, $result, [ref]$length)
-    if ($status -ne 0) { throw ('Windows Shell could not resolve .md (HRESULT 0x{0:x8}).' -f $status) }
+    $status = [MarkWriter89Shell]::AssocQueryStringW(0, 20, $Extension, $null, $result, [ref]$length)
+    if ($status -ne 0) {
+        $code = 'HRESULT 0x{0:x8}' -f $status
+        if ($code -in 'HRESULT 0x80070483', 'HRESULT 0x80070002') { return $code }
+        throw "Shell resolution failed for $Extension with $code."
+    }
     $result.ToString()
 }
-function Observe-ExplorerOpen($State, $Label) {
-    $choice = Read-MarkdownChoice
-    $effective = Read-EffectiveMarkdownProgId
-    if (!$choice.ProgId -or $choice.ProgId -match 'MarkWriter|OpenWith' -or $choice.ProgId -ine $effective) {
-        $explicit = if ($choice.ProgId) { $choice.ProgId } else { '(no explicit .md choice found)' }
-        throw "Expected the Settings choice to match the effective .md association. Recorded choice: $explicit; Shell: $effective."
-    }
-    if ($State.editorProgId -and $choice.ProgId -cne $State.editorProgId) { throw 'The selected editor ProgID changed.' }
-
-    $file = Join-Path $fixture "$Label-89.md"
-    $sentinel = [guid]::NewGuid().ToString('N').Substring(0, 8)
-    [IO.File]::WriteAllText($file, "# MarkWriter 89 $Label" + [Environment]::NewLine + $sentinel)
-    $hash = Get-Hash $file
-    Start-Process explorer.exe -ArgumentList ('"{0}"' -f $fixture)
-    Write-Host "In Explorer, double-click $Label-89.md normally. Check which editor opened the file."
-    $editor = $State.editor
-    if ($editor) {
-        Write-Host "Only enter the code if $editor displayed the fixture."
-    }
-    $matchedCode = $false
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        if ((Read-Host 'Type the eight-character code shown in the editor').Trim() -ieq $sentinel) {
-            $matchedCode = $true
-            break
+function Get-ExpectedChoice($State, $Extension, $Mode) {
+    $choice = Read-MarkdownChoice $Extension
+    $effective = Read-EffectiveMarkdownProgId $Extension
+    Assert-EditorChoice $State $Extension $Mode $choice $effective
+    @{ choice = $choice; effective = $effective }
+}
+function Observe-ExplorerOpen($State, $Label, $Mode = 'DoubleClick', [switch]$Reverse) {
+    $extensions = if ($Reverse) { '.markdown', '.md' } else { '.md', '.markdown' }
+    $owner = $null
+    $expectMarkWriter = $Mode -in 'OpenWith', 'OptIn'
+    if ($expectMarkWriter) { Assert-MarkWriterClosed }
+    foreach ($extension in $extensions) {
+        $before = Get-ExpectedChoice $State $extension $Mode
+        $choice = $before.choice
+        $name = "$Label-89-$($extension.TrimStart('.'))$extension"
+        $file = Join-Path $fixture $name
+        $sentinel = [guid]::NewGuid().ToString('N').Substring(0, 8)
+        [IO.File]::WriteAllText($file, "# MarkWriter 89 $Label" + [Environment]::NewLine + $sentinel)
+        $hash = Get-Hash $file
+        $mtime = (Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks
+        Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $file)
+        Write-Host "Inspect $name in Explorer > Open with > Choose another app. Do not change the default."
+        $listed = (Read-Host 'Type MarkWriter if listed or absent if missing').Trim()
+        $expectedList = if ($Label -in 'before-install', 'removed') { 'absent' } else { 'MarkWriter' }
+        if ($listed -ine $expectedList) { throw "Unexpected Open With list for $extension during $Label." }
+        if ($Mode -eq 'OpenWith') {
+            Write-Host 'Select MarkWriter, then Just once. Leave it running for the second file.'
+        } else {
+            Write-Host "Cancel the chooser, then double-click $name in Explorer."
         }
-        Write-Host 'The code differs. Check the active fixture tab in the competing editor.'
-    }
-    if (!$matchedCode -or (Get-Hash $file) -ne $hash) {
-        throw 'The competing editor did not display the exact unchanged fixture.'
-    }
-    if (!$editor) {
-        $editor = (Read-Host 'Type the app name shown in Default apps that displayed this file').Trim()
-        if (!$editor -or $editor -match 'MarkWriter|Open With|\A[0-9a-f]{8}\z') {
-            throw 'Enter the competing app name shown in Windows Settings.'
+        $prompt = 'Enter the eight-character code shown in the editor'
+        if ($State.scenario -eq 'Unselected' -and !$expectMarkWriter) {
+            $prompt += ' or type chooser if Windows asked you to choose an app and you cancelled'
         }
+        $answer = (Read-Host $prompt).Trim()
+        $chooser = $answer -ieq 'chooser' -and $State.scenario -eq 'Unselected' -and !$expectMarkWriter
+        if ((!$chooser -and $answer -ine $sentinel) -or (Get-Hash $file) -ne $hash -or
+            (Get-Item -LiteralPath $file).LastWriteTimeUtc.Ticks -ne $mtime) {
+            throw 'Explorer did not open the expected unchanged synthetic file.'
+        }
+        $editor = if ($chooser) { $null } else { (Read-Host 'Type the app name that displayed the code').Trim() }
+        $processId = $null
+        if (!$chooser -and (!$editor -or $editor -match 'Open With|\A[0-9a-f]{8}\z')) { throw 'An editor name is required.' }
+        if ($expectMarkWriter -or $editor -ieq 'MarkWriter') {
+            if (!$expectMarkWriter -and $State.scenario -eq 'Competing') { throw 'MarkWriter replaced the competing editor.' }
+            $running = @(Get-Process markwriter -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle })
+            if ($editor -ine 'MarkWriter' -or $running.Count -ne 1 -or $running[0].Path -ine $binary -or
+                ($owner -and ($owner.Id -ne $running[0].Id -or $owner.StartTime -ne $running[0].StartTime))) {
+                throw 'Expected the same installed MarkWriter process to display both fixtures.'
+            }
+            $owner = $running[0]
+            $processId = $owner.Id
+        } elseif ($State.scenario -eq 'Competing') {
+            $key = $extension.TrimStart('.')
+            if ($State.editors.$key -and $State.editors.$key -ine $editor) { throw "Another app displayed $extension." }
+            $State.editors.$key = $editor
+        }
+        $after = Get-ExpectedChoice $State $extension $Mode
+        if ($after.choice.ProgId -cne $choice.ProgId -or $after.choice.Hash -cne $choice.Hash -or
+            $after.choice.Source -cne $choice.Source -or $after.effective -ine $before.effective) {
+            throw "Explorer changed the $extension choice."
+        }
+        $State.operations += @{ phase = $Label; extension = $extension; gesture = $Mode; editor = $editor
+                                progId = $choice.ProgId; effective = $before.effective; choiceSource = $choice.Source
+                                markWriterListed = $listed -ieq 'MarkWriter'; markWriterPid = $processId
+                                chooserCancelled = $chooser; explorerDisplayedExactFixture = !$chooser; fixtureSha256 = $hash }
     }
-    $after = Read-MarkdownChoice
-    if ($after.ProgId -cne $choice.ProgId -or $after.Hash -cne $choice.Hash -or $after.Source -cne $choice.Source -or
-        (Read-EffectiveMarkdownProgId) -ine $effective) { throw 'Explorer opening changed the user choice.' }
-    if (!$State.editor) { $State.editor = $editor; $State.editorProgId = $choice.ProgId }
-    $State.operations += @{ phase = $Label; editor = $editor; progId = $choice.ProgId
-                            explorerDisplayedExactFixture = $true; fixtureSha256 = $hash; choiceSource = $choice.Source }
+    if ($owner) {
+        Read-Host 'Close MarkWriter normally, then press Enter' | Out-Null
+        Assert-MarkWriterClosed
+    }
 }
 function Save-Receipt($State) {
     $temp = "$receiptPath.tmp"
@@ -243,8 +284,11 @@ function Package-Receipt($Package) {
        installedPreviewSha256 = Get-Hash $preview }
 }
 
-$expectedPrevious = @{ Baseline = 'Prepare'; Upgrade = 'Baseline'; Remove = 'Upgrade'; Rollback = 'Remove' }
-if ($Phase -eq 'Prepare') {
+$expectedPrevious = @{ Baseline = 'Prepare'; Upgrade = 'Baseline'; OptIn = 'Upgrade'; Remove = 'Upgrade'; Rollback = 'Remove' }
+if ($Phase -in 'Prepare', 'Fresh') {
+    if ($Phase -eq 'Fresh' -and ((Test-Path -LiteralPath $statePath) -or (Test-Path -LiteralPath $install))) {
+        throw 'Fresh requires an unused staging directory and no existing MarkWriter installation.'
+    }
     if (Test-Path -LiteralPath $statePath) {
         Assert-MarkWriterClosed
         $previous = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
@@ -255,12 +299,15 @@ if ($Phase -eq 'Prepare') {
         Rename-Item -LiteralPath $statePath -NewName $archive
         Write-Host "Preserved the failed Prepare receipt in $archive."
     }
-    $package = Read-Package $baseline
+    $package = if ($Phase -eq 'Fresh') { Read-Package $CandidateVersion } else { Read-Package $baseline }
     New-Item -ItemType Directory -Path $statePath, $fixture, $profile | Out-Null
-    $state = @{ schemaVersion = 1; phase = ''; os = $os.Caption; build = $os.BuildNumber; architecture = 'x64'
-                candidateVersion = $CandidateVersion; passed = $false; operations = @(); editor = $null; editorProgId = $null }
+    $state = @{ schemaVersion = 2; scenario = $Scenario; phase = ''; os = $os.Caption; build = $os.BuildNumber; architecture = 'x64'
+                candidateVersion = $CandidateVersion; passed = $false; operations = @()
+                original = @{ md = $null; markdown = $null }; editors = @{ md = $null; markdown = $null } }
 } else {
     $state = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+    if ($state.schemaVersion -ne 2 -or $state.scenario -ne $Scenario) { throw 'Use the original scenario and a current receipt.' }
+    if ($Scenario -eq 'Competing') { $expectedPrevious['Remove'] = 'OptIn' }
     if ($state.phase -cne $expectedPrevious[$Phase]) { throw "Expected the previous phase to be $($expectedPrevious[$Phase])." }
     if ($state.candidateVersion -cne $CandidateVersion) {
         throw 'Use the candidate version recorded by Prepare. Start from the guest checkpoint to test a different candidate.'
@@ -268,7 +315,23 @@ if ($Phase -eq 'Prepare') {
 }
 
 try {
+    if ($Phase -ne 'OptIn') {
+        foreach ($extension in '.md', '.markdown') {
+            $before = Get-ExpectedChoice $state $extension 'DoubleClick'
+            $state.operations += @{ phase = "before-$Phase"; extension = $extension
+                                    progId = $before.choice.ProgId; effective = $before.effective }
+        }
+    }
     switch ($Phase) {
+        Fresh {
+            Observe-ExplorerOpen $state 'before-install'
+            Install-Package $package
+            $state.candidate = Package-Receipt $package
+            Assert-EditorRegistration $binary $true
+            Observe-ExplorerOpen $state 'fresh'
+            Observe-ExplorerOpen $state 'fresh-once' 'OpenWith'
+            $state.passed = $true
+        }
         Prepare {
             Install-Package $package
             $state.baseline = Package-Receipt $package
@@ -276,7 +339,7 @@ try {
             $state.savedSha256 = Get-Hash $saved
             Exercise-Recovery $baseline -Seed
             $state.workspaceSha256 = Get-Hash $workspace
-            Write-Host 'Now choose a competing .md editor in Settings > Apps > Default apps before running Baseline.'
+            Write-Host 'Keep the original choices for both extensions and run Baseline.'
         }
         Baseline {
             Assert-PreservedFiles $state
@@ -302,7 +365,18 @@ try {
             Exercise-Recovery $CandidateVersion
             $state.workspaceSha256 = Get-Hash $workspace
             Assert-PreviewAssociations $state
+            Assert-EditorRegistration $binary $true
             Observe-ExplorerOpen $state 'upgraded'
+            Observe-ExplorerOpen $state 'upgrade-once' 'OpenWith' -Reverse
+        }
+        OptIn {
+            if ($Scenario -ne 'Competing') { throw 'Use the competing-editor run for the reversible Settings switch.' }
+            Assert-MarkWriterClosed
+            Assert-PreservedFiles $state
+            Assert-Installed $state.candidate
+            Observe-ExplorerOpen $state 'opt-in' 'OptIn'
+            Observe-ExplorerOpen $state 'opt-in-reverse' 'OptIn' -Reverse
+            Write-Host 'Restore the two original editors in Settings before running Remove.'
         }
         Remove {
             Assert-MarkWriterClosed
@@ -335,10 +409,7 @@ try {
                 (Get-Hash $unowned) -ne $unownedHash) {
                 throw 'The removal retry did not remove only the owned installation.'
             }
-            foreach ($extension in '.md', '.markdown') {
-                $key = Get-Item "HKLM:\Software\Classes\$extension\OpenWithProgids" -ErrorAction SilentlyContinue
-                if ($key -and $null -ne $key.GetValue('MarkWriter.Markdown')) { throw 'Removal retained a MarkWriter Open With registration.' }
-            }
+            Assert-EditorRegistration $binary $false
             Assert-PreservedFiles $state
             Assert-PreviewAssociations $state
             Observe-ExplorerOpen $state 'removed'

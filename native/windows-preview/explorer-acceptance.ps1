@@ -26,6 +26,7 @@ if ($Bundled) {
 if (!$DllPath -or !$ResultPath) { throw 'DLL and result paths are required.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName WindowsBase
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'
 using System;
@@ -35,6 +36,23 @@ public static class PreviewProcessIntegrity {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  static void VerifyTarget(IntPtr window, uint expectedPid) {
+    if (expectedPid == 0 || GetForegroundWindow() != window ||
+        GetWindowThreadProcessId(window, out uint owner) == 0 || owner != expectedPid)
+      throw new InvalidOperationException("Fixture Explorer window lost focus or changed owner.");
+  }
+  public static void DoubleClick(IntPtr window, uint expectedPid, int x, int y) {
+    VerifyTarget(window, expectedPid);
+    if (!SetCursorPos(x, y)) throw new InvalidOperationException("Cannot position the pointer over the fixture.");
+    for (int i = 0; i < 2; i++) {
+      VerifyTarget(window, expectedPid);
+      mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+      mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+      if (i == 0) System.Threading.Thread.Sleep(60);
+    }
+  }
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [StructLayout(LayoutKind.Sequential)]
   public struct WindowRect { public int Left, Top, Right, Bottom; }
@@ -287,7 +305,7 @@ try {
       elseif ($canonical.StartsWith('\\?\', [StringComparison]::Ordinal)) { $aliases += $canonical.Substring(4) }
       $aliases | Where-Object { $_ }
     }
-    function Invoke-ExplorerOpen($targets, [string]$phase) {
+    function Invoke-ExplorerOpen($targets, [string]$phase, $clickEvidence) {
       [PreviewProcessIntegrity]::SetForegroundWindow($explorerHwnd) | Out-Null
       # Explorer resolves the temp folder to its own path spelling. Match
       # selected items against those resolved paths, including any long names.
@@ -298,29 +316,27 @@ try {
         $window.Document.SelectItem($item, $selectFlags) | Out-Null
         $item.Path
       })
-      if ($targets.Count -gt 1 -or $HistoricalRollback) {
-        # FolderView selection updates asynchronously; query the final selection
-        # before sending Enter, including the historical single-file controls.
-        $matched = $false
-        for ($attempt=0; $attempt -lt 30; $attempt++) {
-          $selection = $window.Document.SelectedItems()
-          $selected = @($selection | ForEach-Object { $_.Path })
-          if ($HistoricalRollback) {
-            $sameSelection = $selected.Count -eq 1 -and [string]::Equals($paths[0], $selected[0], [StringComparison]::OrdinalIgnoreCase)
-          } else { $sameSelection = $selected.Count -eq $paths.Count -and !(Compare-Object $paths $selected) }
-          if ($sameSelection) {
-            $paths = $selected
-            $matched = $true
-            break
-          }
-          Start-Sleep -Milliseconds 100
+      # FolderView selection updates asynchronously; query the final selection
+      # before every gesture, including single-file reopens.
+      $matched = $false
+      for ($attempt=0; $attempt -lt 30; $attempt++) {
+        $selection = $window.Document.SelectedItems()
+        $selected = @($selection | ForEach-Object { $_.Path })
+        if ($HistoricalRollback) {
+          $sameSelection = $selected.Count -eq 1 -and [string]::Equals($paths[0], $selected[0], [StringComparison]::OrdinalIgnoreCase)
+        } else { $sameSelection = $selected.Count -eq $paths.Count -and !(Compare-Object $paths $selected) }
+        if ($sameSelection) {
+          $paths = $selected
+          $matched = $true
+          break
         }
-        if (!$matched) {
-          $actualNames = @($selected | ForEach-Object { [IO.Path]::GetFileName($_) })
-          throw ('Explorer selection differed from the requested fixtures. Selected: {0}; expected: {1}.' -f ($actualNames -join ', '), ($targets.Name -join ', '))
-        }
-        Write-Host ("Verified Explorer selected all {0} fixture files." -f $paths.Count)
+        Start-Sleep -Milliseconds 100
       }
+      if (!$matched) {
+        $actualNames = @($selected | ForEach-Object { [IO.Path]::GetFileName($_) })
+        throw ('Explorer selection differed from the requested fixtures. Selected: {0}; expected: {1}.' -f ($actualNames -join ', '), ($targets.Name -join ', '))
+      }
+      Write-Host ("Verified Explorer selected all {0} fixture files." -f $paths.Count)
       if ([PreviewProcessIntegrity]::GetForegroundWindow() -ne $explorerHwnd) { throw 'Explorer was not foreground for file activation' }
       if ($HistoricalRollback -and (![string]::Equals([IO.Path]::GetFileName($paths[0]), $targets[0].Name, [StringComparison]::Ordinal) -or
           ![string]::Equals([PreviewProcessIntegrity]::CanonicalPath($paths[0]),
@@ -338,8 +354,13 @@ try {
         $observation.executablePaths = @(Get-FixturePathSpellings $resolvedApp)
         $historicalActivations.Add($observation)
       }
-      # Enter activates Explorer's default verb for the actual current selection.
-      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      if ($QualifyDocumentOpening -and $phase -in 'cold', 'warm') {
+        $clickEvidence.selectionVerified = $true
+        Invoke-FixtureDoubleClick $item
+        $clickEvidence.doubleClickSent = $true
+      } else {
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      }
       $observation
     }
     function Trace-WebView($editor) {
@@ -352,7 +373,44 @@ try {
       $webviewProfile = Join-Path $env:LOCALAPPDATA 'com.markwriter.app/EBWebView'
       Write-Host "Default WebView2 data folder present: $(Test-Path -LiteralPath $webviewProfile)"
     }
-    function Open-ThroughExplorer($fixture, [string]$phase) {
+    function Get-FixtureClickablePoint {
+      param($node)
+      # PowerShell requires the explicit Point(double, double) constructor.
+      # The initial coordinates must never be used if UI Automation fails.
+      $point = [System.Windows.Point]::new(0, 0)
+      if ($node.TryGetClickablePoint([ref]$point)) { return $point }
+    }
+    function Invoke-FixtureDoubleClick($item) {
+      # Only a selected file in this run's foreground Explorer window may
+      # receive pointer input. Match both possible extension display settings.
+      if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$QualifyDocumentOpening) {
+        throw 'Double-click checks require the isolated candidate package runner.'
+      }
+      $view = [System.Windows.Automation.AutomationElement]::FromHandle($explorerHwnd)
+      $filter = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.SelectionItemPattern]::IsSelectedProperty, $true)
+      $names = @([IO.Path]::GetFileName($item.Path), [IO.Path]::GetFileNameWithoutExtension($item.Path))
+      for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        Start-Sleep -Milliseconds 100
+        $selected = @($window.Document.SelectedItems() | ForEach-Object { $_.Path })
+        if ($selected.Count -ne 1 -or $selected[0] -ine $item.Path) { continue }
+        $selectedNodes = @($view.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter) |
+          Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -cin $names })
+        if ($selectedNodes.Count -ne 1) { continue }
+        $point = Get-FixtureClickablePoint $selectedNodes[0]
+        if ($null -eq $point) { continue }
+        $hit = [System.Windows.Automation.AutomationElement]::FromPoint($point)
+        for ($depth=0; $hit -and $depth -lt 12; $depth++) {
+          if ([System.Windows.Automation.Automation]::Compare($hit, $selectedNodes[0])) {
+            [PreviewProcessIntegrity]::DoubleClick($explorerHwnd, $explorerPid, [int]$point.X, [int]$point.Y)
+            return
+          }
+          $hit = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+        }
+      }
+      throw "Cannot identify a safe double-click point for $($item.Path) in the selected fixture window."
+    }
+    function Open-ThroughExplorer($fixture, [string]$phase, $clickEvidence) {
       $ext = [IO.Path]::GetExtension($fixture.Name)
       $openCommand = [PreviewProcessIntegrity]::OpenCommand($ext)
       Write-Host "Effective $ext Open command: $openCommand"
@@ -363,15 +421,8 @@ try {
           throw "Historical Explorer association did not resolve to the verified installed binary for $ext."
         }
         $canonicalExpectedPath = [PreviewProcessIntegrity]::CanonicalPath($expectedPath)
-        $activation = Invoke-ExplorerOpen @($fixture) $phase
-      } else {
-        $item = $window.Document.Folder.ParseName($fixture.Name)
-        if (!$item) { throw 'Explorer file activation fixture missing' }
-        [PreviewProcessIntegrity]::SetForegroundWindow($explorerHwnd) | Out-Null
-        $window.Document.SelectItem($item, 29)
-        if ([PreviewProcessIntegrity]::GetForegroundWindow() -ne $explorerHwnd) { throw 'Explorer was not foreground for file activation' }
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       }
+      $activation = Invoke-ExplorerOpen @($fixture) $phase $clickEvidence
       $fixtureEditor = $null
       for ($i=0; $i -lt 100; $i++) {
         Start-Sleep -Milliseconds 200
@@ -433,7 +484,7 @@ try {
           } catch {}
         }
       }
-      if ($activation) { $activation.endedAtUtc = [DateTime]::UtcNow.ToString('o') }
+      if ($HistoricalRollback -and $activation) { $activation.endedAtUtc = [DateTime]::UtcNow.ToString('o') }
       Get-Process markwriter -ErrorAction SilentlyContinue | ForEach-Object {
         Write-Host "Observed editor PID $($_.Id), path $($_.Path), window $($_.MainWindowTitle)"
         if ($_.Path -ine $resolvedApp -or !$_.MainWindowHandle) { return }
@@ -477,17 +528,38 @@ try {
       }
       throw "Explorer open did not display the document body for $($fixture.Name)"
     }
-    $appProcess = Open-ThroughExplorer $fixtures[0] 'cold'
+    function Open-ObservedFixture($fixture, $phase) {
+      if (!$QualifyDocumentOpening) { return Open-ThroughExplorer $fixture $phase }
+      $attempt = @{ phase = $phase; paths = @((Join-Path $root $fixture.Name))
+                    selectionVerified = $false; doubleClickSent = $false
+                    startedAtUtc = [DateTime]::UtcNow.ToString('o'); displayed = $false }
+      try {
+        $editor = Open-ThroughExplorer $fixture $phase $attempt
+        $attempt.displayed = $true
+        $attempt.editorPid = $editor.Id
+        return $editor
+      } finally {
+        # Keep full paths only in the wrapper's private ETW directory. Decode
+        # and redact them even when the editor never receives the dispatch.
+        $attempt.endedAtUtc = [DateTime]::UtcNow.ToString('o')
+        $attempt | ConvertTo-Json -Depth 4 -Compress |
+          Add-Content -LiteralPath $env:MARKWRITER_EDITOR_ATTEMPTS -Encoding utf8
+      }
+    }
+    $appProcess = Open-ObservedFixture $fixtures[0] 'cold'
     if ([PreviewProcessIntegrity]::Rid($appProcess) -ne 8192 -or
         [PreviewProcessIntegrity]::AdministratorEnabled($appProcess)) {
       throw 'Explorer did not start the editor at ordinary user privilege.'
     }
     $cases.Add('cold Explorer Open verb opens a Unicode Markdown path at ordinary user privilege')
     Write-Host "Cold Explorer open verified in ordinary editor PID $($appProcess.Id)."
-    $warm = Open-ThroughExplorer $fixtures[1] 'warm'
+    $warm = Open-ObservedFixture $fixtures[1] 'warm'
     if ($warm.Id -ne $appProcess.Id -or ($HistoricalRollback -and $warm.StartTime -ne $appProcess.StartTime)) { throw 'Warm shell-open did not reuse the editor process' }
     $cases.Add('warm Explorer Open verb opens markdown in the running editor')
     Write-Host "Warm Explorer open reused editor PID $($warm.Id)."
+    if ($QualifyDocumentOpening) {
+      $cases.Add('Explorer double-click opened .md cold and .markdown warm in the same installed editor')
+    }
     $reopen = $fixtures[1]
     for ($cycle = 1; $cycle -le 12; $cycle++) {
       $editorRoot = [System.Windows.Automation.AutomationElement]::FromHandle($appProcess.MainWindowHandle)

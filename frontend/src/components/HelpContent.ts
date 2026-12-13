@@ -17,6 +17,15 @@ export const helpTopics: HelpTopic[] = [
     ],
   },
   {
+    id: 'default-editor', title: 'Choose a default editor', blocks: [
+      { kind: 'paragraph', text: 'To try MarkWriter once, right-click a .md or .markdown file and choose Open With → MarkWriter. Keep your current default unless you want MarkWriter to open files when you double-click them.' },
+      { kind: 'paragraph', text: 'On macOS, select a Markdown file in Finder and choose File → Get Info. Under Open with, select MarkWriter, click Change All… and confirm. Finder also supports .mdown and .mkd. The Quick Look button names the editor. The preview provider is a separate choice.' },
+      { kind: 'paragraph', text: 'On Windows, in Settings → Apps → Default apps, search for .md, select MarkWriter and confirm. Repeat for .markdown. Explorer registration covers these two extensions only.' },
+      { kind: 'paragraph', text: 'On Ubuntu, right-click a Markdown file in Files, choose Open With…, select MarkWriter and turn on Always use for this file type. Files groups .md, .markdown and .mkd as text/markdown.' },
+      { kind: 'paragraph', text: 'Double-click a different file of each type to check your choice. To switch back, repeat the same steps with your previous editor. If MarkWriter is missing, launch the installed app once and reopen the chooser.' },
+    ],
+  },
+  {
     id: 'markdown', title: 'Markdown conventions', blocks: [
       { kind: 'paragraph', text: 'Use a blank line to separate paragraphs. Headings begin with #, lists with - or a number, and blockquotes with >. Use **bold**, *italic*, backticks for inline code, and [label](address) for a link.' },
       { kind: 'example', label: 'A small document', code: '# Project notes\n\n- [ ] Review the draft\n- [x] Save a copy\n\n> A useful quotation\n\n[Project site](https://example.com)' },

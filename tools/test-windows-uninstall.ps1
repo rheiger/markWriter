@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'This test requires a disposable Windows runner.' }
+. "$PSScriptRoot/windows-editor-registration.ps1"
+Assert-EditorRegistration $env:MARKWRITER_BINARY $true
 $dir = Split-Path -Parent $env:MARKWRITER_BINARY
 $uninstaller = Join-Path $dir 'uninstall.exe'
 $dll = Join-Path $dir 'MarkWriterPreview.dll'
@@ -23,6 +25,7 @@ $lock = [IO.File]::Open($dll, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.Fi
 try {
     Invoke-Uninstall | Out-Null
     Check-OwnedInstall
+    Assert-EditorRegistration $env:MARKWRITER_BINARY $true
 } finally { $lock.Dispose() }
 
 function Release-FixturePreviewHosts {
@@ -66,10 +69,7 @@ try {
     if ((Get-Content -LiteralPath "$env:LOCALAPPDATA/com.markwriter.app/upgrade-sentinel.txt") -cne 'preserve user data') {
         throw 'Uninstall changed user data.'
     }
-    $openWith = Get-Item -LiteralPath "$classes\.md\OpenWithProgids" -ErrorAction SilentlyContinue
-    if ($openWith -and $null -ne $openWith.GetValue('MarkWriter.Markdown')) {
-        throw 'Uninstall left the registered MarkWriter ProgID.'
-    }
+    Assert-EditorRegistration $env:MARKWRITER_BINARY $false
     $report = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json -AsHashtable
     $wizard = Get-Content -Raw -LiteralPath 'package-acceptance-results/windows-interactive-upgrade.json' | ConvertFrom-Json
     if (!$wizard.passed -or $wizard.source -ne $env:GITHUB_SHA -or $wizard.candidate.assetSha256 -ne $report.assetSha256) {
@@ -89,6 +89,7 @@ try {
         'machine setup migrated verified public 2.7.3 per-user binaries and registration',
         'setup preserved unknown file, profile data, and competing per-user provider',
         'uninstall refused while the bundled DLL was locked',
+        'both Markdown extensions retained Settings and Open With registration until successful removal',
         'uninstall removed owned files and values while preserving competing registration and profile data'
     )
     $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receipt -Encoding utf8
