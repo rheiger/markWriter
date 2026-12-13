@@ -49,6 +49,22 @@ def wait(label, function, seconds=15):
     raise RuntimeError('Timed out waiting for '+label)
 
 
+def pointer_position():
+    raw = command('xdotool','getmouselocation','--shell',timeout=1)
+    matches = re.findall(r'(?m)^([XY])=(-?[0-9]+)$',raw)
+    positions = dict(matches)
+    if sorted(axis for axis, _ in matches) == ['X','Y']:
+        return int(positions['X']),int(positions['Y'])
+
+
+def move_pointer(point):
+    x,y = point
+    check(0 <= x < 1440 and 0 <= y < 900,'Pointer target lies outside the synthetic X11 display')
+    # A synchronous xdotool move can wait for coordinate change at an already reached point.
+    command('xdotool','mousemove',str(x),str(y),timeout=2)
+    wait(f'pointer at {x},{y}',lambda: pointer_position() == point,3)
+
+
 def explicit_choices(paths):
     result = {}
     for path in paths:
@@ -237,8 +253,14 @@ class Observer:
         x,y,w,h = node.queryComponent().getExtents(self.ats.DESKTOP_COORDS)
         check(0 <= x < 1440 and 0 <= y < 900 and w > 0 and h > 0 and x+w <= 1440 and y+h <= 900,
               'Accessible gesture target lies outside the synthetic X11 display')
-        base = ('xdotool','mousemove','--sync',str(x+w//2),str(y+h//2))
-        command(*base, 'click','--repeat',repeat,'--delay','100',button)
+        self.click_point((x+w//2,y+h//2),button,repeat)
+
+    def click_point(self, point, button='1', repeat='1'):
+        active = command('xdotool','getactivewindow',timeout=2)
+        check(active.isdecimal() and int(active) > 0,'Pointer click requires a foreground X11 window')
+        move_pointer(point)
+        check(command('xdotool','getactivewindow',timeout=2) == active,'Foreground changed before pointer click')
+        command('xdotool','click','--repeat',repeat,'--delay','100',button)
 
     def owned_window(self, wid, app, pid=None):
         if not wid.isdecimal() or int(wid) <= 0:
@@ -374,10 +396,10 @@ class Observer:
                                     r'open with(?:\s*[>›»]|\.{3}|…)')
         if point[2][-1] in '>›»':
             prior_submenu = self.ownership()
-            command('xdotool','mousemove','--sync',str(point[0]),str(point[1]))
+            move_pointer(point[:2])
             _,point = self.popup_row(self.phase+'-submenu',prior_submenu,point[:2],links|{menu['window']},
                                      r'other application(?:\.{3}|…)?')
-        command('xdotool','mousemove','--sync',str(point[0]),str(point[1]),'click','1')
+        self.click_point(point[:2])
 
     def owned_chooser(self):
         window = self.window(DOLPHIN)
@@ -487,9 +509,9 @@ class Observer:
         except (OSError, subprocess.SubprocessError):
             pass
         for args in (('xprop','-root','_NET_SUPPORTING_WM_CHECK','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST'),
-                     ('xdotool','getactivewindow')):
+                     ('xdotool','getactivewindow'), ('xdotool','getmouselocation','--shell')):
             try:
-                self.emit({'x11Command':list(args),'output':command(*args)})
+                self.emit({'x11Command':list(args),'output':command(*args,timeout=2)})
             except (OSError, subprocess.SubprocessError):
                 pass
         if self.dolphin and self.dolphin.poll() is None:
@@ -505,6 +527,7 @@ class Observer:
 
     def dispatch(self, label, fixture, app, choice=None, close=True):
         self.phase = label
+        self.latest_popups = []
         path, raw, sentinel, _ = fixture
         try:
             row = self.open_dolphin(path)
