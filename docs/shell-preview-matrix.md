@@ -42,7 +42,7 @@ fences. They apply independently of Finder routing.
 | `example.spec` | Literal RPM spec text | `.spec` under `com.markwriter.rpm-spec`; bounded UTF-8 fallback | MW Name and Version fields visible | MW Name and Version fields visible |
 | `source-fidelity.md`, `technical-writing.md`, `editor-gutters.md`, `example.markdown` | Markdown; explicit code and renderer labels inside the documents | `.md` and `.markdown` under `net.daringfireball.markdown` | MW checked visible prose or heading | MW checked visible prose or heading |
 | `example.mdown`, `example.mkd` | Markdown | Both suffixes declared under `com.markwriter.markdown-alias`, which conforms to the Markdown UTI | MW Markdown heading | MW Markdown heading |
-| `mixed-fences.md` | Markdown; unlabeled detection is bounded, explicit labels override it | `.md` under `net.daringfireball.markdown` | MW heading and prose reviewed; fence-level check open | MW heading and prose reviewed; fence-level check open |
+| `mixed-fences.md` | Markdown. The editor and HTML export can detect unlabeled code within [documented limits](supported-markdown.md#highlighting-unlabeled-code-fences). | `.md` under `net.daringfireball.markdown`. Finder colors recognized explicit labels and leaves unlabeled code plain. | MW heading and prose reviewed; fence-level check open | MW heading and prose reviewed; fence-level check open |
 
 The release coexistence cases observed both the native generic preview and the
 test competitor on `OtherFile`. The competitor also served `Dockerfile`.

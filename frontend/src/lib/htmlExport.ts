@@ -4,41 +4,56 @@ import { dotRenderer } from './dotRenderer'
 import { dbmlRenderer } from './dbmlRenderer'
 import { mathRenderer, createMathBudget } from './mathRenderer'
 import { plantumlRenderer } from './plantumlRenderer'
-import { addPlantUmlBytes, PLANTUML_DOCUMENT_LIMITS } from './plantumlBudget'
+import { PlantUmlBudget } from './plantumlBudget'
+import { showFenceSourceFallback } from './fenceFallback'
+import { MERMAID_INPUT_LIMIT, validateMermaidInput } from './mermaidInput'
 import tokenCss from './codeHighlight.css?inline'
 
 // Use the same parser as Preview; diagrams become inline SVG for offline viewing.
 export async function createHtmlExport(source: string, owner = `export:${crypto.randomUUID()}`, highlighting = true,
   detectUnlabeledCodeFences = true): Promise<string> {
   const doc = new DOMParser().parseFromString(renderMarkdownHtml(source, highlighting, detectUnlabeledCodeFences), 'text/html')
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'default' })
+  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
+    maxTextSize: MERMAID_INPUT_LIMIT, theme: 'default' })
   for (const element of Array.from(doc.querySelectorAll<HTMLElement>('[data-type="mermaid"]'))) {
-    const { svg } = await mermaid.render(`export-${crypto.randomUUID()}`, element.getAttribute('data-chart') ?? '')
-    element.innerHTML = svg
+    const chart = element.getAttribute('data-chart') ?? ''
+    try {
+      validateMermaidInput(chart)
+      const { svg } = await mermaid.render(`export-${crypto.randomUUID()}`, chart)
+      element.innerHTML = svg
+    } catch (error) {
+      showFenceSourceFallback(element, `Mermaid unavailable: ${String(error)}`, chart)
+    }
+    element.removeAttribute('data-chart')
   }
   for (const element of Array.from(doc.querySelectorAll<HTMLElement>('[data-type="dot"]'))) {
-    element.innerHTML = await dotRenderer.render(element.getAttribute('data-chart') ?? '', owner)
+    const chart = element.getAttribute('data-chart') ?? ''
+    try {
+      element.innerHTML = await dotRenderer.render(chart, owner)
+    } catch (error) {
+      showFenceSourceFallback(element, `DOT unavailable: ${String(error)}`, chart)
+    }
     element.className = 'dot-diagram'
     for (const name of ['data-chart', 'data-source-fence', 'data-notation']) element.removeAttribute(name)
   }
   const plantuml = Array.from(doc.querySelectorAll<HTMLElement>('[data-type="plantuml"]'))
   if (plantuml.length) {
     const abort = new AbortController(), deadline = setTimeout(() => abort.abort(), 10_000)
-    let aggregateBytes = 0
+    const budget = new PlantUmlBudget()
     try {
-      for (const [index, element] of plantuml.entries()) {
+      for (const element of plantuml) {
         const source = element.getAttribute('data-chart') ?? ''
-        aggregateBytes = addPlantUmlBytes(aggregateBytes, source)
         element.className = 'plantuml-diagram'
         try {
-          if (abort.signal.aborted || index >= PLANTUML_DOCUMENT_LIMITS.blocks || aggregateBytes > PLANTUML_DOCUMENT_LIMITS.inputBytes) throw new Error('PlantUML export budget exceeded')
+          if (abort.signal.aborted) throw new Error('PlantUML export time limit exceeded')
+          const budgetError = budget.admit(source)
+          if (budgetError) throw new Error(budgetError)
           element.innerHTML = await plantumlRenderer.render(source, owner, abort.signal)
         } catch (error) {
-          element.replaceChildren()
-          const status = doc.createElement('p'), fallback = doc.createElement('pre')
-          status.textContent = `PlantUML unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`
-          fallback.className = 'plantuml-source'; fallback.textContent = source
-          element.append(status, fallback)
+          // Preserve the exported PlantUML status paragraph before the source block.
+          const message = `PlantUML unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`
+          const fallback = showFenceSourceFallback(element, message, source, 'p')
+          fallback.className = 'plantuml-source'
         }
         for (const name of ['data-chart', 'data-source-fence', 'data-notation']) element.removeAttribute(name)
       }
@@ -83,24 +98,20 @@ export async function createHtmlExport(source: string, owner = `export:${crypto.
         } catch (error) {
           // Invalid/oversized math remains readable and inert in the exported
           // document; one unfinished expression cannot discard surrounding work.
-          element.replaceChildren()
-          const message = doc.createElement('p'), fallback = doc.createElement('pre')
-          message.textContent = `Math unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`
-          fallback.className = 'math-source'; fallback.textContent = source
-          element.append(message, fallback)
+          const fallback = showFenceSourceFallback(element, `Math unavailable: ${error instanceof Error ? error.message : 'rendering failed'}`, source)
+          fallback.className = 'math-source'
         }
         for (const name of ['data-chart', 'data-source-fence', 'data-notation']) element.removeAttribute(name)
       }
     } finally { clearTimeout(deadline); abort.abort(); releases.forEach(release => release()) }
   }
-  doc.querySelectorAll('[data-type="mermaid"]').forEach(element => element.removeAttribute('data-chart'))
   return `<!DOCTYPE html>
 <html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Exported Document</title><style>
 body{font-family:system-ui,sans-serif;max-width:900px;margin:0 auto;padding:32px;line-height:1.6;color:#222;background:#fff}
 pre{padding:16px;background:#f5f5f5;overflow:auto}code{font-family:ui-monospace,monospace;white-space:pre-wrap;white-space:break-spaces}pre code{white-space:pre}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:8px;text-align:left}
-.math-block{max-width:100%;overflow-x:auto}.math-source{white-space:pre-wrap;overflow-wrap:anywhere}
+.math-block{max-width:100%;overflow-x:auto}.math-source,.math-source code{white-space:pre-wrap;overflow-wrap:anywhere}
 blockquote{border-left:3px solid #bbb;padding-left:16px}img,svg{max-width:100%}
 ${tokenCss}
 ${mathCss}
