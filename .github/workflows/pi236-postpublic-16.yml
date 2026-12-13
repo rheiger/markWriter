@@ -1,0 +1,111 @@
+name: Installed public Windows Help 2.36.16
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths:
+      - '.github/workflows/pi236-postpublic-16.yml'
+      - '.github/qualification/pi236-postpublic-16/**'
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REVIEWED_SOURCE: '64795ad80cca27f2ec67552e80607361e932a198'
+      REVIEWED_TREE: '817986951162f6454acba0c7e2cea2784d27bc1f'
+      REVIEWED_INDEX_SHA256: 'f5f2ffcf3330d16953b07a536aa449e4ddc67d2f91dadf0e81877cb3e8818ec0'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: 'core.autocrlf'
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Check out the approved observation tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check tool custody before switching to the public tag
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'rheiger/markWriter' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_ARCH -cne 'X64' -or $env:RUNNER_OS -cne 'Windows' -or $env:ImageOS -cnotmatch '^win25(?:-|$)' -or
+              (git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Wrong runner, repository or scratch checkout' }
+          $tool = Join-Path $env:RUNNER_TEMP 'markwriter-postpublic-tools'
+          New-Item -ItemType Directory -Path $tool | Out-Null
+          $pins = @{
+            'public-inputs.mjs' = '856529f20811cb71c25db3a05dbfa97946bfc2cd018f867fca31d44069317971'
+            'observe-postpublic.mjs' = '8e6802c37c300c452fa55888e2982de3a4b598cbcb81bf09a1e746a3a2706afe'
+            'reviewed-index.json' = $env:REVIEWED_INDEX_SHA256
+          }
+          foreach ($name in $pins.Keys) {
+            $path = Join-Path $tool $name
+            Copy-Item -LiteralPath (Join-Path '.github/qualification/pi236-postpublic-16' $name) -Destination $path
+            if ((Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() -cne $pins[$name]) { throw "Wrong tool or inventory digest for $name" }
+          }
+      - name: Check out the qualified public release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v2.36.16
+          persist-credentials: false
+          clean: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Verify exact tag tree and prepare the ordinary WebView driver
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:REVIEWED_SOURCE -or $LASTEXITCODE) { throw 'Tag target differs' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -cne $env:REVIEWED_TREE -or $LASTEXITCODE) { throw 'Tag tree differs' }
+          if ((git status --porcelain --untracked-files=no) -or $LASTEXITCODE) { throw 'Tracked source changes' }
+          Write-Host "Public release $env:REVIEWED_SOURCE tree $env:REVIEWED_TREE index $env:REVIEWED_INDEX_SHA256"
+          rustup toolchain install 1.90.0 --profile minimal
+          if ($LASTEXITCODE) { throw 'Toolchain installation failed' }
+          cargo +1.90.0 install tauri-driver --version 2.1.0 --locked
+          if ($LASTEXITCODE) { throw 'Driver setup failed' }
+          ./tools/setup-edge-driver.ps1
+          ./tools/setup-windows-acceptance.ps1
+      - name: Download anonymously, install verified bytes and exercise both Help workflows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = $env:REVIEWED_SOURCE
+          $url = 'https://github.com/rheiger/markWriter/releases/tag/v2.36.16'
+          $tool = Join-Path $env:RUNNER_TEMP 'markwriter-postpublic-tools'
+          $plan = Join-Path $tool 'reviewed-index.json'
+          $stage = Join-Path $env:RUNNER_TEMP 'markwriter-public-approved'
+          $programDir = Join-Path $env:ProgramFiles 'MarkWriter'
+          if ((Test-Path -LiteralPath $programDir) -or (Test-Path -LiteralPath $stage)) { throw 'Use a fresh disposable runner' }
+          if ((Get-FileHash -LiteralPath $plan).Hash.ToLowerInvariant() -cne $env:REVIEWED_INDEX_SHA256) { throw 'Inventory changed' }
+          if ($env:GH_TOKEN -or $env:GITHUB_TOKEN -or $env:MARKWRITER_ACCEPTANCE) { throw 'Unexpected application environment' }
+          New-Item -ItemType Directory -Path postpublic-observation | Out-Null
+          node (Join-Path $tool 'public-inputs.mjs') $plan $source $url $stage
+          if ($LASTEXITCODE) { throw 'Public inputs rejected' }
+          $installer = Join-Path $stage 'MarkWriter-2.36.16-windows-x64.exe'
+          $expected = Get-Content -Raw -LiteralPath (Join-Path $stage 'verified-input.json') | ConvertFrom-Json
+          if ((Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant() -cne $expected.installerSha256 -or
+              (Get-AuthenticodeSignature -LiteralPath $installer).Status.ToString() -cne 'NotSigned') { throw 'Installer bytes or signature changed' }
+          $install = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode) { throw 'Public installer failed' }
+          $env:MARKWRITER_BINARY = Join-Path $programDir 'markwriter.exe'
+          if ((Get-FileHash -LiteralPath $env:MARKWRITER_BINARY).Hash.ToLowerInvariant() -cne $expected.installedExecutableSha256) {
+            throw 'Installed binary differs from tagged manifest'
+          }
+          $env:MARKWRITER_PROFILE_DIR = Join-Path $env:RUNNER_TEMP ('markwriter-postpublic-' + [guid]::NewGuid())
+          New-Item -ItemType Directory $env:MARKWRITER_PROFILE_DIR | Out-Null
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          & icacls $env:MARKWRITER_PROFILE_DIR /grant "$($identity):(OI)(CI)M" | Out-Null
+          if ($LASTEXITCODE) { throw 'Profile ACL failed' }
+          '{"version":1,"config":{"automaticUpdateChecks":false}}' |
+            Set-Content -Encoding utf8NoBOM -Path (Join-Path $env:MARKWRITER_PROFILE_DIR 'preferences.json')
+          & $env:MARKWRITER_GSUDO --integrity Medium node (Join-Path $tool 'observe-postpublic.mjs') $plan $source $url $stage
+          if ($LASTEXITCODE) { throw 'Ordinary installed Help observation failed' }
+      - name: Retain only the synthetic receipt and WebView images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: postpublic-windows-23616
+          path: postpublic-observation/
+          if-no-files-found: error
+          retention-days: 7

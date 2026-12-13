@@ -1,0 +1,95 @@
+{
+  "files": {
+    "INSTALL-UPGRADE-ROLLBACK.md": {
+      "sha256": "4104b74bfbaa7d91a47ed821963ad7095e867f8ff1a587f87d653c4949317adc",
+      "size": 17084
+    },
+    "MarkWriter-2.36.16-debian-13-x64-dolphin-preview.deb": {
+      "sha256": "e15ba884ac4873e0938efd3c822eccfea6f841bd8d8cc8add76235df7773d8d3",
+      "size": 10288
+    },
+    "MarkWriter-2.36.16-debian-13-x64-sushi-preview.zip": {
+      "sha256": "7b790dd9b4e6f805f677b955a037986d00afe7a9f2ade290c9f052f5f62f6eee",
+      "size": 3930
+    },
+    "MarkWriter-2.36.16-macos-arm64.dmg": {
+      "sha256": "7212963485093bdcbf4b2eb2cf8eb48846ab11c00f0629cb990959a727c7425d",
+      "size": 16259008
+    },
+    "MarkWriter-2.36.16-samples.zip": {
+      "sha256": "a806cef8ec9879287d06f8d04a071921100874fe84405985ec2db6a40020bf80",
+      "size": 21939
+    },
+    "MarkWriter-2.36.16-ubuntu-26.04-x64-dolphin-preview.deb": {
+      "sha256": "f35698ddebde03e1582f2bdd7bd1242a45da39fcde2397b8e485530a10a2bbc4",
+      "size": 11440
+    },
+    "MarkWriter-2.36.16-ubuntu-26.04-x64-sushi-preview.zip": {
+      "sha256": "416fdc5cc2f02840d997076529618bf43a6d6efa11dba7ca5cf8b66f90d2a077",
+      "size": 3930
+    },
+    "MarkWriter-2.36.16-ubuntu-26.04-x64.deb": {
+      "sha256": "7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e",
+      "size": 10827978
+    },
+    "MarkWriter-2.36.16-windows-x64.exe": {
+      "sha256": "a4406b3cece4a98967e75b2746f982d778960db65904ff62eae294ac4c4a5f30",
+      "size": 8321317
+    },
+    "SHA256SUMS": {
+      "sha256": "e64f6cb0d3aaabe2667f6cfd4507e0997b65b4ee2bf6221cf9b24612c956d515",
+      "size": 1977
+    },
+    "THIRD_PARTY_NOTICES.txt": {
+      "sha256": "d0c5b4fa635396f16cb9e3976fa4a386599d3092d99f0fcb30121e98d225d2c3",
+      "size": 5160552
+    },
+    "dolphin-debian.preview.json": {
+      "sha256": "aa18c3fe706c8dd0228142c21394aea1ff6c4d5ab9c862c396b17a52b304b9d6",
+      "size": 1205
+    },
+    "dolphin.preview.json": {
+      "sha256": "d9836b18e6ad173c01f59bf0d16a8feadf8928a5914ced01a17ea3c1f93b73e7",
+      "size": 1197
+    },
+    "explorer.preview.json": {
+      "sha256": "0a5137a30f02efd17420486ee58083278ae64615243795de521fadc4711f61ed",
+      "size": 20986
+    },
+    "macos-arm64.manifest.json": {
+      "sha256": "5c8af09d0a7ddb4ccc0b34bade8b85277b728e5dc5cdbf96f932a5279ae2d5c5",
+      "size": 34111
+    },
+    "macos-finder-acceptance.json": {
+      "sha256": "c2b5e9a6853a2ac832b4087245a493a39d296e198091ba77f49ad00b34cc7daf",
+      "size": 383214
+    },
+    "release-manifest.json": {
+      "sha256": "77143fa50157484d55d85fde4591928182283ffaec458a240c6ca3ac2fbafae0",
+      "size": 167095
+    },
+    "sushi-debian.preview.json": {
+      "sha256": "02c32092f2c7fa47441144e2890900d2cde85b11e09b371c16425f468e0e0153",
+      "size": 1331
+    },
+    "sushi.preview.json": {
+      "sha256": "a075078251788900698d9ee4fd07dbaaf02f15ac0bf7e8dbe62ecf4425c2bbc5",
+      "size": 1306
+    },
+    "ubuntu-26.04-x64.manifest.json": {
+      "sha256": "e05fd92116f2742d68b7b0432151c03b57b8c17664b8294b034338cf19bc684a",
+      "size": 46123
+    },
+    "windows-x64.manifest.json": {
+      "sha256": "f8120189e0b5ac149fae3352cb471a3753d362d11df0df554b2a50f3ba8e846d",
+      "size": 44166
+    }
+  },
+  "identity": {
+    "phase": "tagged",
+    "source": "64795ad80cca27f2ec67552e80607361e932a198",
+    "version": "2.36.16"
+  },
+  "kind": "reviewed-public-inventory",
+  "passed": true
+}
