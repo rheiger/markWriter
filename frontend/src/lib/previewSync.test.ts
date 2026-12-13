@@ -85,6 +85,89 @@ it('does not navigate from stale Preview correspondence', () => {
   } finally { sync.dispose(); scroller.remove(); vi.unstubAllGlobals() }
 })
 
+function mirroredLinkRange(source: string, start: string, startOffset: number, end: string, endOffset: number) {
+  const map = renderMappedMarkdown(source, { documentId: 'link-boundary', revision: 1, generation: 1 })
+  const root = document.createElement('div'); root.tabIndex = 0; root.innerHTML = map.html
+  const spans = Array.from(root.querySelectorAll<HTMLElement>('[data-mw-text]'))
+  const locate = (text: string) => {
+    const node = spans.find(span => span.textContent === text)?.firstChild
+    if (!(node instanceof Text)) throw new Error(`Missing rendered text: ${text}`)
+    return node
+  }
+  const actualStart = locate(start), actualEnd = locate(end)
+  const scroller = document.createElement('div'); scroller.append(root); document.body.append(scroller); root.focus()
+  vi.stubGlobal('requestAnimationFrame', () => 1); vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const view = { scrollDOM: document.createElement('div'), documentTop: 0,
+    state: EditorState.create({ doc: source }), dispatch(transaction: Parameters<EditorState['update']>[0]) { this.state = this.state.update(transaction).state },
+  } as unknown as EditorView
+  const sync = synchronizePreview({ view, root, scroller, getMap: () => map, getSource: () => source, valid: () => true })
+  const selection = window.getSelection()!
+  try {
+    root.querySelector('a')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    selection.setBaseAndExtent(actualStart, startOffset, actualEnd, endOffset)
+    root.querySelector('a')!.dispatchEvent(new Event('pointerup', { bubbles: true }))
+    return { range: view.state.selection.main, selected: selection.toString() }
+  } finally {
+    sync.dispose(); selection.removeAllRanges(); scroller.remove(); vi.unstubAllGlobals()
+  }
+}
+
+it.each(['\n', '\r\n'])('mirrors a link label exactly across equivalent adjacent DOM boundaries (%j)', newline => {
+  const source = `Before [active 🌍 link](https://example.test/) after${newline}`
+  const before = 'Before ', label = 'active 🌍 link', after = ' after'
+  const start = source.indexOf('active 🌍 link'), end = start + 'active 🌍 link'.length
+  for (const [anchor, anchorOffset, head, headOffset, expected] of [
+    [before, before.length, label, label.length, { anchor: start, head: end }],
+    [label, label.length, before, before.length, { anchor: end, head: start }],
+    [label, 0, after, 0, { anchor: start, head: end }],
+    [before, before.length, after, 0, { anchor: start, head: end }],
+    [after, 0, label, 0, { anchor: end, head: start }],
+  ] as const) {
+    const { range, selected } = mirroredLinkRange(source, anchor, anchorOffset, head, headOffset)
+    expect(selected).toBe('active 🌍 link')
+    expect({ anchor: range.anchor, head: range.head }).toEqual(expected)
+  }
+})
+
+it('keeps direct and nested inline link-label selections exact without crossing syntax', () => {
+  const source = 'Before [**active** export link](https://example.test/) after'
+  const start = source.indexOf('active'), end = source.indexOf(' link') + ' link'.length
+  const direct = mirroredLinkRange(source, 'active', 0, ' export link', ' export link'.length)
+  expect(direct.selected).toBe('active export link')
+  expect({ anchor: direct.range.anchor, head: direct.range.head }).toEqual({ anchor: start, head: end })
+  const boundary = mirroredLinkRange(source, 'Before ', 'Before '.length, ' export link', ' export link'.length)
+  expect({ anchor: boundary.range.anchor, head: boundary.range.head }).toEqual({ anchor: start, head: end })
+})
+
+it('does not normalize across a block break or an atom', () => {
+  const newline = 'Before\n[label](https://example.test/)'
+  const acrossBreak = mirroredLinkRange(newline, 'Before', 'Before'.length, 'label', 'label'.length)
+  expect({ anchor: acrossBreak.range.anchor, head: acrossBreak.range.head }).toEqual({ anchor: 'Before'.length, head: newline.indexOf('label') + 'label'.length })
+
+  const atom = 'Before ![image](image.png) [label](https://example.test/)'
+  const acrossAtom = mirroredLinkRange(atom, 'Before ', 'Before '.length, 'label', 'label'.length)
+  expect({ anchor: acrossAtom.range.anchor, head: acrossAtom.range.head }).toEqual({ anchor: 'Before '.length, head: atom.indexOf('label') + 'label'.length })
+})
+
+it('preserves a collapsed-equivalent boundary caret', () => {
+  const source = 'Before [label](https://example.test/)'
+  const result = mirroredLinkRange(source, 'Before ', 'Before '.length, 'label', 0)
+  expect(result.selected).toBe('')
+  expect({ anchor: result.range.anchor, head: result.range.head }).toEqual({ anchor: 'Before '.length, head: source.indexOf('label') })
+})
+
+it('does not pull direct plain-text or inline-sibling selections into a link', () => {
+  const direct = 'Before [label](https://example.test/)'
+  const plain = mirroredLinkRange(direct, 'Before ', 0, 'Before ', 'Before '.length)
+  expect({ anchor: plain.range.anchor, head: plain.range.head }).toEqual({ anchor: 0, head: 'Before '.length })
+
+  const nested = '*Before*[label](https://example.test/)'
+  const sibling = mirroredLinkRange(nested, 'Before', 0, 'Before', 'Before'.length)
+  expect({ anchor: sibling.range.anchor, head: sibling.range.head }).toEqual({ anchor: nested.indexOf('Before'), head: nested.indexOf('Before') + 'Before'.length })
+  const label = mirroredLinkRange(nested, 'Before', 'Before'.length, 'label', 'label'.length)
+  expect({ anchor: label.range.anchor, head: label.range.head }).toEqual({ anchor: nested.indexOf('label'), head: nested.indexOf('label') + 'label'.length })
+})
+
 it('keeps the clicked diagram block when a later collapsed SVG caret points into another diagram', () => {
   const source = '# Heading\n\n```dot\ndigraph {a -> b}\n```\n\n```dot\ndigraph {c -> d}\n```\n'
   const map = renderMappedMarkdown(source, { documentId: 'A', revision: 1, generation: 1 })

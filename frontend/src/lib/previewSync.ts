@@ -18,6 +18,12 @@ export function interpolateAnchors(anchors: Anchor[], value: number, pane: Pane)
 }
 
 export function previewPoint(root: HTMLElement, map: PreviewMap, node: Node, offset: number, bias: number): { position: number; exact: boolean } | null {
+  const point = previewEndpoint(root, map, node, offset, bias)
+  return point && { position: point.position, exact: point.exact }
+}
+
+interface PreviewEndpoint { position: number; exact: boolean; span?: HTMLElement; segment?: PreviewMap['segments'][number]; offset?: number }
+function previewEndpoint(root: HTMLElement, map: PreviewMap, node: Node, offset: number, bias: number): PreviewEndpoint | null {
   if (!root.contains(node)) return null
   const element = node instanceof Element ? node : node.parentElement
   const span = element?.closest<HTMLElement>('[data-mw-text]')
@@ -25,11 +31,54 @@ export function previewPoint(root: HTMLElement, map: PreviewMap, node: Node, off
   if (span && segment) {
     const range = document.createRange(); range.selectNodeContents(span)
     try { range.setEnd(node, offset) } catch { return null }
-    return { position: sourceOffset(segment, Math.min(segment.text.length, range.toString().length), bias), exact: true }
+    const rendered = Math.min(segment.text.length, range.toString().length)
+    return { position: sourceOffset(segment, rendered, bias), exact: true, span, segment, offset: rendered }
   }
   const container = element?.closest<HTMLElement>('[data-mw-block]')
   const block = container && map.blocks[Number(container.dataset.mwBlock)]
   return block ? { position: bias > 0 ? block.from : block.to, exact: false } : null
+}
+
+function adjacentTextSpan(root: HTMLElement, span: HTMLElement, forward: boolean) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+  walker.currentNode = span
+  for (let step = 0; step < 32; step++) {
+    const node = (forward ? walker.nextNode() : walker.previousNode()) as HTMLElement | null
+    if (!node) return null
+    if (span.contains(node)) continue
+    if (node.matches('br,img,svg,[data-type]')) return null
+    if (node.matches('[data-mw-text]')) return node
+  }
+  return null
+}
+
+function equivalentTextBoundary(root: HTMLElement, map: PreviewMap, endpoint: PreviewEndpoint, selection: Selection) {
+  if (!endpoint.exact || !endpoint.span || !endpoint.segment) return null
+  const next = endpoint.offset === endpoint.segment.text.length ? adjacentTextSpan(root, endpoint.span, true) : undefined
+  const previous = endpoint.offset === 0 ? adjacentTextSpan(root, endpoint.span, false) : undefined
+  const beforeSpan = next ? endpoint.span : previous, afterSpan = next ?? endpoint.span
+  const beforeSegment = next ? endpoint.segment : previous && map.segments[Number(previous.dataset.mwText)]
+  const afterSegment = next ? map.segments[Number(next.dataset.mwText)] : endpoint.segment
+  if (!beforeSpan || !afterSpan || !beforeSegment || !afterSegment || beforeSegment.block !== afterSegment.block) return null
+  const gap = document.createRange()
+  try { gap.setStartAfter(beforeSpan); gap.setEndBefore(afterSpan) } catch { return null }
+  const between = gap.cloneContents()
+  if (between.textContent || between.querySelector('br,img,svg,[data-type]')) return null
+  const inline = 'a,strong,em,del,mark,code'
+  const beforeInline = !!beforeSpan.closest(inline), afterInline = !!afterSpan.closest(inline)
+  const range = selection.rangeCount ? selection.getRangeAt(0) : null
+  const selected = (span: HTMLElement) => {
+    if (!range) return false
+    const first = descendantTextPoint(span, 0), last = descendantTextPoint(span, span.textContent?.length ?? 0)
+    if (!first || !last) return false
+    if (range.startContainer === last.node && range.startOffset === last.offset) return false
+    if (range.endContainer === first.node && range.endOffset === first.offset) return false
+    return range.intersectsNode(span)
+  }
+  const includesBefore = selected(beforeSpan), includesAfter = selected(afterSpan)
+  if (next && afterInline && includesAfter && !includesBefore) return sourceOffset(afterSegment, 0, 1)
+  if (previous && beforeInline && includesBefore && !includesAfter) return sourceOffset(beforeSegment, beforeSegment.text.length, -1)
+  return null
 }
 
 // Source-map offsets and DOM Range text offsets both count UTF-16 code units.
@@ -164,14 +213,22 @@ export function synchronizePreview({ view, root, scroller: pv, getMap, getSource
     const map = alive(); if (!map) return
     const selection = window.getSelection()
     const forward = !selection || selection.anchorNode === selection.focusNode && selection.anchorOffset <= selection.focusOffset || !!(selection.anchorNode && selection.focusNode && selection.anchorNode.compareDocumentPosition(selection.focusNode) & Node.DOCUMENT_POSITION_FOLLOWING)
-    let anchor = selection?.anchorNode && previewPoint(root, map, selection.anchorNode, selection.anchorOffset, forward ? 1 : -1)
-    let head = selection?.focusNode && previewPoint(root, map, selection.focusNode, selection.focusOffset, forward ? -1 : 1)
+    let anchor = selection?.anchorNode && previewEndpoint(root, map, selection.anchorNode, selection.anchorOffset, forward ? 1 : -1)
+    let head = selection?.focusNode && previewEndpoint(root, map, selection.focusNode, selection.focusOffset, forward ? -1 : 1)
     const atom = fallback?.closest('[data-type="mermaid"],[data-type="dot"],[data-type="dbml"],[data-type="math"],img')
     if (atom || (!anchor || !head) && fallback) {
-      anchor = previewPoint(root, map, atom ?? fallback!, 0, 1)
-      head = previewPoint(root, map, atom ?? fallback!, 0, -1)
+      anchor = previewEndpoint(root, map, atom ?? fallback!, 0, 1)
+      head = previewEndpoint(root, map, atom ?? fallback!, 0, -1)
     }
     if (!anchor || !head) return
+    // Native selections can report either side of an adjacent rendered-text boundary.
+    // When the two points are equivalent and have no rendered content between them,
+    // prefer the label-side source offset over adjacent Markdown syntax.
+    if (selection && !selection.isCollapsed) {
+      const a = equivalentTextBoundary(root, map, anchor, selection), h = equivalentTextBoundary(root, map, head, selection)
+      if (a != null) anchor = { ...anchor, position: a }
+      if (h != null) head = { ...head, position: h }
+    }
     const coordinates = coordinateMap()
     const a = Math.max(0, Math.min(view.state.doc.length, coordinates.toEditor(anchor.position))), h = Math.max(0, Math.min(view.state.doc.length, coordinates.toEditor(head.position)))
     const effects: ReturnType<typeof unfoldEffect.of>[] = []
