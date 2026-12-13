@@ -85,16 +85,13 @@ it('does not navigate from stale Preview correspondence', () => {
   } finally { sync.dispose(); scroller.remove(); vi.unstubAllGlobals() }
 })
 
-function mirroredLinkRange(source: string, start: string, startOffset: number, end: string, endOffset: number) {
+type TestPoint = readonly [Node, number]
+
+function mirrorPreviewRange(source: string, points: (spans: HTMLElement[]) => readonly [TestPoint, TestPoint]) {
   const map = renderMappedMarkdown(source, { documentId: 'link-boundary', revision: 1, generation: 1 })
   const root = document.createElement('div'); root.tabIndex = 0; root.innerHTML = map.html
   const spans = Array.from(root.querySelectorAll<HTMLElement>('[data-mw-text]'))
-  const locate = (text: string) => {
-    const node = spans.find(span => span.textContent === text)?.firstChild
-    if (!(node instanceof Text)) throw new Error(`Missing rendered text: ${text}`)
-    return node
-  }
-  const actualStart = locate(start), actualEnd = locate(end)
+  const [[actualStart, startOffset], [actualEnd, endOffset]] = points(spans)
   const scroller = document.createElement('div'); scroller.append(root); document.body.append(scroller); root.focus()
   vi.stubGlobal('requestAnimationFrame', () => 1); vi.stubGlobal('cancelAnimationFrame', vi.fn())
   const view = { scrollDOM: document.createElement('div'), documentTop: 0,
@@ -112,6 +109,17 @@ function mirroredLinkRange(source: string, start: string, startOffset: number, e
   }
 }
 
+function mirroredLinkRange(source: string, start: string, startOffset: number, end: string, endOffset: number) {
+  return mirrorPreviewRange(source, spans => {
+    const locate = (text: string) => {
+      const node = spans.find(span => span.textContent === text)?.firstChild
+      if (!(node instanceof Text)) throw new Error(`Missing rendered text: ${text}`)
+      return node
+    }
+    return [[locate(start), startOffset], [locate(end), endOffset]]
+  })
+}
+
 it.each(['\n', '\r\n'])('mirrors a link label exactly across equivalent adjacent DOM boundaries (%j)', newline => {
   const source = `Before [active 🌍 link](https://example.test/) after${newline}`
   const before = 'Before ', label = 'active 🌍 link', after = ' after'
@@ -127,6 +135,17 @@ it.each(['\n', '\r\n'])('mirrors a link label exactly across equivalent adjacent
     expect(selected).toBe('active 🌍 link')
     expect({ anchor: range.anchor, head: range.head }).toEqual(expected)
   }
+})
+
+it.each([false, true])('keeps a CRLF-prefixed link label exact at an aliased boundary (reverse: %s)', reverse => {
+  const source = '# Heading\r\n\r\nA [label](https://example.test/) Z'
+  const result = reverse
+    ? mirroredLinkRange(source, 'label', 'label'.length, 'A ', 'A '.length)
+    : mirroredLinkRange(source, 'A ', 'A '.length, 'label', 'label'.length)
+  const normalized = source.replaceAll('\r\n', '\n'), start = normalized.indexOf('label')
+  expect(result.selected).toBe('label')
+  expect({ from: result.range.from, to: result.range.to }).toEqual({ from: start, to: start + 'label'.length })
+  expect(result.range.anchor > result.range.head).toBe(reverse)
 })
 
 it('keeps direct and nested inline link-label selections exact without crossing syntax', () => {
@@ -166,6 +185,30 @@ it('does not pull direct plain-text or inline-sibling selections into a link', (
   expect({ anchor: sibling.range.anchor, head: sibling.range.head }).toEqual({ anchor: nested.indexOf('Before'), head: nested.indexOf('Before') + 'Before'.length })
   const label = mirroredLinkRange(nested, 'Before', 'Before'.length, 'label', 'label'.length)
   expect({ anchor: label.range.anchor, head: label.range.head }).toEqual({ anchor: nested.indexOf('label'), head: nested.indexOf('label') + 'label'.length })
+})
+
+function mirroredElementRange(reverse: boolean, first: 'previous-end' | 'label-start', second: 'label-end' | 'following-start', highlighted = false) {
+  return mirrorPreviewRange('A [label](url) Z', ([before, label, after]) => {
+    if (highlighted) label.innerHTML = '<span class="hljs-string">label</span>'
+    const inside = highlighted ? label.firstElementChild! : label
+    const start: TestPoint = first === 'previous-end' ? [before, before.childNodes.length] : [inside, 0]
+    const end: TestPoint = second === 'following-start' ? [after, 0] : [inside, inside.childNodes.length]
+    return reverse ? [end, start] : [start, end]
+  })
+}
+
+it.each([false, true])('maps element endpoints on both link boundaries in either direction (reverse: %s)', reverse => {
+  for (const [first, second] of [['previous-end', 'label-end'], ['label-start', 'following-start'], ['previous-end', 'following-start']] as const) {
+    const result = mirroredElementRange(reverse, first, second)
+    expect(result.selected).toBe('label')
+    expect([result.range.anchor, result.range.head]).toEqual(reverse ? [8, 3] : [3, 8])
+  }
+})
+
+it.each([false, true])('maps child-highlight element endpoints without Markdown delimiters (reverse: %s)', reverse => {
+  const result = mirroredElementRange(reverse, 'previous-end', 'label-end', true)
+  expect(result.selected).toBe('label')
+  expect([result.range.anchor, result.range.head]).toEqual(reverse ? [8, 3] : [3, 8])
 })
 
 it('keeps the clicked diagram block when a later collapsed SVG caret points into another diagram', () => {

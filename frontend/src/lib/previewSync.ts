@@ -69,11 +69,11 @@ function equivalentTextBoundary(root: HTMLElement, map: PreviewMap, endpoint: Pr
   const range = selection.rangeCount ? selection.getRangeAt(0) : null
   const selected = (span: HTMLElement) => {
     if (!range) return false
-    const first = descendantTextPoint(span, 0), last = descendantTextPoint(span, span.textContent?.length ?? 0)
-    if (!first || !last) return false
-    if (range.startContainer === last.node && range.startOffset === last.offset) return false
-    if (range.endContainer === first.node && range.endOffset === first.offset) return false
-    return range.intersectsNode(span)
+    // A mapped element can be the endpoint at child index 0 or childNodes.length.
+    // Touching this boundary does not select any of the span's actual text.
+    const text = descendantTextRange(span, 0, span.textContent?.length ?? 0)
+    return !!text && range.compareBoundaryPoints(Range.END_TO_START, text) < 0 &&
+      range.compareBoundaryPoints(Range.START_TO_END, text) > 0
   }
   const includesBefore = selected(beforeSpan), includesAfter = selected(afterSpan)
   if (next && afterInline && includesAfter && !includesBefore) return sourceOffset(afterSegment, 0, 1)
