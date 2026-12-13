@@ -8,6 +8,7 @@ import sys
 from PIL import Image
 
 import chooser as visible
+from incumbent_seed import displace_text_default
 
 PHASES = ('before', 'baseline', 'upgraded', 'rolled-back', 'candidate-return', 'removed', 'reinstalled')
 MARK = visible.MARK
@@ -127,7 +128,8 @@ def main(mode, phase):
     menu = open_with_list(window, fixtures[0][0], phase, expect_installed)
     events = []
     if mode == 'incumbent' and phase == 'before':
-        path, _, sentinel = fixtures[0]
+        path, raw, sentinel = fixtures[0]
+        displace_text_default(visible, window, path, raw, sentinel, 'before-incumbent-preseed', initial)
         consent = visible.chooser(window, path, phase+'-incumbent', 'Text Editor', True)
         opened_before = visible.text_editor(path, sentinel, phase+'-seed')
         check(visible.expect_choice(TEXT, TEXT)['effective'] == TEXT, 'Visible incumbent selection failed')

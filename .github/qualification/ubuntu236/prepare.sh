@@ -41,7 +41,7 @@ common=(iproute2 dbus-x11 desktop-file-utils xauth xvfb fonts-dejavu-core xdotoo
 case "$KIND" in
   editor)
     bash tools/setup-linux-packages.sh package
-    ubuntu_apt_install --no-install-recommends -y "${common[@]}" gnome-text-editor python3-gi
+    ubuntu_apt_install --no-install-recommends -y "${common[@]}" gnome-text-editor python3-gi mousepad:amd64=0.7.0-1
     ;;
   sushi)
     prepare_ubuntu_apt
