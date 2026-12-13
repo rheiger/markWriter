@@ -30,7 +30,7 @@ check(oversizedPage.contains("truncated") && oversizedPage.contains("Table examp
 check(!oversizedPage.contains("data-language=") && !oversizedPage.contains("<script>"), "oversized Markdown never enriches a partial fence")
 let boundaryPrefix = String(repeating: "a", count: 65_535) + "€" + String(repeating: "z", count: PreviewRenderer.limit)
 let boundaryPage = PreviewRenderer.render(data: Data(boundaryPrefix.utf8), extension: "md")
-check(boundaryPage.contains("truncated") && boundaryPage.contains(String(repeating: "a", count: 65_535)), "UTF-8 prefix ends safely at a multibyte boundary")
+check(boundaryPage.contains("truncated") && boundaryPage.replacingOccurrences(of: "<wbr>", with: "").contains(String(repeating: "a", count: 65_535) + "</pre>"), "UTF-8 prefix ends safely at a multibyte boundary")
 var invalidPrefix = Data([0xff]); invalidPrefix.append(Data(repeating: 65, count: PreviewRenderer.limit))
 check(PreviewRenderer.render(data: invalidPrefix, extension: "md").contains("UTF-8"), "invalid oversized Markdown is not decoded lossily")
 check(PreviewRenderer.render(data: Data([0xff]), extension: "md").contains("UTF-8"), "encoding fallback")
@@ -234,7 +234,7 @@ let longPage = PreviewRenderer.render(data: Data(longLiteral.utf8), extension: "
 check(longPage.contains("<pre><!---->&#13;\n" + edgeRun + cluster + "<wbr>&lt;wbr&gt;&amp;&quot;&lt;/pre&gt;&lt;script&gt;&#13;\n") &&
       longPage.contains("e\u{301}<wbr>b\n") && longPage.contains("&#13;\nlast\n\n</pre>"),
       "soft breaks preserve whole graphemes, escaped markup and original line endings")
-for sample in [String(repeating: "x", count: 65_536), String(repeating: "🧪", count: 32_768),
+for sample in [String(repeating: "x", count: 4_096), String(repeating: "🧪", count: 1_024),
                String(repeating: "word\tword word\r\n", count: 6000)] {
     check(!PreviewRenderer.render(data: Data(sample.utf8), extension: "m").contains("<wbr>"),
           "short and whitespace-bounded source keep the existing markup")
@@ -250,10 +250,13 @@ for (suffix, language) in [("m", "objectivec"), ("mm", "objectivecpp"), ("c", "c
           page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun + "</pre>"),
           "recognized \(suffix) has a complete, wrappable HTML fallback even below the color limit")
 }
-for count in [65_535, 65_536, 65_537] {
-    let source = declaration + String(repeating: "x", count: count - declaration.utf16.count)
+for count in [4_095, 4_096, 4_097, 16_384, 65_535, 65_536, 65_537] {
+    let token = String(repeating: "x", count: count)
+    let source = declaration + token
     let page = PreviewRenderer.render(data: Data(source.utf8), extension: "m")
-    check(page.contains("<wbr>") == (count > 65_536), "soft breaks use total UTF-16 length at \(count)")
+    check(page.components(separatedBy: "<wbr>").count - 1 == (count - 1) / 4096 &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(token + "</pre>"),
+          "soft breaks follow the unbroken run at \(count) bytes")
 }
 for (suffix, source, marker) in [
     ("json", "{\"a\":\"\(longRun)\"}", "&quot;a&quot; : &quot;"),

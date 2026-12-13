@@ -187,13 +187,12 @@ enum PreviewRenderer {
         return firstLine + preserved
     }
 
-    // All standalone source can reach the PDF path, even with a language
-    // marker. WebKit can overprint an unbroken word across its HTML text
-    // nodes at 65,536 UTF-16 units. Add soft wrap opportunities without inserting
-    // source characters. Split before escaping, and only between graphemes.
-    private static func sourceContent(_ text: String, markdownRow: Bool = false) -> String {
+    // Long runs can overprint across WebKit's text nodes, or lose their
+    // tail at a syntax style change even before the parser splits a node.
+    // Break before escaping, between graphemes, without adding characters.
+    private static func sourceContent(_ text: String) -> String {
         let interval = 4096
-        guard text.utf8.count > interval, markdownRow || text.utf16.count > 65_536 else { return escapedSource(text) }
+        guard text.utf8.count > interval else { return escapedSource(text) }
         var start = text.startIndex
         var runBytes = 0
         var result = ""
@@ -331,9 +330,6 @@ enum PreviewRenderer {
             return numberedSource(text, notice: "Large Markdown preview. Showing source with line numbers for the first 4,096 lines.")
         }
         func label(_ line: Int, kind: String = "source") -> String { lineNumbers ? marker(line, kind: kind) : "" }
-        // Proportional Markdown text can clip its final row well before the
-        // parser split. Apply the same bounded wrapping with or without labels.
-        func row(_ text: String) -> String { sourceContent(text, markdownRow: true) }
         var codeStart = 0
         var body = "<p class=\"notice\">Basic Markdown preview. Tables, inline formatting and diagrams appear as source.</p>"
         var code: [String] = []
@@ -343,7 +339,7 @@ enum PreviewRenderer {
         var fenceInfo = ""
         func codeBlock(terminalNewline: Bool = false) -> String {
             let attribute = fenceInfo.isEmpty ? "" : " data-language=\"\(escape(fenceInfo))\""
-            let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + row($0.element) }
+            let rows = code.enumerated().map { label(codeStart + $0.offset, kind: "block") + sourceContent($0.element) }
             let end = terminalNewline && !rows.isEmpty ? "\n" : ""
             return "<pre><code\(attribute)>\(rows.joined(separator: "\n"))\(end)</code></pre>"
         }
@@ -368,8 +364,8 @@ enum PreviewRenderer {
             else {
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 if hashes > 0 && hashes <= 6 && line.dropFirst(hashes).first == " " {
-                    flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(row(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
-                } else { paragraph.append(label(index + 1) + row(line)) }
+                    flushParagraph(); body += "<h\(hashes)>\(label(index + 1))\(sourceContent(String(line.dropFirst(hashes + 1))))</h\(hashes)>"
+                } else { paragraph.append(label(index + 1) + sourceContent(line)) }
             }
         }
         if fence != nil {

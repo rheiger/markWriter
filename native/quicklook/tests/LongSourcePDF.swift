@@ -113,6 +113,24 @@ struct LongSourcePDF {
         }
         try await checkPDF("highlighted CSS", html: colored, source: css, highlighted: true)
 
+        // A style transition can overlap long before WebKit splits text
+        // nodes. JavaScript and TypeScript take the PDF route. A CSS form feed
+        // also reaches it because the RTF path declines control bytes.
+        let typed = "/*" + String(repeating: "x", count: 16_365) + "*/const final=1;\n"
+        let sheet = "/*" + String(repeating: "x", count: 22_979) + "*/.tail{color:red}\u{0C}"
+        for (suffix, sample) in [("js", typed), ("ts", typed), ("css", sheet)] {
+            let input = Data(sample.utf8)
+            if let language = PreviewRenderer.richSourceLanguage(suffix, text: sample) {
+                let rich = await QuickLookWebRenderer.richSource(input, language: language, scriptURL: script)
+                require(rich == nil, "\(suffix) regression must reach the PDF route")
+            }
+            let native = PreviewRenderer.render(data: input, extension: suffix)
+            guard let styled = await QuickLookWebRenderer.enrich(native, scriptURL: script) else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            try await checkPDF("shorter highlighted \(suffix)", html: styled, source: sample, highlighted: true)
+        }
+
         // Markdown re-renders the code from its original string and thus cannot
         // inherit the wrap opportunities from the native HTML fallback.
         let document = "~~~c\n" + run + "\n~~~\n"
