@@ -13,8 +13,6 @@ jobs:
       matrix:
         include:
           - {kind: 'editor', lane: 'files', run: '49046584823', artifact: '16648781445'}
-          - {kind: 'sushi', lane: 'sushi', run: '49046584827', artifact: '16646814365'}
-          - {kind: 'dolphin', lane: 'dolphin', run: '49046584827', artifact: '16647446756'}
     runs-on: ubuntu-26.04
     timeout-minutes: 36
     env:

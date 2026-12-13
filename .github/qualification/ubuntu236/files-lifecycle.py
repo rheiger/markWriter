@@ -2,7 +2,10 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
+
+from PIL import Image
 
 import chooser as visible
 
@@ -36,6 +39,40 @@ def chooser_closed(window):
     return True
 
 
+def cancel_open_with(window, phase, center_x, title_y, title_region):
+    hosted = visible.hosted
+    pid = visible.run('xdotool', 'getwindowpid', window)
+    check(pid.isdecimal() and int(pid) > 0, 'Open With has no owned Files process')
+    visible.process_image(int(pid), '/usr/bin/nautilus')
+
+    def active_files():
+        return (visible.run('xdotool', 'getactivewindow') == window and
+                visible.run('xdotool', 'getwindowpid', window) == pid)
+
+    check(active_files(), 'Files is not foreground before Cancel')
+    cancel_region = (center_x-204,title_y-15,85,30)
+    sample = visible.evidence/f'{phase}-open-with-cancel-label.png'
+    x, y = hosted.visible_point(r'Cancel', sample, cancel_region)
+    check(active_files(), 'Files lost foreground before Cancel')
+    visible.run('xdotool', 'mousemove', str(x), str(y), 'click', '1')
+    visible.wait('Nautilus native Cancel dismissed the chooser', lambda: active_files() and chooser_closed(window), 10)
+
+    after = visible.screenshot(phase+'-open-with-cancel-after')
+    with Image.open(after) as frame:
+        for region, pattern, label in (
+            (title_region,r'Open (?:File|Items)','title'),
+            (cancel_region,r'Cancel','cancel'),
+        ):
+            x, y, width, height = region
+            crop = visible.evidence/f'{phase}-open-with-after-{label}-ocr.png'
+            frame.crop((x,y,x+width,y+height)).save(crop)
+            observed = visible.run('tesseract', str(crop), 'stdout', '--psm', '6', timeout=8)
+            check(re.search(pattern,observed,re.IGNORECASE) is None, f'Open With {label} is still visible after Cancel')
+    check(active_files() and chooser_closed(window), 'Files chooser state changed after Cancel capture')
+    return {'window':window, 'pid':int(pid), 'labelSha256':visible.digest(sample.read_bytes()),
+            'afterSha256':visible.digest(after.read_bytes()), 'dismissed':True}
+
+
 def open_with_list(window, path, phase, installed):
     hosted = visible.hosted
     x, y = hosted.fixture_tile(window, path, phase+'-open-with')
@@ -43,18 +80,18 @@ def open_with_list(window, path, phase, installed):
     context = visible.screenshot(phase+'-open-with-context')
     hosted.click_visible_text(r'Open With(?:\.{3}|…)?', visible.evidence/f'{phase}-open-with-context-ocr.png', (x+6,y+26,211,52))
     xwin, ywin, width, height = hosted.window_geometry(window)
-    _, title_y = hosted.visible_point(r'Open (?:File|Items)', visible.evidence/f'{phase}-open-with-title.png',
-                                      (xwin+width//2-80,ywin+27,160,38))
+    center_x = xwin + width//2
+    title_region = (center_x-80,ywin+27,160,38)
+    _, title_y = hosted.visible_point(r'Open (?:File|Items)', visible.evidence/f'{phase}-open-with-title.png', title_region)
     if installed:
         visible.run('xdotool', 'type', '--clearmodifiers', 'MarkWriter')
         top = title_y+96
         hosted.visible_point(r'[^a-z0-9]*MarkWriter[^a-z0-9]*', visible.evidence/f'{phase}-open-with-markwriter.png',
                              (xwin+width//2-160,top,330,min(350,ywin+height-top-38)))
     dialog = visible.screenshot(phase+'-open-with-dialog')
-    visible.run('xdotool', 'key', 'Escape')
-    visible.wait('Nautilus Open With dismissed', lambda: chooser_closed(window), 10)
+    cancelled = cancel_open_with(window, phase, center_x, title_y, title_region)
     return {'contextSha256': visible.digest(context.read_bytes()), 'dialogSha256': visible.digest(dialog.read_bytes()),
-            'visibleMarkWriterConfirmed': installed}
+            'visibleMarkWriterConfirmed': installed, 'cancel':cancelled}
 
 
 def main(mode, phase):
