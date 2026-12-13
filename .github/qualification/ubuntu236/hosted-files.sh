@@ -50,6 +50,23 @@ for script in chooser.py hosted-tools.py verify-chooser.py; do
   install -m 644 "$path" "$kit/$script"
 done
 for script in files-lifecycle.py x11-session.sh; do install -m 644 "$here/$script" "$kit/$script"; done
+# Keep the original chooser pinned. Focus title OCR on the entire text, excluding the two GTK buttons.
+python3 -B - "$kit/chooser.py" <<'PY_TITLE'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+src = p.read_text()
+for old, new in [('r".*Open (?:File|Items).*"', 'r"Open (?:File|Items)"'),
+                 ('xwin+width//2-180,ywin+12,360,57', 'xwin+width//2-80,ywin+27,160,38')]:
+    if src.count(old) != 1:
+        raise SystemExit("Unexpected Files chooser title observer")
+    src = src.replace(old, new)
+compile(src, str(p), 'exec')
+p.write_text(src)
+PY_TITLE
+diff -u "$input/chooser/chooser.py" "$kit/chooser.py" > "$evidence/title-observer.patch" || test "$?" = 1
+sha256sum "$kit/chooser.py" > "$evidence/title-observer.sha256"
 for suffix in a b; do
   account="mwqual${suffix}${GITHUB_RUN_ID:?}"
   [[ $account =~ ^mwqual[ab][0-9]+$ ]]

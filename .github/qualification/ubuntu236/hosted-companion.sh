@@ -83,7 +83,10 @@ if [[ $kind = sushi ]]; then
   sh "$new" enable
   run_sushi formatted "$candidate_inner"
   phase=rolled-back
-  if [[ $candidate_inner != "$previous_inner" ]]; then sh "$new" disable; fi
+  # The public 2.35.10 installer refuses even its own existing viewer.
+  test "$(digest "$viewer")" = "$candidate_inner"
+  sh "$new" disable
+  test ! -e "$viewer" && test ! -L "$viewer" || exit 1
   sh "$old" enable
   run_sushi formatted "$previous_inner"
   phase=removed
@@ -149,12 +152,37 @@ PY
   run_gui sh "$stock/desktop-test.sh" disabled "$first" "$evidence/$phase.png" disabled
   printf '%s\t%s\t%s\n' "$phase" disabled "$(config_sha)" >> "$evidence/phases.tsv"
   printf '[PreviewSettings]\nPlugins=markwriterthumbnail\n' > "$config"
-  selected=$(config_sha)
+  # Dolphin persists unrelated window state on exit. Check the actual choice after each UI run,
+  # and keep the byte-for-byte comparison across every package change.
+  choice_sha() {
+    python3 -B - "$config" <<'PY_CHOICE'
+import configparser
+import hashlib
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+if not path.is_file() or path.is_symlink():
+    raise SystemExit("Missing isolated Dolphin settings")
+cfg = configparser.ConfigParser(interpolation=None)
+cfg.optionxform = str
+cfg.read_string(path.read_text())
+value = cfg.get("PreviewSettings", "Plugins", fallback=None)
+if value != "markwriterthumbnail":
+    raise SystemExit("Dolphin preview opt-in changed")
+print(hashlib.sha256(value.encode()).hexdigest())
+PY_CHOICE
+  }
+  selected=$(choice_sha)
   dolphin_frame() {
     local expected=$1 ref="$evidence/$phase-reference.png"
     if [[ $expected = absent ]]; then cp "$first" "$ref"; else run_gui "$probe" "$ref"; fi
+    test "$(choice_sha)" = "$selected"
+    local before_ui
+    before_ui=$(config_sha)
     run_gui sh "$observer" enabled "$ref" "$evidence/$phase.png" "$expected"
-    test "$(config_sha)" = "$selected"
+    test "$(choice_sha)" = "$selected"
+    printf '%s\t%s\t%s\t%s\n' "$phase" "$selected" "$before_ui" "$(config_sha)" >> "$evidence/preview-choice.tsv"
     printf '%s\t%s\t%s\n' "$phase" "$expected" "$selected" >> "$evidence/phases.tsv"
   }
   phase=baseline-enabled; dolphin_frame enabled
@@ -162,11 +190,12 @@ PY
   phase=rolled-back; dolphin_install "$previous" 2.35.10 "$previous_inner"; dolphin_frame enabled
   phase=candidate-return; dolphin_install "$candidate" 2.36.12 "$candidate_inner"; dolphin_frame enabled
   phase=removed
+  removal_config=$(config_sha)
   sudo dpkg --remove markwriter-dolphin-preview 2>&1 | tee "$evidence/$phase-install.log"
   test "$(state markwriter-dolphin-preview)" = absent
   test ! -e "$plugin"
   test ! -L "$plugin"
-  test "$(config_sha)" = "$selected"
+  test "$(config_sha)" = "$removal_config"
   dolphin_frame absent
   phase=restored; dolphin_install "$previous" 2.35.10 "$previous_inner"; dolphin_frame enabled
 fi

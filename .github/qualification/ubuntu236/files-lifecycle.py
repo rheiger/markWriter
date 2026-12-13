@@ -43,8 +43,8 @@ def open_with_list(window, path, phase, installed):
     context = visible.screenshot(phase+'-open-with-context')
     hosted.click_visible_text(r'Open With(?:\.{3}|…)?', visible.evidence/f'{phase}-open-with-context-ocr.png', (x+6,y+26,211,52))
     xwin, ywin, width, height = hosted.window_geometry(window)
-    _, title_y = hosted.visible_point(r'.*Open (?:File|Items).*', visible.evidence/f'{phase}-open-with-title.png',
-                                      (xwin+width//2-180,ywin+12,360,57))
+    _, title_y = hosted.visible_point(r'Open (?:File|Items)', visible.evidence/f'{phase}-open-with-title.png',
+                                      (xwin+width//2-80,ywin+27,160,38))
     if installed:
         visible.run('xdotool', 'type', '--clearmodifiers', 'MarkWriter')
         top = title_y+96
