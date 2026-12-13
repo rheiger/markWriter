@@ -17,6 +17,8 @@ KATE = 'org.kde.kate.desktop'
 MARK = 'MarkWriter.desktop'
 APPS = {'Kate': '/usr/bin/kate', 'MarkWriter': '/usr/bin/markwriter'}
 DOLPHIN = "/usr/bin/dolphin"
+CHOOSER_TITLES = {'open with','choose application','open with — dolphin','choose application — dolphin'}
+BUTTON_ROLES = {'button','push button'}
 FIXTURES = (('a-cold-md','AlphaCold.md','VisibleDolphinAlpha42'), ('b-warm-markdown','BetaWarm.markdown','VisibleDolphinBeta42'),
             ('c-cold-markdown','GammaCold.markdown','VisibleDolphinGamma42'), ('d-warm-md','DeltaWarm.md','VisibleDolphinDelta42'))
 
@@ -182,9 +184,12 @@ class Observer:
                                  'configDigests': {path.name: stamp(path.read_bytes()) for path in paths}}})
         return personal
 
-    def nodes(self):
-        desktop = self.ats.Registry.getDesktop(0)
-        queue = [app for app in desktop if app.get_process_id() == self.dolphin.pid]
+    def nodes(self, origin=None):
+        if origin is None:
+            desktop = self.ats.Registry.getDesktop(0)
+            queue = [app for app in desktop if app.get_process_id() == self.dolphin.pid]
+        else:
+            queue = [origin]
         visited = 0
         while queue:
             node = queue.pop()
@@ -197,9 +202,9 @@ class Observer:
             except (LookupError, RuntimeError, NotImplementedError):
                 continue
 
-    def find(self, label, roles, pattern):
+    def find(self, label, roles, pattern, origin=None):
         def unique():
-            rows = [node for node in self.nodes() if node.getRoleName() in roles and re.fullmatch(pattern, compact(node.name))]
+            rows = [node for node in self.nodes(origin) if node.getRoleName() in roles and re.fullmatch(pattern, compact(node.name))]
             if len(rows) == 1:
                 return rows[0]
         return wait(label, unique)
@@ -350,16 +355,26 @@ class Observer:
                                      r'other application(?:\.{3}|…)?')
         command('xdotool','mousemove','--sync',str(point[0]),str(point[1]),'click','1')
 
+    def owned_chooser(self):
+        window = self.window(DOLPHIN)
+        main = self.dolphin_window
+        if (window and window['window'] != main['window'] and window['pid'] == main['pid'] and
+                window['startTick'] == main['startTick'] and compact(window['title']) in CHOOSER_TITLES):
+            return window
+
     def chooser(self, row, app, persistent, apply=True):
+        fixture = compact(row.name)
+        check(fixture, 'The selected Dolphin row has no exact fixture name')
         self.open_chooser(row)
-        def observed_chooser():
-            window = self.window(DOLPHIN)
-            return window if (window and window['pid'] == self.dolphin.pid and compact(window['title']) in ('open with','choose application')) else None
-        dialog = wait('owned Dolphin chooser window', observed_chooser)
-        checkbox = self.find('remember association checkbox', {'check box'}, r'remember application association .*')
+        dialog = wait('owned Dolphin chooser window', self.owned_chooser)
+        title = r'(?:open with|choose application)(?: — dolphin)?'
+        contents = self.find('Dolphin application dialog accessible scope', {'dialog'}, title)
+        self.find('exact selected fixture shown by the chooser', {'label','text'}, r'.* '+re.escape(fixture),contents)
+        checkbox = self.find('remember association checkbox', {'check box'}, r'remember application association .*',contents)
         check(not checkbox.getState().contains(self.ats.STATE_CHECKED), 'Chooser initially remembered an association')
+        check(self.owned_chooser() == dialog, 'Dolphin chooser lost foreground before filtering')
         command('xdotool','type','--clearmodifiers',app)
-        candidate = self.find('registered application result', {'tree item','table cell','list item'}, re.escape(compact(app)))
+        candidate = self.find('registered application result', {'tree item','table cell','list item'}, re.escape(compact(app)),contents)
         self.click(candidate)
         wait('application selection', lambda: candidate.getState().contains(self.ats.STATE_SELECTED) or candidate.getState().contains(self.ats.STATE_FOCUSED))
         if persistent:
@@ -369,13 +384,14 @@ class Observer:
         _, frame = self.screen(self.phase+'-dialog')
         self.emit({'chooser': {'application': app, 'rememberBefore': False, 'rememberAtConfirmation': persistent,
                                'window': dialog['window'], 'pid': dialog['pid'], 'frameSha256': frame}})
+        check(self.owned_chooser() == dialog, 'Dolphin chooser lost foreground before confirmation')
         if apply:
-            self.click(self.find('Open With OK', {'push button'}, r'ok'))
+            self.click(self.find('Open With OK', BUTTON_ROLES, r'ok',contents))
         else:
             original = self.dolphin_window['window']
             before = self.viewable_windows((original,dialog['window']))
             check(before == {original,dialog['window']}, 'Need both exact main and chooser windows mapped before Cancel')
-            self.click(self.find('Open With Cancel', {'push button','button'}, r'cancel'))
+            self.click(self.find('Open With Cancel', BUTTON_ROLES, r'cancel',contents))
             def dismissed():
                 active = command('xdotool','getactivewindow')
                 visible = self.viewable_windows((original,dialog['window']))
@@ -432,6 +448,12 @@ class Observer:
             pass
         if self.latest_popups:
             self.emit({'popupCandidates':self.latest_popups})
+        try:
+            current = self.window(DOLPHIN)
+            if current:
+                self.emit({'ownedForegroundAtFailure':current})
+        except (OSError, subprocess.SubprocessError):
+            pass
         for args in (('xprop','-root','_NET_SUPPORTING_WM_CHECK','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST'),
                      ('xdotool','getactivewindow')):
             try:
