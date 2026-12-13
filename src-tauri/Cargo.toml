@@ -1,6 +1,6 @@
 [package]
 name = "markwriter"
-version = "2.36.14"
+version = "2.36.15"
 description = "A modern Markdown editor built with Tauri"
 authors = ["Richie Eiger <rheiger@users.noreply.github.com>"]
 license = "MIT"

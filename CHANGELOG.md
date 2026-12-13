@@ -1,16 +1,17 @@
 # Changelog
 
-## 2.36.14
+## 2.36.15
 
 - Restore update checks as the release history grows. Report incomplete checks and provide a retry.
 - Add the Debian 13 GNOME Files viewer and optional Linux preview setup with offline instructions and diagnostics.
 - Highlight Objective-C and Objective-C++ in Finder, retain source for oversized diagrams and correct the final line number of an unclosed fence in basic previews.
+- Prevent overlapping characters when Finder wraps very long lines of plain source text.
 - Align equation columns and heading line numbers in Finder PDFs. Keep Select All in standalone Preview scoped to the document.
 - Match a selected link label in Split view to its exact source text, excluding the Markdown brackets.
 - Align line numbers with indented code in WYSIWYG and failed diagram source in Preview.
 - Add a sample index and platform instructions for choosing a Markdown editor.
 
-[Release notes](docs/releases/2.36.14.md) · [Installation and rollback](docs/install-2.36.md)
+[Release notes](docs/releases/2.36.15.md) · [Installation and rollback](docs/install-2.36.md)
 
 ## 2.35.10
 

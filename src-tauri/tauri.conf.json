@@ -1,6 +1,6 @@
 {
   "productName": "MarkWriter",
-  "version": "2.36.14",
+  "version": "2.36.15",
   "identifier": "com.markwriter.app",
   "build": {
     "devUrl": "http://127.0.0.1:5173",

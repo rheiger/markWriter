@@ -1,6 +1,6 @@
 # MarkWriter PI 2.36 line-number acceptance
 
-This covers [#283](https://github.com/rheiger/markWriter/issues/283) against the 2.36.14 package. Capture results against the exact candidate commit and installed artifacts.
+This covers [#283](https://github.com/rheiger/markWriter/issues/283) against the 2.36.15 package. Capture results against the exact candidate commit and installed artifacts.
 
 | Slice | Earlier installed evidence | Automated check for S10 | Installed readback |
 | --- | --- | --- | --- |
