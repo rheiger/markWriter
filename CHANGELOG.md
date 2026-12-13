@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.36.10
+## 2.36.11
 
 - Restore update checks as the release history grows. Report incomplete checks and provide a retry.
 - Add the Debian 13 GNOME Files viewer and optional Linux preview setup with offline instructions and diagnostics.
@@ -8,7 +8,7 @@
 - Align equation columns and heading line numbers in Finder PDFs. Keep Select All in standalone Preview scoped to the document.
 - Add a sample index and platform instructions for choosing a Markdown editor.
 
-[Release notes](docs/releases/2.36.10.md) · [Installation and rollback](docs/install-2.36.md)
+[Release notes](docs/releases/2.36.11.md) · [Installation and rollback](docs/install-2.36.md)
 
 ## 2.35.10
 

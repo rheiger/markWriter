@@ -74,6 +74,10 @@ test('builds a reproducible versioned ZIP with exactly the allowed source bytes'
   }
   const guide = await readFile(join(extracted, 'README.md'), 'utf8')
   assert.match(guide, /Sample inventory/)
+  for (const platform of ['Debian 13 amd64', 'Ubuntu 26.04 x64']) {
+    const viewer = guide.split('\n').find(line => line.startsWith('| ' + platform + ' |'))
+    assert.ok(viewer?.includes('Sushi') && viewer.includes('Dolphin'), platform + ' preview companions')
+  }
   const inventory = [...guide.matchAll(/^\| `([^`]+)` \| (Sample|Control) \|/gm)]
   assert.deepEqual(inventory.map(([, name]) => name), archivedNames.filter(name => name !== 'README.md' && name !== 'LICENSE'))
   for (const [, name, role] of inventory) {
