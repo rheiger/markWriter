@@ -130,7 +130,7 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
           [data-ql-line], .ql-line-end { left:1.25em }
           /* Keep the original marker line box for page breaks, independent of its artwork. */
           [data-ql-line] { color:#555; height:1.8em }
-          [data-ql-line]::before { content:var(--ql-printed-label); position:absolute; right:0; top:50%;
+          [data-ql-line]::before { content:var(--ql-printed-label); position:absolute; right:0; top:var(--ql-heading-center, 50%);
             font-size:0; line-height:0; transform:translateY(-50%) }
           body img { max-height:600px; object-fit:contain } img + figcaption { color:#555; font-size:12px }
           table { width:100%; max-width:100%; table-layout:auto } th,td { overflow-wrap:break-word }
@@ -198,6 +198,13 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
             document.body.style.setProperty('--ql-digit-' + n, 'image-set(url(' + image.src + ') ' + scale + 'x)');
           }
           await Promise.all(ready);
+          // Center only the artwork on the first line, even when the heading wraps.
+          // Read line heights together before writing styles to avoid repeated layout.
+          const headings = Array.from(document.querySelectorAll(':is(h1,h2,h3,h4,h5,h6) > [data-ql-line]:first-child'),
+            label => [label, parseFloat(getComputedStyle(label.parentElement).lineHeight) / 2]);
+          for (const [label, center] of headings) {
+            if (Number.isFinite(center)) label.style.setProperty('--ql-heading-center', center + 'px');
+          }
           for (const label of labels) {
             label.style.setProperty('--ql-printed-label', Array.from(label.dataset.qlLine, n => 'var(--ql-digit-' + n + ')').join(' '));
           }
