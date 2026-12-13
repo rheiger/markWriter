@@ -30,7 +30,9 @@ final class FinderPDF: NSObject, WKNavigationDelegate {
             let stop = DispatchWorkItem { [weak self] in self?.finish(.failure(CocoaError(.userCancelled))) }
             self.deadline = stop
             DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: stop)
-            view.loadHTMLString(html, baseURL: nil)
+            // WebKit prints form feeds as missing glyphs that PDFKit reads
+            // as NUL. Give this whitespace a line break in the PDF only.
+            view.loadHTMLString(html.replacingOccurrences(of: "\u{0C}", with: "\n"), baseURL: nil)
         }
     }
 

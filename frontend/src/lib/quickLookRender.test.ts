@@ -36,6 +36,41 @@ describe('Quick Look static enrichment', () => {
     expect(parsed.querySelector('pre')?.textContent).toBe(source)
     expect(parsed.querySelector('.hljs-selector-class')?.textContent).toBe('.sample')
   })
+  it('keeps native breaks inside a highlighted long CSS token and across token boundaries', async () => {
+    const chunks = ['\r\n/*' + 'a'.repeat(4094) + '👩‍🔬', 'e\u0301</pre><script>&"<wbr>',
+      ...Array<string>(16).fill('b'.repeat(4096)), '*/', '.tail', '{color:#123}\r\n']
+    const source = chunks.join('')
+    const encoded = chunks.map(chunk => chunk.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;').replaceAll('\r', '&#13;')).join('<wbr>')
+    const output = await quickLookRender(doc('<pre data-language="css"><!---->' + encoded + '</pre>'))
+    const parsed = new DOMParser().parseFromString(output, 'text/html')
+    const pre = parsed.querySelector('pre')!
+    expect(pre.textContent).toBe(source)
+    expect(pre.querySelector('.hljs-comment')?.textContent).toBe(source.slice(2, source.indexOf('.tail')))
+    expect(pre.querySelector('.hljs-selector-class')?.textContent).toBe('.tail')
+    expect(parsed.querySelector('script, img, iframe')).toBeNull()
+    const breaks = [...pre.querySelectorAll('wbr')]
+    expect(breaks).toHaveLength(chunks.length - 1)
+    const range = parsed.createRange()
+    range.setStart(pre, 0)
+    for (const [index, marker] of breaks.entries()) {
+      range.setEndBefore(marker)
+      expect(range.toString()).toBe(chunks.slice(0, index + 1).join(''))
+    }
+  })
+
+  it.each(['objectivec', 'objectivecpp', 'swift', 'c'])('retains native wraps when %s declines a long line', async language => {
+    const header = '@interface Marker : NSObject\n@end\n'
+    const run = 'x'.repeat(4096)
+    const native = '<pre data-language="' + language + '">' + header + (run + '<wbr>').repeat(17) + 'FINAL</pre>'
+    const parsed = new DOMParser().parseFromString(await quickLookRender(doc(native)), 'text/html')
+    const pre = parsed.querySelector('pre')!
+    expect(pre.textContent).toBe(header + run.repeat(17) + 'FINAL')
+    expect(pre.querySelectorAll('wbr')).toHaveLength(17)
+    expect(pre.querySelector('span')).toBeNull()
+    if (language.startsWith('objective')) expect(parsed.querySelector('.notice')?.textContent).toContain('without syntax color')
+  })
+
   it('reports the standalone CSS byte and token bounds with all original text', async () => {
     const fixtures = [
       { source: '/*' + 'a'.repeat(128 * 1024 - 3) + '*/', reason: 'source size limit' },
@@ -116,6 +151,56 @@ describe('Finder feedback fixtures', () => {
     const code = new DOMParser().parseFromString(output, 'text/html').querySelector('code')!
     expect(code.textContent).toBe(source)
     expect(Array.from(code.querySelectorAll('span')).at(-1)?.textContent).toBe('"tail marker"')
+  })
+
+  it('wraps long Markdown code without splitting graphemes or adding gutter labels', async () => {
+    const run = 'a'.repeat(4095) + '👩‍🔬' + 'b'.repeat(32_000) + '<wbr>&'
+    const code = run + '\n' + run + '\n'
+    const markdown = '~~~c\n' + code + '~~~\n\n    ' + run + '\n    ' + run
+    const output = await quickLookRender(doc('').replace('<body>', '<body data-ql-numbered>'), markdown)
+    const parsed = new DOMParser().parseFromString(output, 'text/html')
+    const blocks = parsed.querySelectorAll('pre > code')
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) {
+      expect(block.textContent).toBe(code)
+      expect(block.querySelector('wbr')?.previousSibling?.textContent).toBe('a'.repeat(4095) + '👩‍🔬')
+      expect(block.querySelectorAll('wbr').length).toBeGreaterThan(1)
+    }
+    expect([...parsed.querySelectorAll('[data-ql-line]')].map(node => node.getAttribute('data-ql-line')))
+      .toEqual(['2', '3', '6', '7'])
+  })
+
+  it.each([false, true])('wraps rendered Markdown text without changing inline markup (numbered=%s)', async numbered => {
+    const run = 'a'.repeat(4095) + '👩‍🔬' + 'b'.repeat(65_536) + 'FINAL'
+    const markdown = [
+      'before', '', run, '', '###### ' + run, '', '`' + run + '`', '',
+      '- **' + run + '**', '', '[' + run + '](https://example.invalid/)', '',
+      '| value |', '| ----- |', '| ' + run + ' |',
+    ].join('\n')
+    const template = numbered ? doc('').replace('<body>', '<body data-ql-numbered>') : doc('')
+    const output = await quickLookRender(template, markdown)
+    const parsed = new DOMParser().parseFromString(output, 'text/html')
+    for (const selector of ['p:nth-of-type(2)', 'h6', 'p > code', 'li > strong', '.markdown-link', 'td']) {
+      const block = parsed.querySelector(selector)!
+      expect(block.textContent).toBe(run)
+      expect(block.querySelector('wbr')?.previousSibling?.textContent).toBe('a'.repeat(4095) + '👩‍🔬')
+      expect(block.querySelectorAll('wbr').length).toBeGreaterThan(1)
+    }
+    expect(parsed.querySelector('a, [href], [src], p:first-child wbr')).toBeNull()
+    expect(parsed.querySelectorAll('[data-ql-line]').length).toBe(numbered ? 8 : 0)
+  })
+
+  it('wraps a word across short inline runs without splitting a styled grapheme', async () => {
+    const word = 'x'.repeat(4095) + 'e'
+    const tail = '\u0301' + 'y'.repeat(2048)
+    const markdown = ('**' + word + '**`' + tail + '`').repeat(4)
+    const output = await quickLookRender(doc(''), markdown)
+    const block = new DOMParser().parseFromString(output, 'text/html').querySelector('p')!
+    expect(block.textContent).toBe((word + tail).repeat(4))
+    expect(block.querySelectorAll('strong')).toHaveLength(4)
+    expect(block.querySelectorAll('code')).toHaveLength(4)
+    expect(block.querySelector('wbr')?.previousSibling?.textContent).toBe('\u0301')
+    expect(block.querySelectorAll('wbr').length).toBeGreaterThan(4)
   })
 
   it('colors long literal XML as text without processing entities', async () => {

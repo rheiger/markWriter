@@ -30,7 +30,7 @@ check(oversizedPage.contains("truncated") && oversizedPage.contains("Table examp
 check(!oversizedPage.contains("data-language=") && !oversizedPage.contains("<script>"), "oversized Markdown never enriches a partial fence")
 let boundaryPrefix = String(repeating: "a", count: 65_535) + "€" + String(repeating: "z", count: PreviewRenderer.limit)
 let boundaryPage = PreviewRenderer.render(data: Data(boundaryPrefix.utf8), extension: "md")
-check(boundaryPage.contains("truncated") && boundaryPage.contains(String(repeating: "a", count: 65_535)), "UTF-8 prefix ends safely at a multibyte boundary")
+check(boundaryPage.contains("truncated") && boundaryPage.replacingOccurrences(of: "<wbr>", with: "").contains(String(repeating: "a", count: 65_535) + "</pre>"), "UTF-8 prefix ends safely at a multibyte boundary")
 var invalidPrefix = Data([0xff]); invalidPrefix.append(Data(repeating: 65, count: PreviewRenderer.limit))
 check(PreviewRenderer.render(data: invalidPrefix, extension: "md").contains("UTF-8"), "invalid oversized Markdown is not decoded lossily")
 check(PreviewRenderer.render(data: Data([0xff]), extension: "md").contains("UTF-8"), "encoding fallback")
@@ -234,11 +234,68 @@ let longPage = PreviewRenderer.render(data: Data(longLiteral.utf8), extension: "
 check(longPage.contains("<pre><!---->&#13;\n" + edgeRun + cluster + "<wbr>&lt;wbr&gt;&amp;&quot;&lt;/pre&gt;&lt;script&gt;&#13;\n") &&
       longPage.contains("e\u{301}<wbr>b\n") && longPage.contains("&#13;\nlast\n\n</pre>"),
       "soft breaks preserve whole graphemes, escaped markup and original line endings")
-for sample in [String(repeating: "x", count: 65_536), String(repeating: "🧪", count: 32_768),
-               String(repeating: "word\tword word\r\n", count: 6000),
-               "@interface Marker\n" + String(repeating: "x", count: 70_000)] {
+for sample in [String(repeating: "x", count: 4_096), String(repeating: "🧪", count: 1_024),
+               String(repeating: "word\tword word\r\n", count: 6000)] {
     check(!PreviewRenderer.render(data: Data(sample.utf8), extension: "m").contains("<wbr>"),
-          "short, whitespace-bounded and highlighted source keep the existing markup")
+          "short and whitespace-bounded source keep the existing markup")
+}
+let longRun = String(repeating: "x", count: 70_000) + "FINAL"
+let declaration = "@interface Marker : NSObject\n- (void)show;\n@end\n" +
+    "@implementation Marker\n- (void)show { NSLog(@\"Café\"); }\n@end\n"
+for (suffix, language) in [("m", "objectivec"), ("mm", "objectivecpp"), ("c", "c"), ("swift", "swift"), ("css", "css")] {
+    let source = declaration + longRun
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+    check(page.contains("<pre data-language=\"\(language)\">") &&
+          page.components(separatedBy: "<wbr>").count - 1 == 17 &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun + "</pre>"),
+          "recognized \(suffix) has a complete, wrappable HTML fallback even below the color limit")
+}
+for count in [4_095, 4_096, 4_097, 16_384, 65_535, 65_536, 65_537] {
+    let token = String(repeating: "x", count: count)
+    let source = declaration + token
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: "m")
+    check(page.components(separatedBy: "<wbr>").count - 1 == (count - 1) / 4096 &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(token + "</pre>"),
+          "soft breaks follow the unbroken run at \(count) bytes")
+}
+for (suffix, source, marker) in [
+    ("json", "{\"a\":\"\(longRun)\"}", "&quot;a&quot; : &quot;"),
+    ("jsonl", "\"\(longRun)\"\ntrue", "Line 2</p>"),
+    ("ndjson", longRun, "Line 1: invalid JSON"),
+    ("xml", "<a>\(longRun)</a>", "Formatted XML"),
+    ("xml", "<a b=\"\(longRun)\"/>", "Literal text"),
+    ("yaml", "key: \(longRun)", "Formatted YAML"),
+    ("yml", "key: \"\(longRun)\"", "Literal text")
+] {
+    let page = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+    check(page.contains(marker) && page.contains("<wbr>") &&
+          page.replacingOccurrences(of: "<wbr>", with: "").contains(longRun),
+          "\(suffix) preserves the long value in \(marker)")
+}
+let shorterWord = String(repeating: "x", count: 23_000)
+let literalStyles = "**" + shorterWord + "**`" + shorterWord + "`FINAL"
+for numbered in [false, true] {
+    let page = PreviewRenderer.render(data: Data(literalStyles.utf8), extension: "md", lineNumbers: numbered)
+    check(page.contains("<wbr>") && page.replacingOccurrences(of: "<wbr>", with: "").contains(literalStyles),
+          "basic Markdown wraps long words before the parser split in both gutter modes")
+}
+let pairedLines = String(repeating: "a", count: 40_000) + "\n" + String(repeating: "b", count: 40_000)
+for (markdown, numbered, expected) in [
+    ("~~~c\n" + pairedLines + "\n~~~", false, pairedLines),
+    ("~~~c\n" + longRun + "\n~~~", true, longRun),
+    ("    " + longRun, false, longRun),
+    ("# " + longRun, false, "<h1>" + longRun + "</h1>"),
+    ("###### " + longRun, true, longRun + "</h6>"),
+    ("intro\n\n" + longRun, true, longRun + "</p>"),
+    (longRun + String(repeating: "\n", count: 4096) + longRun, true, longRun)
+] {
+    let page = PreviewRenderer.render(data: Data(markdown.utf8), extension: "md", lineNumbers: numbered)
+    let unwrapped = page.replacingOccurrences(of: "<wbr>", with: "")
+    check(page.contains("<wbr>") && unwrapped.contains(expected), "Markdown fallback preserves long text and code")
+    if markdown.hasPrefix(longRun) {
+        check(page.components(separatedBy: "<wbr>").count - 1 == 34 && page.contains("data-ql-line=\"4096\"") &&
+              !page.contains("data-ql-line=\"4097\""), "wraps before and after the source gutter cap")
+    }
 }
 print("Objective-C and Objective-C++ source tests passed")
 
