@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
@@ -20,6 +20,28 @@ const port = 4444
 const env = process.env
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+
+// Emit fixed categories only. Helper output can include desktop titles and paths.
+function pickerFailure(error) {
+  if (error?.killed) return 'native-helper-terminated'
+  if (error?.code === 'ENOENT') return 'native-helper-unavailable'
+  const text = String(error?.stderr ?? '')
+  if (text.includes('No ordinary OS file dialog')) return 'native-dialog-not-found'
+  if (text.includes('No File name input')) return 'native-field-not-found'
+  if (text.includes('Installed test application process')) return 'native-owner-not-found'
+  if (text.includes('original visible package dialog')) return 'native-ownership-changed'
+  if (text.includes('Native filename Edit')) return 'native-field-rejected'
+  if (text.includes('No normal Open/Save') || text.includes('confirmation button') ||
+      text.includes('Confirmation has no supported')) return 'native-button-failure'
+  return 'native-helper-failed'
+}
+
+// Rust canonicalizes the chosen folder. Compare only the two exact spellings
+// of our known, absolute local drive path. Never resolve or open UI-provided text.
+function exactSavedPath(saved, expected) {
+  return typeof saved === 'string' && /^[A-Za-z]:\\/.test(expected) &&
+    (samePath(saved, expected) || samePath(saved, toNamespacedPath(expected)))
+}
 
 function inside(root, path) {
   const child = relative(root, path)
@@ -248,18 +270,24 @@ try {
   receipt.fixture.sourcePreserved = after.text === fixture
   assert.ok(receipt.fixture.ownerPreserved && receipt.fixture.dirtyAfter && receipt.fixture.sourcePreserved,
     'The published update check changed the synthetic dirty document')
-  phase = 'choose-native-sample-folder'
+  phase = 'prepare-native-sample-folder'
   const destination = await mkdtemp(join(runnerTemp, 'markwriter-public-samples-'))
   const nativeDiagnostics = await mkdtemp(join(runnerTemp, 'markwriter-public-dialog-diagnostics-'))
   assert.deepEqual(await readdir(destination), [], 'Expected an empty synthetic destination')
+  phase = 'invoke-help-samples'
   await menu('Help', 'Download Sample Files…')
+  phase = 'choose-native-sample-folder'
   const picker = await exec('pwsh', [
     '-NoProfile', '-File', join(workspace, 'tools', 'package-dialog-windows.ps1'),
     '-Path', destination, '-SampleAction', 'choose-folder',
   ], {
     cwd: workspace, timeout: 85_000, windowsHide: true,
     env: { ...driverEnv, MARKWRITER_PACKAGE_DIALOG_EVIDENCE: nativeDiagnostics },
+  }).catch(error => {
+    phase = pickerFailure(error)
+    throw error
   })
+  phase = 'native-picker-completion-marker'
   assert.ok(picker.stdout.includes('Completed OS dialog: Choose Folder for MarkWriter Samples'),
     'Expected evidence of the ordinary native destination chooser')
 
@@ -272,12 +300,15 @@ try {
     if (status?.textContent.startsWith('Sample ZIP saved to ') && saved) return { saved };
     return false;
   `), 90_000)
-  assert.ok(downloadOutcome.saved && samePath(resolve(downloadOutcome.saved), join(destination, sampleName)),
+  phase = downloadOutcome.failed ? 'public-sample-alert' : 'public-sample-destination'
+  assert.ok(exactSavedPath(downloadOutcome.saved, join(destination, sampleName)),
     'The installed app did not report the expected saved download')
+  phase = 'public-sample-file-and-bytes'
   assert.deepEqual(await readdir(destination), [sampleName], 'Expected only the ZIP written by the app')
   const downloaded = await readFile(join(destination, sampleName))
   assert.ok(downloaded.equals(stage.files[sampleName]), 'App-saved archive differs from verified public bytes')
   assert.equal(sampleEntries(downloaded).size, 51)
+  phase = 'public-sample-image-and-owner'
   // WebDriver screenshots show the application confirmation, not the native chooser.
   const sampleImage = Buffer.from(await request('GET', '/session/' + session + '/screenshot'), 'base64')
   assert.ok(sampleImage.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')), 'Expected a PNG screenshot')
