@@ -11,15 +11,22 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      SUBJECT: '9af4e460d663f89a2534c409f48f799116d62c53'
-      DEB_SHA256: 'ba05fbfde7799151409b640f8e7b2beea4e3e67adcc210d1bde2edf867c69a2e'
-      DEB_NAME: MarkWriter-2.36.12-debian-13-x64-dolphin-preview.deb
+      SUBJECT: '4f2d8757affcdd571581c1938dbcf17361753759'
+      DEB_SHA256: 'bf3f3db4366f1dc71b84ae0b3f4e2b0524d2973cc1c117e40aea8f3d7aa71a43'
+      DEB_NAME: MarkWriter-2.36.14-debian-13-x64-dolphin-preview.deb
       PREVIOUS: MarkWriter-2.35.10-debian-13-x64-dolphin-preview.deb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify approved production commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin 4f2d8757affcdd571581c1938dbcf17361753759 a0f004b844fc20e8f100b63189667f5173419091
+          test "$(git rev-parse 4f2d8757affcdd571581c1938dbcf17361753759^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
+          test "$(git rev-parse a0f004b844fc20e8f100b63189667f5173419091^{tree})" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
       - name: Read the pinned Debian 13 renderer probe from v2.35.10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
@@ -31,8 +38,9 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           github-token: ${{ github.token }}
-          run-id: '49046584827'
-          name: shell-preview-dolphin-debian
+          run-id: '49071725185'
+          artifact-ids: '16657663626'
+          merge-multiple: true
           path: subject/
       - name: Check both packages and their provenance
         shell: bash
@@ -40,9 +48,9 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REPOSITORY" = rheiger/markWriter
-          test "$(git rev-parse "$SUBJECT^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+          test "$(git rev-parse "$SUBJECT^{tree}")" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
           jq -e --arg source "$SUBJECT" --arg sha "$DEB_SHA256" --arg name "$DEB_NAME" '
-            .version=="2.36.12" and .source==$source and .component=="dolphin-debian" and
+            .version=="2.36.14" and .source==$source and .component=="dolphin-debian" and
             .asset.name==$name and .asset.sha256==$sha and .acceptance.passed==true and
             .acceptance.assetSha256==$sha' subject/dolphin-debian.preview.json
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 90 \

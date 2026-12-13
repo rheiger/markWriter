@@ -19,12 +19,12 @@ ip -o link show lo >/dev/null
 test -z "$(ip route show)$(ip -6 route show)"
 test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
 test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$source_pin^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$source_pin^{tree}")" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
 printf '%s  %s\n' "$deb_pin" "$asset" "$elf_pin" /usr/bin/markwriter | sha256sum --check
 test "$(dpkg-deb -f "$asset" Package)" = mark-writer
-test "$(dpkg-deb -f "$asset" Version)" = 2.36.12
+test "$(dpkg-deb -f "$asset" Version)" = 2.36.14
 test "$(dpkg-deb -f "$asset" Architecture)" = amd64
-test "$(dpkg-query -W -f='${db:Status-Status}:${Version}:${Architecture}' mark-writer)" = installed:2.36.12:amd64
+test "$(dpkg-query -W -f='${db:Status-Status}:${Version}:${Architecture}' mark-writer)" = installed:2.36.14:amd64
 runtime=$(realpath -e "$RUNNER_TEMP")
 parent=$(realpath -e "$(dirname "$5")")
 [[ $parent = "$runtime" || $parent = "$runtime/"* ]]

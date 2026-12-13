@@ -8,7 +8,7 @@ candidate=$(asset editor candidate)
 previous_elf=$(inner_pin editor baseline)
 candidate_elf=$(inner_pin editor candidate)
 assert_package "$previous" mark-writer 2.35.10
-assert_package "$candidate" mark-writer 2.36.12
+assert_package "$candidate" mark-writer 2.36.14
 for command in ip jq python3 xdotool scrot tesseract timeout xvfb-run runuser unshare dbus-run-session openbox; do command -v "$command"; done
 dpkg-query -W nautilus gnome-text-editor libwebkit2gtk-4.1-0 openbox xvfb > "$evidence/runtime.txt"
 [[ $(state mark-writer) = absent && ! -e /usr/bin/markwriter && ! -e /usr/share/applications/MarkWriter.desktop ]]
@@ -121,20 +121,20 @@ install_deb "$previous"
 observe 2.35.10 "$previous_elf"
 phase=upgraded
 install_deb "$candidate"
-observe 2.36.12 "$candidate_elf"
+observe 2.36.14 "$candidate_elf"
 phase=rolled-back
 install_deb "$previous"
 observe 2.35.10 "$previous_elf"
 phase=candidate-return
 install_deb "$candidate"
-observe 2.36.12 "$candidate_elf"
+observe 2.36.14 "$candidate_elf"
 phase=removed
 sudo /usr/bin/dpkg --remove mark-writer 2>&1 | tee "$evidence/$phase-install.log"
 observe absent ''
 phase=reinstalled
 install_deb "$candidate"
-observe 2.36.12 "$candidate_elf"
+observe 2.36.14 "$candidate_elf"
 phase=visible-candidate
-run_ui "${accounts[0]}" visible-fresh 2.36.12 "$candidate_elf"
-run_ui "${accounts[1]}" visible-existing 2.36.12 "$candidate_elf"
+run_ui "${accounts[0]}" visible-fresh 2.36.14 "$candidate_elf"
+run_ui "${accounts[1]}" visible-existing 2.36.14 "$candidate_elf"
 phase=complete

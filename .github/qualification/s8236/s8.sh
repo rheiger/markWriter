@@ -8,8 +8,8 @@ action=$1 lane=$2 repo=$3 source_ref=$4 deb=$5 manifest=$6 pin=$7
 case "$lane" in dolphin-offline|sushi-no-handler) ;; *) die 'Unknown S8 lane';; esac
 [[ $source_ref =~ ^[0-9a-f]{40}$ && $pin =~ ^[0-9a-f]{64}$ ]] || die 'Supply independent full source and manifest pins'
 kit=$(cd "$(dirname "$0")" && pwd -P)
-reviewed=23e8d945e84068c90cf0325b5b442ab92ba0df32
-tree=84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+reviewed=a0f004b844fc20e8f100b63189667f5173419091
+tree=1b9c2a5e9aa2f49e1264075a51f28f997623b38a
 for ref in "$reviewed" "$source_ref"; do
   test "$(git -C "$repo" rev-parse --verify "$ref^{tree}")" = "$tree" || die "Wrong checkout tree for $ref"
 done
@@ -31,16 +31,16 @@ raw = manifest.read_bytes()
 require(sha256(raw).hexdigest() == pin, "Manifest hash does not match the independent pin")
 m = json.loads(raw)
 require((m["source"], m["version"], m["platform"], m["architecture"]) ==
-        (source, "2.36.12", "ubuntu-26.04-x64", "x64"), "Wrong producer or platform")
+        (source, "2.36.14", "ubuntu-26.04-x64", "x64"), "Wrong producer or platform")
 require((m["schemaVersion"], m["product"], m["technology"]) ==
         (1, "MarkWriter", "Tauri 2"), "Unexpected manifest schema or product")
 a = m["acceptance"]
 require(a["passed"] is True and (a["source"], a["version"], a["platform"], a["arch"], a["binary"]) ==
-        (source, "2.36.12", "linux", "x64", "/usr/bin/markwriter"), "Wrong producer installed acceptance")
+        (source, "2.36.14", "linux", "x64", "/usr/bin/markwriter"), "Wrong producer installed acceptance")
 asset, inspection = m["asset"], m["binaryInspection"]
 elf = inspection["sha256"]
 require((inspection["format"], inspection["architecture"]) == ("ELF", "x64"), "Wrong binary inspection")
-name = "MarkWriter-2.36.12-ubuntu-26.04-x64.deb"
+name = "MarkWriter-2.36.14-ubuntu-26.04-x64.deb"
 require(asset["name"] == deb.name == name and
         isinstance(asset["size"], int) and asset["size"] == deb.stat().st_size > 0, "Wrong DEB name or size")
 require(re.fullmatch(r"[0-9a-f]{64}", elf), "Malformed executable pin")
@@ -49,11 +49,10 @@ with deb.open("rb") as stream:
     for block in iter(lambda: stream.read(1024 * 1024), b""):
         digest.update(block)
 require(digest.hexdigest() == asset["sha256"], "DEB hash mismatch")
-if source == "ab2773c144b8a0760e177135ec8e58e22c081f04":
-    require((pin, asset["sha256"], elf) == (
-        "3a89bc0a0b49df986dcb3fa4b135caaaadc36686fc3140b5ce6c78e02aec8928",
-        "d1ef47fd39184c376d301245be473be2eb680ee4558c392da5f7a90f967705cd",
-        "a25dbf1ed2cdb3107667971d568092473b55969a0ba2142ab222e288c5736947"), "Wrong retained #347 package pins")
+require((source, pin, asset["sha256"], elf, m["buildRun"]) == (
+    "4f2d8757affcdd571581c1938dbcf17361753759", "86886ab242ad9104f93db1a2df34416ddf23bddf337d16f0f0e4fb8e1585960c",
+    "08e9077d75228504b3c384fc83eb35960087b813edc93c3a336fd446ab3761b4",
+    "5ff92a2435f85411bfd599d1455623cf7a7dee21ee7a8cb4ab55193b8dbf47d7", "49071725208"), "Wrong approved producer")
 print(json.dumps(dict(source=source, manifest=pin, deb=asset["sha256"], elf=elf, size=asset["size"])))
 PY
 if [[ $action = verify ]]; then exit 0; fi

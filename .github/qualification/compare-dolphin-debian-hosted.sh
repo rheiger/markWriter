@@ -9,20 +9,27 @@ probe=$(realpath -e "$3")
 candidate_sha=$4
 build_source=$5
 evidence=$6
-reviewed=23e8d945e84068c90cf0325b5b442ab92ba0df32
+reviewed=a0f004b844fc20e8f100b63189667f5173419091
 previous_sha=2b40e70944af7e08d75121d2d1dfd2aa9f0a4c0dc8647d27fb6a8e6471f9dcab
 probe_sha=76c18db321b2e504c128add95e093820c8dc0ca260945a639d977fd95bf8428c
 [[ $candidate_sha =~ ^[0-9a-f]{64}$ && $build_source =~ ^[0-9a-f]{40}$ ]]
 guest_script=$(realpath -e "$(dirname "$0")/compare-dolphin-debian-guest.sh")
 test "${previous##*/}" = MarkWriter-2.35.10-debian-13-x64-dolphin-preview.deb
-test "${candidate##*/}" = MarkWriter-2.36.12-debian-13-x64-dolphin-preview.deb
+test "${candidate##*/}" = MarkWriter-2.36.14-debian-13-x64-dolphin-preview.deb
 repo_root=$(git rev-parse --show-toplevel)
 test "$(git -C "$repo_root" rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(git -C "$repo_root" rev-parse "$build_source^{commit}")" = "$build_source"
 test "$(git -C "$repo_root" rev-parse "$build_source^{tree}")" = "$(git -C "$repo_root" rev-parse "$reviewed^{tree}")"
 paths=(LICENSE src-tauri/tauri.conf.json native/linux-preview/kde
        tools/build-dolphin-preview-deb.sh tools/debian-gnome-vm.sh)
-git -C "$repo_root" diff --exit-code "$build_source" "$GITHUB_SHA" -- "${paths[@]}"
+git -C "$repo_root" diff --exit-code "$build_source" "$GITHUB_SHA" -- "${paths[@]}" ':(exclude)src-tauri/tauri.conf.json'
+git -C "$repo_root" show "$build_source:src-tauri/tauri.conf.json" | \
+  python3 -c 'import pathlib,sys
+old=pathlib.Path("src-tauri/tauri.conf.json").read_bytes()
+before=b"\"version\": \"2.36.12\""
+after=b"\"version\": \"2.36.14\""
+if old.count(before)!=1 or old.replace(before,after)!=sys.stdin.buffer.read():
+    raise SystemExit("Unexpected configuration drift")'
 git -C "$repo_root" diff --exit-code "$GITHUB_SHA" -- "${paths[@]}"
 mkdir "$evidence"
 evidence=$(realpath -e "$evidence")

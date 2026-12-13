@@ -4,13 +4,13 @@ test "$RUNNER_ENVIRONMENT" = github-hosted
 test "$GITHUB_REPOSITORY" = rheiger/markWriter
 test "$GITHUB_REF" = refs/heads/codex/pi236-public-check
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git rev-parse "$SOURCE^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+test "$(git rev-parse "$SOURCE^{tree}")" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
 git diff --exit-code "$SOURCE" HEAD -- tools/ubuntu-ci-apt.sh tools/setup-linux-packages.sh
 printf '%s  %s\n' "$INPUT_PIN" "$ROOT/input/pins.json" | sha256sum --check
 (
   cd "$ROOT/input"
   jq -e --arg source "$SOURCE" --arg phase "$PHASE" --arg kind "$KIND" '
-    .version=="2.36.12" and .source==$source and .role==$phase and
+    .version=="2.36.14" and .source==$source and .role==$phase and
     .packages[$kind].baseline.version=="2.35.10"' pins.json
   mkdir baseline
   old=$(jq -er --arg kind "$KIND" '.packages[$kind].baseline.name' pins.json)
@@ -32,7 +32,7 @@ for f in ["baseline/"+package["baseline"]["name"], "candidate/"+package["candida
     assert hashlib.sha256(p.read_bytes()).hexdigest() == pins["files"][f]["sha256"]
     print(f, pins["files"][f]["sha256"])
 m = json.loads(Path("candidate",manifest).read_text())
-assert m["version"] == "2.36.12" and m["source"] == source and m["acceptance"]["passed"] is True
+assert m["version"] == "2.36.14" and m["source"] == source and m["acceptance"]["passed"] is True
 assert m["asset"]["sha256"] == package["candidate"]["sha256"]
 PY
 )

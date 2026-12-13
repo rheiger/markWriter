@@ -125,7 +125,7 @@ export async function verifyUbuntuPreviewSetup(context) {
   const lane = (await readFile(join(root, 'S8-CONDITION'), 'utf8')).trim()
   const condition = conditions[lane]
   assert.ok(condition)
-  assert.equal(version, '2.36.12')
+  assert.equal(version, '2.36.14')
   assert.equal(await realpath(binary), '/usr/bin/markwriter')
   const status = async name => {
     const { stdout } = await exec('/usr/bin/dpkg-query', ['-W', '-f=${db:Status-Status}:${Architecture}:${Version}', name])

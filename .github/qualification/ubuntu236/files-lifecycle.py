@@ -136,6 +136,8 @@ def main(mode, phase):
         visible.record('seed-visible-incumbent', {**consent, 'opened': opened_before})
         visible.close(opened_before)
     effective = visible.choice()['effective']
+    check(effective in (MARK, TEXT) and (mode != 'unselected' or initial['effective'] == effective),
+          'Unselected fallback changed or unsupported, cannot verify both dispatches')
     if mode == 'incumbent' or effective in (MARK, TEXT):
         for index, (path, raw, sentinel) in enumerate(fixtures):
             label = f'{phase}-dispatch-{index}'
@@ -150,6 +152,7 @@ def main(mode, phase):
                   events[0]['documentId'] != events[1]['documentId'], 'Unselected warm editor failed to preserve process ownership')
         visible.close(events[-1])
     final = visible.choice()
+    check(len(events) == 2 and final['effective'] == effective, 'Missing dispatch or unexpected handler change')
     if mode == 'incumbent':
         visible.expect_choice(TEXT, TEXT)
     else:

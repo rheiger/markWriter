@@ -13,12 +13,12 @@ expected_pins=$2
 expected_source=$3
 [[ $expected_pins =~ ^[a-f0-9]{64}$ && $expected_source =~ ^[a-f0-9]{40}$ && $GITHUB_SHA =~ ^[a-f0-9]{40}$ ]]
 test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$expected_source^{tree}")" = 84b66864b6d9c3f964535ae9084e56bfe3ec2bdd
+test "$(git -C "$GITHUB_WORKSPACE" rev-parse "$expected_source^{tree}")" = 1b9c2a5e9aa2f49e1264075a51f28f997623b38a
 printf '%s  %s\n' "$expected_pins" "$metadata" | sha256sum --check
 jq -e --arg expected "$expected_source" '
-  .schemaVersion == 1 and .source == $expected and .version == "2.36.12" and
+  .schemaVersion == 1 and .source == $expected and .version == "2.36.14" and
   (.role == "candidate" or .role == "tagged") and
-  (.tree == "84b66864b6d9c3f964535ae9084e56bfe3ec2bdd")
+  (.tree == "1b9c2a5e9aa2f49e1264075a51f28f997623b38a")
 ' "$metadata" >/dev/null
 runtime=$(realpath -e "$RUNNER_TEMP")
 evidence_parent=$(realpath -e "$(dirname "$4")")
@@ -31,7 +31,7 @@ printf 'scratch=%s\nsource=%s\nrunner=%s\nubuntu=%s\n' "$GITHUB_SHA" "$expected_
 asset() {
   local kind=$1 role=$2 name digest size path
   name=$(jq -er --arg kind "$kind" --arg role "$role" '.packages[$kind][$role].name' "$metadata") || return 2
-  [[ $name =~ ^MarkWriter-2\.(35\.10|36\.12)-ubuntu-26\.04-x64([-a-z.]+)?\.(deb|zip)$ ]] || return 2
+  [[ $name =~ ^MarkWriter-2\.(35\.10|36\.14)-ubuntu-26\.04-x64([-a-z.]+)?\.(deb|zip)$ ]] || return 2
   digest=$(jq -er --arg kind "$kind" --arg role "$role" '.packages[$kind][$role].sha256' "$metadata") || return 2
   size=$(jq -er --arg kind "$kind" --arg role "$role" '.packages[$kind][$role].size' "$metadata") || return 2
   [[ $digest =~ ^[a-f0-9]{64}$ && $size =~ ^[1-9][0-9]*$ ]] || return 2
