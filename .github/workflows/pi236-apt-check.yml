@@ -56,6 +56,42 @@ jobs:
           bash tools/setup-linux-packages.sh package
           source tools/ubuntu-ci-apt.sh
           ubuntu_apt_install -y --no-install-recommends iproute2 xauth python3-gi apturl:amd64=0.5.2ubuntu24 apturl-common:amd64=0.5.2ubuntu24 aptdaemon
+          # The pinned AptURL GTK backend imports UpdateManager.backend, which
+          # requires both Snapd GI and UpdateManager.Dialogs on Resolute.
+          backend_status() {
+            /usr/bin/python3 -IB - <<'PY'
+          import gi, importlib.util
+          dialogs = importlib.util.find_spec("UpdateManager.Dialogs") is not None
+          try:
+              gi.require_version("Snapd", "2")
+              snapd = True
+          except ValueError:
+              snapd = False
+          print(f"dialogs={int(dialogs)} snapd_gi={int(snapd)}")
+          PY
+          }
+          before=$(backend_status)
+          printf 'AptURL components before: %s\n' "$before"
+          case "$before" in
+            'dialogs=0 snapd_gi='[01])
+              # Stock small providers satisfy the desktop dependencies without a new shell.
+              extra=(update-manager=1:26.04.5 gir1.2-snapd-2 policykit-1-gnome notification-daemon) ;;
+            'dialogs=1 snapd_gi=0') extra=(gir1.2-snapd-2) ;;
+            'dialogs=1 snapd_gi=1') extra=() ;;
+            *) exit 2 ;;
+          esac
+          if (( ${#extra[@]} )); then
+            plan=$(LC_ALL=C apt-get --simulate install --no-install-recommends --no-remove "${extra[@]}")
+            if grep -Eq '^(Remv |Inst (gnome-shell|ubuntu-desktop|gdm3|lightdm|sddm|snapd|gnome-sushi)( |:))' <<<"$plan"; then
+              echo 'Refusing unexpected desktop or system change' >&2
+              exit 2
+            fi
+            ubuntu_apt_install -y --no-install-recommends --no-remove "${extra[@]}"
+          fi
+          after=$(backend_status)
+          printf 'AptURL components after: %s\n' "$after"
+          test "$after" = 'dialogs=1 snapd_gi=1'
+          dpkg-query -W update-manager python3-update-manager gir1.2-snapd-2
           test "$(LC_ALL=C apt-cache policy gnome-sushi:amd64 | awk '/Candidate:/ {print $2}')" = 50.0-0ubuntu0.1
           test -x /usr/sbin/aptd
           rustup toolchain install 1.90.0 --profile minimal

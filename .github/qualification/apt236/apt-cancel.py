@@ -39,7 +39,15 @@ def preflight():
     app=Gio.AppInfo.get_default_for_uri_scheme('apt')
     need(app and app.get_id()=='apturl.desktop' and app.get_filename()=='/usr/share/applications/apturl.desktop' and
          app.get_commandline()=='apturl %u' and app.supports_uris(),'stock apt: desktop handler unavailable')
-    return dict(handler=app.get_id(),version=VER,pins=digest(HERE/'stock-pins.json'),tick=ticks())
+    # Import only. No GtkUI, handler, installer, transaction or authentication object is created.
+    from AptUrl.gtk.GtkUI import GtkUI
+    from AptUrl.gtk.backend.InstallBackendAptdaemon import InstallBackendAptdaemon
+    from gi.repository import Gtk
+    need(GtkUI.__module__=='AptUrl.gtk.GtkUI' and
+         InstallBackendAptdaemon.__module__=='AptUrl.gtk.backend.InstallBackendAptdaemon','wrong GTK backend')
+    need(Gtk.IconTheme.get_default().load_icon('package-x-generic',16,0) is not None,'missing GTK package icon')
+    return dict(handler=app.get_id(),version=VER,pins=digest(HERE/'stock-pins.json'),tick=ticks(),
+                backendImport=InstallBackendAptdaemon.__module__,packageIcon=True)
 def active():
     w=cmd('xdotool','getactivewindow')
     need(w.isdecimal() and int(w)>0,'invalid active XID')
