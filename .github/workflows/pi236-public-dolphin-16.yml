@@ -1,0 +1,31 @@
+name: Public Ubuntu Dolphin handoff 2.36.16
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths: ['.github/workflows/pi236-public-dolphin-16.yml', '.github/qualification/public-dolphin-16/**']
+permissions:
+  contents: read
+jobs:
+  handoff:
+    if: github.repository == 'rheiger/markWriter' && github.ref == 'refs/heads/codex/pi236-public-check'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - name: Verify public package and observe ordinary Help handoff
+        run: bash .github/qualification/public-dolphin-16/observe.sh
+      - name: Retain original synthetic observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-dolphin-16
+          path: ${{ runner.temp }}/public-dolphin-16/
+          if-no-files-found: error
+          retention-days: 10
