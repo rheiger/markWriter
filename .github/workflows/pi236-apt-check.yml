@@ -1,0 +1,77 @@
+name: Ubuntu stock AptURL cancellation observation
+on:
+  push:
+    branches: ['codex/pi236-public-check']
+    paths: ['.github/workflows/pi236-apt-check.yml', '.github/qualification/apt236/**']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 23
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [sushi-apt-cancel]
+    env:
+      SOURCE: '9af4e460d663f89a2534c409f48f799116d62c53'
+      PRODUCER: '49046584823'
+      PIN: 'c9f8ef54ed619b3fdcd7f3492944d95355245c4d86353d92f03b01afa3d81508'
+      LANE: ${{ matrix.scenario }}
+      KIT: .github/qualification/apt236
+      DEB: packages/MarkWriter-2.36.12-ubuntu-26.04-x64.deb
+      MANIFEST: packages/ubuntu-26.04-x64.manifest.json
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.2'
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRODUCER }}
+          name: package-ubuntu-26.04-x64
+          path: packages/
+      - name: Check the reviewed editor and production manifest
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = rheiger/markWriter
+          test "$GITHUB_REF" = refs/heads/codex/pi236-public-check
+          git fetch --no-tags origin "$SOURCE"
+          git diff --exit-code "$SOURCE" HEAD -- tools/ubuntu-ci-apt.sh tools/setup-linux-packages.sh
+          jq -e --arg id "$PRODUCER" '.buildRun == $id' "$MANIFEST"
+          bash "$KIT/s8.sh" verify "$LANE" "$GITHUB_WORKSPACE" "$SOURCE" "$DEB" "$MANIFEST" "$PIN"
+      - name: Prepare the disposable desktop with the required manager
+        run: |
+          set -euo pipefail
+          bash tools/setup-linux-packages.sh package
+          source tools/ubuntu-ci-apt.sh
+          ubuntu_apt_install -y --no-install-recommends iproute2 xauth python3-gi apturl:amd64=0.5.2ubuntu24 apturl-common:amd64=0.5.2ubuntu24 aptdaemon
+          test "$(LC_ALL=C apt-cache policy gnome-sushi:amd64 | awk '/Candidate:/ {print $2}')" = 50.0-0ubuntu0.1
+          test -x /usr/sbin/aptd
+          rustup toolchain install 1.90.0 --profile minimal
+          cargo +1.90.0 install tauri-driver --version 2.1.0 --locked
+          test ! -e /usr/bin/markwriter
+          sudo dpkg --install "$DEB"
+      - name: Observe the stock package question and cancel without installation
+        run: |
+          set -euo pipefail
+          MARKWRITER_S8_SYNTHETIC_OFFLINE=1 bash "$KIT/s8.sh" run "$LANE" "$GITHUB_WORKSPACE" \
+            "$SOURCE" "$DEB" "$MANIFEST" "$PIN" "$RUNNER_TEMP/s8-$LANE"
+      - name: Retain synthetic setup evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: s8-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/s8-${{ matrix.scenario }}/
+          if-no-files-found: error
+          retention-days: 10

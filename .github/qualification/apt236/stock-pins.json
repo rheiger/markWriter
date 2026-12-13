@@ -1,0 +1,17 @@
+{
+  "/usr/bin/apturl": "cb42f59e4ff382e9aeaef2255bea461b62557fbe7aee1a5357fb48e1e7b5566a",
+  "/usr/bin/apturl-gtk": "408ca87359213432234bcaca99b9aaaceb01f8627e3927c0efd4006686b362ec",
+  "/usr/lib/python3/dist-packages/AptUrl/AptUrl.py": "c1eea497a8cfd4fac0fd3ef0fd6df73f5c1ca21f205303688bf1e7969709a987",
+  "/usr/lib/python3/dist-packages/AptUrl/Helpers.py": "45f0043cafdf2495be7f30b5afd0698be4a3b95800f932152a1ba19d9739f2c8",
+  "/usr/lib/python3/dist-packages/AptUrl/Parser.py": "0d86f392714c701da6d5830d0fe2666594ead523473870f033c8ed29c4f50336",
+  "/usr/lib/python3/dist-packages/AptUrl/UI.py": "a048dc413d332f38ec3c2138426647fa742bc97aa1484a211b0e7aaa371f38dc",
+  "/usr/lib/python3/dist-packages/AptUrl/Version.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "/usr/lib/python3/dist-packages/AptUrl/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "/usr/lib/python3/dist-packages/AptUrl/gtk/GtkUI.py": "de25de20130b27fef9a8cf60d84064d89b25e01c70f01eae30783cab7a649a04",
+  "/usr/lib/python3/dist-packages/AptUrl/gtk/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "/usr/lib/python3/dist-packages/AptUrl/gtk/backend/InstallBackendAptdaemon.py": "d383d9ba6087f066fd56b522b6a5eb70036440dd001d2121f8201fb6c6201872",
+  "/usr/lib/python3/dist-packages/AptUrl/gtk/backend/InstallBackendSynaptic.py": "fa528ea88aab3f245095fe22f8d14d513137a3803bda81f364181850812710b3",
+  "/usr/lib/python3/dist-packages/AptUrl/gtk/backend/__init__.py": "0fee93022cc94cdffa57bac8640aae605befbd2bcf2da51ecc99c92957d23cd6",
+  "/usr/share/applications/apturl.desktop": "23dc01fb42d867c56ae78b10cd2fa9443f339387878cd9e3e62e6a8051e910b0",
+  "/usr/share/apturl/apturl-gtk.ui": "4dc4f3fcd953463bf1f6ee73090fccb1e0e9c7660bf7d21e061e88c61304c41d"
+}
