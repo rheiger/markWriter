@@ -208,6 +208,9 @@ for (suffix, type, language) in [("m", UTType.objectiveCSource, "objectivec"),
     let oversized = sample + String(repeating: "x", count: 128 * 1024) + "FINAL"
     let literal = PreviewRenderer.render(data: Data(oversized.utf8), extension: suffix)
     check(literal.contains("128 KiB") && literal.contains("FINAL") && !literal.contains("data-language="), "large \(name) stays literal")
+    let unwrapped = literal.replacingOccurrences(of: "<wbr>", with: "")
+    check(literal.contains("<wbr>") && unwrapped.contains(String(repeating: "x", count: 128 * 1024) + "FINAL"),
+          "large \(name) adds only soft breaks to the long token")
     check(PreviewRenderer.render(data: Data(repeating: 65, count: PreviewRenderer.limit + 1), extension: suffix).contains("1 MiB"),
           "oversized \(name) notice")
 }
@@ -223,6 +226,20 @@ for (suffix, text) in [("m", "\r\n% @interface Marker\r\nfunction y = double(x)\
 check(PreviewRenderer.richSourceLanguage("m", text: "- (NSString *)name { return @\"Title\"; }") == "objectivec", "standalone Objective-C method")
 check(PreviewRenderer.richSourceLanguage("mm", text: "constexpr int count = 42;") == "objectivecpp", "C++ source in an .mm file")
 check(PreviewRenderer.richSourceLanguage("m", text: "constexpr int count = 42;") == nil, "C++ alone is not an Objective-C declaration")
+let edgeRun = String(repeating: "a", count: 4095)
+let cluster = "👩‍🔬"
+let hostile = "\r\n" + edgeRun + cluster + "<wbr>&\"</pre><script>\r\n" + edgeRun + "e\u{301}b\n"
+let longLiteral = hostile + String(repeating: "z", count: 65_536) + "\r\nlast\n\n"
+let longPage = PreviewRenderer.render(data: Data(longLiteral.utf8), extension: "mm")
+check(longPage.contains("<pre><!---->&#13;\n" + edgeRun + cluster + "<wbr>&lt;wbr&gt;&amp;&quot;&lt;/pre&gt;&lt;script&gt;&#13;\n") &&
+      longPage.contains("e\u{301}<wbr>b\n") && longPage.contains("&#13;\nlast\n\n</pre>"),
+      "soft breaks preserve whole graphemes, escaped markup and original line endings")
+for sample in [String(repeating: "x", count: 65_536), String(repeating: "🧪", count: 32_768),
+               String(repeating: "word\tword word\r\n", count: 6000),
+               "@interface Marker\n" + String(repeating: "x", count: 70_000)] {
+    check(!PreviewRenderer.render(data: Data(sample.utf8), extension: "m").contains("<wbr>"),
+          "short, whitespace-bounded and highlighted source keep the existing markup")
+}
 print("Objective-C and Objective-C++ source tests passed")
 
 let transportSubtype = UTType(filenameExtension: "markwriter-test-transport-subtype", conformingTo: .mpeg2TransportStream)!

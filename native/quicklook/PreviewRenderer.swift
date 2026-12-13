@@ -28,7 +28,8 @@ enum PreviewRenderer {
 
     private static func literal(_ text: String, notice: String, language: String? = nil) -> String {
         let attribute = language.map { " data-language=\"\(escape($0))\"" } ?? ""
-        return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(sourceContent(text))</pre>")
+        let content = language == nil ? literalContent(text) : sourceContent(text)
+        return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(content)</pre>")
     }
 
     static func render(data: Data, extension ext: String, filename: String? = nil, lineNumbers: Bool = false) -> String {
@@ -184,6 +185,31 @@ enum PreviewRenderer {
         // An HTML parser otherwise drops the first newline immediately after <pre>.
         let firstLine = text.utf8.first.map { $0 == 10 || $0 == 13 } == true ? "<!---->" : ""
         return firstLine + preserved
+    }
+
+    // WebKit can overprint an unbroken word across its HTML text
+    // nodes at 65,536 UTF-16 units. Add soft wrap opportunities without inserting
+    // source characters. Split before escaping, and only between graphemes.
+    private static func literalContent(_ text: String) -> String {
+        let interval = 4096
+        guard text.utf16.count > 65_536 else { return sourceContent(text) }
+        var start = text.startIndex
+        var runBytes = 0
+        var result = ""
+        for index in text.indices {
+            let character = text[index]
+            if character.isNewline || character == " " || character == "\t" {
+                runBytes = 0
+                continue
+            }
+            if runBytes >= interval {
+                result += sourceContent(String(text[start..<index])) + "<wbr>"
+                start = index
+                runBytes = 0
+            }
+            runBytes += character.utf8.count
+        }
+        return result + sourceContent(String(text[start...]))
     }
 
     private static func source(_ text: String, language: String) -> String {

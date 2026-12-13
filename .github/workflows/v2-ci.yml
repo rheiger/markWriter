@@ -96,6 +96,16 @@ jobs:
           cat native/quicklook/PreviewRenderer.swift native/quicklook/SimpleXMLFormatter.swift \
             native/quicklook/JSONFormatter.swift native/quicklook/FinderBinaryPlist.swift native/quicklook/SafeFileReader.swift \
             native/quicklook/tests/main.swift | xcrun swift -
+      - name: Check long source selection and glyph positions in Finder PDFs
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          xcrun swiftc -parse-as-library -O \
+            native/quicklook/PreviewRenderer.swift native/quicklook/FinderPDF.swift \
+            native/quicklook/SimpleXMLFormatter.swift native/quicklook/JSONFormatter.swift \
+            native/quicklook/FinderBinaryPlist.swift native/quicklook/tests/LongSourcePDF.swift \
+            -o "$RUNNER_TEMP/quicklook-long-source"
+          "$RUNNER_TEMP/quicklook-long-source"
       - name: Select stable Rust
         run: |
           rustup toolchain install 1.90.0 --profile minimal
