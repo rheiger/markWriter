@@ -254,7 +254,22 @@ export async function verifyUbuntuPreviewSetup(context) {
   assert.equal(marker.pins,stock.pins)
   const approved = await consent(condition.confirm,'confirm-condition')
   assert.equal(approved.editorPID,apps[0].pid)
-  const question = await probe('cancel',String(marker.tick),String(apps[0].pid))
+  const question = await probe('cancel',String(marker.tick),String(apps[0].pid)).catch(async error => {
+    // The editor's own WebView only, after failure. Never click, select, reactivate, or retry.
+    try {
+      const evidence = await run(`
+        const groups = document.querySelectorAll('dialog[open][aria-label="Preview Setup"] [role="group"][aria-label="GNOME Files / Sushi package result"]')
+        const g = groups.length === 1 ? groups[0] : null
+        const unconfirmed = !!g?.innerText?.includes('Sent the GNOME Files / Sushi request to the system handler. Installation is unconfirmed.')
+        if (unconfirmed) g.scrollIntoView({block:'center'})
+        return {groups:groups.length,unconfirmed,untouched:g?.querySelector('select')?.value==='',
+          recordDisabled:g?.querySelector('button')?.disabled===true}
+      `)
+      await write(join(artifacts,'editor-after-handler-error.json'),evidence)
+      await snapshot('editor-after-handler-error')
+    } catch { /* Preserve the original failure even if WebDriver can no longer observe the app. */ }
+    throw error
+  })
   assert.equal(question.button,'Cancel')
   assert.equal(question.editorPID,apps[0].pid)
   await write(join(artifacts,'question.json'),{...question,requestTick:marker.tick})

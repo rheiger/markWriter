@@ -68,13 +68,20 @@ def target(dialog,ats):
     if names!=['Cancel','Install'] and not (names==['','Cancel'] and labels.count('Install')==1):return None
     cancel,=[n for k,n in buttons if k=='Cancel']
     if cancel.getState().contains(ats.STATE_SENSITIVE):return cancel
-def observe(ats,since):
+def observe(ats,since,report=None,owner=None):
+    def note(kind):
+        if report is not None:report[kind]=report.get(kind,0)+1
+    note('polls')
     window,pid=active()
     start=identity(pid)
-    if start is None or start<since:return None
+    if start is None or start<since:
+        note('editor' if pid==owner else 'unmatched')
+        return None
+    note('exactHandler')
     dialogs=[n for app in ats.Registry.getDesktop(0) if app.get_process_id()==pid for n in app
              if n.getRole()==ats.ROLE_DIALOG and n.getState().contains(ats.STATE_SHOWING)]
     if len(dialogs)!=1:return None
+    note('oneShowingDialog')
     cancel=target(dialogs[0],ats)
     if cancel is None:return None
     return window,pid,start,cancel
@@ -87,6 +94,83 @@ def wait_for(call,label):
         except (FileNotFoundError,ProcessLookupError,subprocess.SubprocessError):pass
         time.sleep(.15)
     raise ValueError('timeout: '+label)
+def timeout_evidence(ats,since,owner,seen):
+    # Only the disposable preflighted display. Never save a foreign title, input, argv or frame.
+    out=HERE.parent/'package-acceptance-results/ubuntu-preview-setup'
+    need(out.resolve()==out and out.is_dir() and out.stat().st_uid==os.getuid(),'unsafe diagnostic directory')
+    data=dict(timeout='exact stock prompt',observations=seen,actionDispatched=False,frame=False)
+    def inspect():
+        # Count only accessible applications whose exact stock executable, UID, argv
+        # and start time match. A background handler must never be activated.
+        matched=0
+        for app in ats.Registry.getDesktop(0):
+            try:
+                app_pid=app.get_process_id()
+                if app_pid<=1 or app_pid==owner:continue
+                when=identity(app_pid)
+                if when is not None and when>=since:matched+=1
+            except (OSError,LookupError):continue
+        data['freshAccessibleHandlers']=matched
+        xid,pid=active()
+        if pid==owner:
+            data['active']='editor'
+            return
+        start=identity(pid)
+        if start is None or start<since:
+            data['active']='unmatched'
+            return
+        data.update(active='exact-handler',pid=pid,startTick=start,requestTick=since,window=xid)
+        def exact():
+            return active()==(xid,pid) and identity(pid)==start
+        # Preserve only a screenshot of this exact, active, fresh system AptURL client.
+        # Keep the temporary capture outside the uploaded evidence tree. Recheck before retaining.
+        import tempfile
+        frame=out/'apt-timeout.png'
+        with tempfile.TemporaryDirectory(dir=HERE.parent) as tmp:
+            shot=Path(tmp)/'handler.png'
+            if exact():
+                try:
+                    cmd('/usr/bin/scrot','-w',xid,str(shot))
+                    if exact() and shot.is_file() and not shot.is_symlink() and 8<shot.stat().st_size<8*1024**2:
+                        contents=shot.read_bytes()
+                        need(contents.startswith(b'\x89PNG\r\n\x1a\n'),'invalid capture')
+                        with frame.open('xb') as stream:stream.write(contents)
+                        data.update(frame=True,sha256=hashlib.sha256(contents).hexdigest())
+                except (OSError,subprocess.SubprocessError):
+                    data['frameError']=True
+        if not exact():return
+        apps=[a for a in ats.Registry.getDesktop(0) if a.get_process_id()==pid]
+        data['accessibleApps']=len(apps)
+        if len(apps)!=1:return
+        nodes=list(apps[0])
+        need(len(nodes)<=12,'too many windows')
+        data['top']=[]
+        for node in nodes:
+            role={ats.ROLE_DIALOG:'dialog',ats.ROLE_ALERT:'alert',ats.ROLE_FRAME:'frame'}.get(node.getRole(),'other')
+            info=dict(role=role,showing=node.getState().contains(ats.STATE_SHOWING))
+            data['top'].append(info)
+            if not info['showing']:continue
+            summary={'header':0,'body':0,'installLabel':0,'otherLabels':0,'buttons':[]}
+            info['summary']=summary
+            stack=[node]
+            for _ in range(100):
+                if not stack:break
+                n=stack.pop()
+                if n.getState().contains(ats.STATE_SHOWING):
+                    kind=n.getRole()
+                    if kind in (ats.ROLE_LABEL,ats.ROLE_PUSH_BUTTON):
+                        label=(n.name or '').replace('_','').strip()
+                        if kind==ats.ROLE_LABEL:
+                            summary[{HEADER:'header',BODY:'body','Install':'installLabel'}.get(label,'otherLabels')]+=1
+                        else:
+                            summary['buttons'].append({'name':label if label in ('Cancel','Install','') else 'other',
+                                'sensitive':n.getState().contains(ats.STATE_SENSITIVE)})
+                stack.extend(n)
+            if stack:summary['truncated']=True
+    try:inspect()
+    except Exception as exc:data['diagnosticError']=type(exc).__name__
+    with (out/'apt-timeout.json').open('x') as f:json.dump(data,f,indent=2)
+
 def cancel(since,owner):
     import pyatspi as ats
     need(0<since<=ticks() and ticks()-since<90*os.sysconf('SC_CLK_TCK'),'stale request')
@@ -95,10 +179,16 @@ def cancel(since,owner):
          digest(mark/'exe')==ELF,'wrong requesting app')
     editor_start=(mark/'stat').read_text().rsplit(') ',1)[1].split()[19]
     from gi.repository import GLib
+    seen={}
     def current():
-        try:return observe(ats,since)
+        try:return observe(ats,since,seen,owner)
         except (GLib.Error,LookupError):return None
-    window,pid,start,_=wait_for(current,'exact stock prompt')
+    try:window,pid,start,_=wait_for(current,'exact stock prompt')
+    except ValueError as exc:
+        if str(exc)=='timeout: exact stock prompt':
+            try:timeout_evidence(ats,since,owner,seen)
+            except Exception as failure:print('No timeout receipt:',type(failure).__name__,file=sys.stderr)
+        raise
     frame=HERE.parent/'package-acceptance-results/ubuntu-preview-setup/apt-question.png'
     need(not os.path.lexists(frame) and frame.parent.resolve()==frame.parent,'unsafe screenshot')
     cmd('scrot',str(frame))
