@@ -420,7 +420,10 @@ class Observer:
         check(not checkbox.getState().contains(self.ats.STATE_CHECKED), 'Chooser initially remembered an association')
         check(self.owned_chooser() == dialog, 'Dolphin chooser lost foreground before filtering')
         command('xdotool','type','--clearmodifiers',app)
-        candidate = self.find('registered application result', {'tree item','table cell','list item'}, re.escape(compact(app)),contents)
+        # Qt exposes prior choices in the editable combo separately from the installed-app tree.
+        results = self.find('registered application tree', {'tree'}, r'.*',contents)
+        candidate = self.find('registered application result', {'tree item','table cell'}, re.escape(compact(app)),results)
+        check(self.owned_chooser() == dialog,'Dolphin chooser lost foreground before selecting the installed application')
         self.click(candidate)
         wait('application selection', lambda: candidate.getState().contains(self.ats.STATE_SELECTED) or candidate.getState().contains(self.ats.STATE_FOCUSED))
         if persistent:
