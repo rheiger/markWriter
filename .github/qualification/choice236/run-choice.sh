@@ -39,7 +39,23 @@ test -r "$menu" || { printf 'Install the Ubuntu gnome-menus package before the s
 printf 'xdgMenuPrefix=gnome-\n' > "$evidence/session-readiness.txt"
 sha256sum "$menu" >> "$evidence/session-readiness.txt"
 work=$(mktemp -d "$runtime/mw-dolphin-choice.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+cleanup_profile() {
+  status=$?
+  trap - EXIT
+  if [[ $work != "$runtime"/mw-dolphin-choice.* || -L $work ]]; then exit 2; fi
+  # The isolated session bus and KDE service shutdown can briefly overlap profile writes.
+  for retry in 1 2 3; do
+    if rm -rf -- "$work" 2>> "$evidence/profile-cleanup.log"; then
+      printf 'Synthetic profile removed after attempt %s\n' "$retry" >> "$evidence/profile-cleanup.log"
+      exit "$status"
+    fi
+    sleep 0.25
+  done
+  printf 'Synthetic profile cleanup exhausted its three bounded attempts\n' >> "$evidence/profile-cleanup.log"
+  if [[ $status = 0 ]]; then exit 2; fi
+  exit "$status"
+}
+trap cleanup_profile EXIT
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir "$work"/{home,config,data,cache,state,runtime,profile}
 printf '%s\n' '{"version":1,"config":{"automaticUpdateChecks":false}}' > "$work/profile/preferences.json"

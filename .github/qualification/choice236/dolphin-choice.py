@@ -150,6 +150,28 @@ def cancel_completed(owned_visible, former_dialog, original_window, active):
             original_window in owned_visible and active == original_window)
 
 
+def body_ocr(frame, scaled, transcript, sentinel):
+    from PIL import Image
+    with Image.open(frame) as image:
+        check(0 < image.width <= 1440 and 0 < image.height <= 900, 'Editor screenshot falls outside the isolated display')
+        rgb = image.convert('RGB')
+        for factor, method in ((2, Image.Resampling.BILINEAR), (3, Image.Resampling.BICUBIC)):
+            rgb.resize((image.width*factor,image.height*factor),method).save(scaled)
+            text = command('tesseract',str(scaled),'stdout','--psm','11',timeout=9)
+            transcript.write_text(text+'\n')
+            if any(sentinel.casefold() in re.sub(r'[^a-zA-Z0-9]','',line).casefold() for line in text.splitlines()):
+                return {'scale':factor,'resampling':method.name.lower()}
+
+
+def fresh_mime_default():
+    # A fresh process prevents stale GIO in-process defaults during the KIO preference transitions.
+    raw = command(sys.executable,'-B','-c',
+                  'import json; from gi.repository import Gio; app=Gio.AppInfo.get_default_for_type("text/markdown",False); print(json.dumps(app.get_id() if app else None))')
+    value = json.loads(raw)
+    check(value is None or re.fullmatch(r'[a-zA-Z0-9._+-]+\.desktop',value), 'Unexpected user MIME service readback')
+    return value
+
+
 class Observer:
     def __init__(self, root, evidence, expected_elf, ats, gio):
         self.root, self.evidence, self.expected_elf, self.ats, self.gio = root, evidence, expected_elf, ats, gio
@@ -169,19 +191,21 @@ class Observer:
         command(*argv)
         return path, stamp(path.read_bytes())
 
-    def preference(self, expected=None):
+    def preference_snapshot(self):
         config = Path(os.environ['XDG_CONFIG_HOME'])
         data = Path(os.environ['XDG_DATA_HOME'])/'applications'
         paths = sorted(config.glob('*mimeapps.list')) + sorted(data.glob('*mimeapps.list'))
         personal = explicit_choices(paths)
-        explicit = sorted({apps[0] for apps in personal.values()})
-        app = self.gio.AppInfo.get_default_for_type(MIME, False)
-        effective = app.get_id() if app else None
-        check(explicit == ([expected] if expected else []), 'Wrong explicit per-user Markdown choice')
+        snapshot = {'explicit': sorted({apps[0] for apps in personal.values()}), 'effective': fresh_mime_default(),
+                    'configDigests': {str(path.relative_to(self.root)):stamp(path.read_bytes()) for path in paths}}
+        return personal,snapshot
+
+    def preference(self, expected=None):
+        personal,snapshot = self.preference_snapshot()
+        self.emit({'preference':snapshot})
+        check(snapshot['explicit'] == ([expected] if expected else []), 'Wrong explicit per-user Markdown choice')
         if expected:
-            check(effective == expected, 'Effective Markdown choice differs from user choice')
-        self.emit({'preference': {'explicit': explicit, 'effective': effective,
-                                 'configDigests': {path.name: stamp(path.read_bytes()) for path in paths}}})
+            check(snapshot['effective'] == expected, 'Effective Markdown choice differs from user choice')
         return personal
 
     def nodes(self, origin=None):
@@ -416,16 +440,24 @@ class Observer:
             check(stamp((Path('/proc')/str(seen['pid'])/'exe').read_bytes()) == self.expected_elf, 'Running ELF differs from admitted bytes')
             workspace = Path(os.environ['MARKWRITER_PROFILE_DIR'])/'workspace.json'
             seen['owner'] = wait('active MarkWriter document workspace',lambda: workspace_observation(path,raw,workspace),25)
-        crop = self.evidence/(self.phase+'-body-last.png')
+        identity = {key:value for key,value in seen.items() if key != 'owner'}
+        self.emit({'foregroundEditor':{**seen,'fixture':path.name,'contentSha256':stamp(raw)},
+                   'launchPreference':self.preference_snapshot()[1]})
+        frame = self.evidence/(self.phase+'-body-last.png')
+        scaled = self.evidence/(self.phase+'-body-ocr-last.png')
+        transcript = self.evidence/(self.phase+'-body-ocr-last.txt')
         def visible_body():
-            command('scrot','--overwrite','--window',seen['window'],str(crop))
-            text = command('tesseract',str(crop),'stdout','--psm','11',timeout=9)
-            return sentinel.casefold() in re.sub(r'[^a-zA-Z0-9]','',text).casefold()
-        wait('foreground editor body', visible_body, 22)
-        candidate = stamp(crop.read_bytes())
-        crop.rename(self.evidence/(self.phase+'-body.png'))
-        check(self.window(APPS[app],path.name) == {key:value for key,value in seen.items() if key != 'owner'}, 'Editor foreground changed during capture')
-        seen.update({'fixture':path.name,'contentSha256':stamp(raw),'frameSha256':candidate})
+            if self.window(APPS[app],path.name) != identity:
+                return None
+            command('scrot','--overwrite','--window',seen['window'],str(frame))
+            return body_ocr(frame,scaled,transcript,sentinel)
+        ocr = wait('foreground editor body', visible_body, 22)
+        candidate = stamp(frame.read_bytes())
+        ocr.update({'imageSha256':stamp(scaled.read_bytes()),'transcriptSha256':stamp(transcript.read_bytes())})
+        for suffix,path_to_keep in (('-body.png',frame),('-body-ocr.png',scaled),('-body-ocr.txt',transcript)):
+            path_to_keep.rename(self.evidence/(self.phase+suffix))
+        check(self.window(APPS[app],path.name) == identity, 'Editor foreground changed during capture')
+        seen.update({'fixture':path.name,'contentSha256':stamp(raw),'frameSha256':candidate,'visibleBody':ocr})
         self.emit({'editor':seen})
         return seen
 
