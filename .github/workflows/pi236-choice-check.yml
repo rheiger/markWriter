@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      SUBJECT: ab2773c144b8a0760e177135ec8e58e22c081f04
-      PRODUCER: '49035993871'
+      SUBJECT: '9af4e460d663f89a2534c409f48f799116d62c53'
+      PRODUCER: '49046584823'
       DEB: MarkWriter-2.36.12-ubuntu-26.04-x64.deb
-      DEB_SHA: d1ef47fd39184c376d301245be473be2eb680ee4558c392da5f7a90f967705cd
-      ELF_SHA: a25dbf1ed2cdb3107667971d568092473b55969a0ba2142ab222e288c5736947
+      DEB_SHA: '023b6bcffe34e82a131df19f37f34a6631dd028186be93222087aac85eabd4fa'
+      ELF_SHA: 'a25dbf1ed2cdb3107667971d568092473b55969a0ba2142ab222e288c5736947'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
