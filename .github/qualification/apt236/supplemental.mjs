@@ -106,6 +106,38 @@ export function requireCompletedRecheck(observed) {
   assert.deepEqual(observed.final, settled)
 }
 
+// Passive startup observations only. The original menu helper still owns
+// all target validation, focus, pointer movement and the single click.
+export async function waitForFirstEditor({ pid, owner, x11, sleep, now, events }) {
+  const deadline = now() + 12000
+  let last = null
+  for (let n = 0; n < 90 && now() < deadline; n++) {
+    assert.equal(await owner(), pid, 'The installed editor process changed before Help')
+    let ids
+    try {
+      const found = await x11('search', '--onlyvisible', '--all', '--pid', String(pid), '--name', '.')
+      ids = found.split('\n')
+    } catch (error) {
+      if (error.code !== 1 || error.stdout !== '' || error.stderr !== '') throw error
+      ids = []
+    }
+    assert.ok(ids.length <= 12 && ids.every(id => /^[1-9]\d*$/.test(id)) && new Set(ids).size === ids.length)
+    const clients = await Promise.all(ids.map(async id => {
+      assert.equal(await x11('getwindowpid', id), String(pid), 'Window owner changed')
+      const title = await x11('getwindowname', id)
+      return {id, title: ['Untitled','MarkWriter'].includes(title) ? title : 'other'}
+    }))
+    events.push({pid, clients})
+    const matches = clients.filter(c => c.title === 'Untitled')
+    assert.ok(matches.length <= 1, 'Ambiguous initial editor')
+    const current = matches[0]?.id ?? null
+    if (current && current === last && now() < deadline) return current
+    last = current
+    await sleep(150)
+  }
+  throw new Error('Initial exact X11 client did not stabilize before Help')
+}
+
 export async function verifyUbuntuPreviewSetup(context) {
   const { root, profile, dir, artifacts, version, driverPid, binary,
     run, click, wait, menu, open, mode, dialog, restart, screenshot } = context
@@ -172,6 +204,23 @@ export async function verifyUbuntuPreviewSetup(context) {
   const heading = condition.title + ' setup failed'
   const attention = 'Preview setup needs attention for ' + condition.title + '.'
   const modified = '/* synthetic prior viewer, intentionally modified */\n'
+  const owner = async () => {
+    const owned = ownedDescendants(await processInventory(),driverPid).filter(row => row.path === binary)
+    assert.equal(owned.length,1)
+    return owned[0].pid
+  }
+  const events = []
+  try {
+    const pid = await owner()
+    const client = await waitForFirstEditor({pid,owner,events,now:() => performance.now(),
+      sleep:ms => new Promise(resolve => setTimeout(resolve,ms)),
+      x11:async (...args) => (await exec('/usr/bin/xdotool',args,{timeout:1500})).stdout.replace(/\r?\n$/,'')})
+    await write(join(artifacts,'pre-help.json'),{pid,client,events})
+  } catch (error) {
+    await write(join(artifacts,'pre-help-failed.json'),{events})
+    await exec('/usr/bin/scrot',[join(artifacts,'pre-help-failed.png')],{timeout:3000}).catch(() => {})
+    throw error
+  }
   await help()
   await button(condition.action)
   const cancelled = await consent('Cancel', 'cancel-consent')
