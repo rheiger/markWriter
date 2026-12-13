@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      SUBJECT: '23e8d945e84068c90cf0325b5b442ab92ba0df32'
-      DEB_SHA256: 'c6892e7d46e79a4a8c3927323b21dbe1edbb1ddaf7754c9d83bf631f0859c3f2'
+      SUBJECT: '9af4e460d663f89a2534c409f48f799116d62c53'
+      DEB_SHA256: 'ba05fbfde7799151409b640f8e7b2beea4e3e67adcc210d1bde2edf867c69a2e'
       DEB_NAME: MarkWriter-2.36.12-debian-13-x64-dolphin-preview.deb
       PREVIOUS: MarkWriter-2.35.10-debian-13-x64-dolphin-preview.deb
     steps:
@@ -31,7 +31,7 @@ jobs:
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           github-token: ${{ github.token }}
-          run-id: '49042128409'
+          run-id: '49046584827'
           name: shell-preview-dolphin-debian
           path: subject/
       - name: Check both packages and their provenance
