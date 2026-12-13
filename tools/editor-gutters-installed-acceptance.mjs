@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { verifyGutterRows } from './editor-gutter-geometry.mjs'
 import { sha256 } from './profile-rollback-acceptance.mjs'
 
 export async function verifyInstalledLineNumbers({ root, artifacts, dir, executable, run, wait, menu, open, close, saveAs, screenshot }) {
@@ -119,7 +120,8 @@ export async function verifyInstalledLineNumbers({ root, artifacts, dir, executa
   await centerPreview('[data-type=mermaid] [data-preview-fence-fallback]')
   await observe('previewReadableFallback', async () => {
     const gutter = await run(renderedGutter)
-    return gutter?.fallback.includes('30') && gutter.fallback.includes('31') && gutter
+    if (!gutter?.fallback.includes('30') || !gutter.fallback.includes('31')) return false
+    return { ...gutter, rows: await verifyGutterRows(run, 'fallback') }
   })
   await saveScreenshot('preview-fallback')
   await menu('View', 'Line Numbers')

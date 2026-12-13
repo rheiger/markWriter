@@ -2,12 +2,14 @@ import type { Editor } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { codeHighlightKey } from './editorCodeHighlight'
 import { wysiwygLineSources } from './markdown'
+import { glyphRect } from './previewLineNumbers'
 
 type Marker = {
   pos: number
   number: number
   kind: 'source' | 'snippet' | 'block'
   continuation?: boolean
+  literal?: boolean
 }
 
 type Owner = { documentId: string; revision: number; source: string }
@@ -42,6 +44,7 @@ export function renderedLineMarkers(doc: Node, source: string, highlighted: Read
       for (const [row, line] of block.code.split('\n').entries()) {
         markers.push({
           pos: offset,
+          literal: true,
           number: local ? row + 1 : block.line + Number(block.fence ?? false) + row,
           kind: local ? 'snippet' : 'source',
         })
@@ -69,6 +72,7 @@ export function renderedLineMarkers(doc: Node, source: string, highlighted: Read
 export function observeRenderedLineNumbers(
   editor: Editor, scroller: HTMLElement, overlay: HTMLElement, owner: () => Owner | undefined,
 ) {
+  const range = overlay.ownerDocument.createRange()
   let frame = 0
   let markerOwner: Owner | undefined
   let markerDocument: Node | undefined
@@ -106,6 +110,15 @@ export function observeRenderedLineNumbers(
         if (element instanceof Element) {
           const box = element.getBoundingClientRect()
           return box.top + Math.min(box.height, lineHeight || box.height) / 2
+        }
+      }
+      if (marker.literal) {
+        // Resolve through the current highlight decorations. coordsAtPos can
+        // choose the preceding line's zero-width break for an indented row.
+        const { node, offset } = view.domAtPos(marker.pos, 1)
+        if (node instanceof Text && offset < node.length) {
+          const glyph = glyphRect(range, { node, offset })
+          if (glyph) return (glyph.top + glyph.bottom) / 2
         }
       }
       const box = view.coordsAtPos(marker.pos, 1)

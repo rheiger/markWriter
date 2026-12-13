@@ -6,6 +6,7 @@ import mermaid from 'mermaid'
 import { mathRenderer } from '../lib/mathRenderer'
 import { renderMarkdownHtml, renderMappedMarkdown } from '../lib/markdown'
 import { previewPoint } from '../lib/previewSync'
+import { glyphRect } from '../lib/previewLineNumbers'
 import { defaultConfig } from '../lib/preferences'
 import { useAppStore } from '../store/useAppStore'
 import { EditorView, type EditorViewRef } from './EditorView'
@@ -56,7 +57,11 @@ function mockGeometry() {
     if (text.startsWith('This soft Markdown')) row = softBreakSharesRow ? 2 : 3
     if (text.startsWith('Text after image.')) row = softBreakSharesRow ? 0 : 1
     const rect = new DOMRect(0, box(parent).top + row * lineHeight, 8, lineHeight)
-    return Object.assign([rect], { item: (i: number) => i === 0 ? rect : null })
+    // WebKitGTK includes a zero-width break on the previous line before
+    // the first indented character of the malformed Mermaid source.
+    const rects = literal && row && text[this.startOffset] === ' '
+      ? [new DOMRect(120, rect.top - lineHeight, 0, lineHeight), rect] : [rect]
+    return Object.assign(rects, { item: (i: number) => rects[i] ?? null })
   })
   return {
     reflow() {
@@ -199,6 +204,9 @@ it.each([
   expect(preview.querySelector('svg')).toHaveTextContent('Rendered diagram')
   expect(preview.querySelector('.katex')).toHaveTextContent('Rendered formula')
   expect(preview.querySelector('[data-preview-fence-fallback]')).toHaveTextContent('Draft --> [')
+  const fallbackTops = () => [...view.container.querySelectorAll<HTMLElement>(activePreview + ' .rendered-line-number-block')]
+    .map(label => Number.parseFloat(label.style.top))
+  expect(fallbackTops()[1] - fallbackTops()[0]).toBe(16)
   expect(preview.querySelector('[contenteditable]')).toBeNull()
   expect(preview.querySelector('.rendered-line-numbers')).toBeNull()
 
@@ -224,6 +232,7 @@ it.each([
   geometry.setFontSize()
   act(() => documentState().updateConfig({ theme: 'dark', renderedFontFamily: 'serif', renderedFontSize: 22 }))
   await waitFor(() => expect(label().style.top).not.toBe(previousTop))
+  expect(fallbackTops()[1] - fallbackTops()[0]).toBe(20)
   const top = label().style.top
   scroller.scrollTop = 12
   fireEvent.scroll(scroller)
@@ -245,6 +254,24 @@ it.each([
   await waitFor(() => expect(view.container.querySelector('.cm-lineNumbers')).toBeVisible())
   expect(preview.parentElement?.querySelector('.rendered-line-numbers')).toBeNull()
   expect(documentState().currentDocument).toMatchObject({ content: source, revision: 1, isDirty: false })
+})
+
+it('measures both UTF-16 units of a glyph and uses the start caret for a blank literal row', () => {
+  const node = document.createTextNode('🧭\n\n')
+  const range = document.createRange()
+  const previous = new DOMRect(80, 0, 0, 16)
+  const caret = new DOMRect(0, 20, 0, 16)
+  const glyph = new DOMRect(0, 0, 18, 16)
+  vi.spyOn(range, 'getClientRects').mockImplementation(() => {
+    const boxes = range.collapsed ? [caret] : range.toString() === '🧭' ? [glyph] : [previous]
+    return Object.assign(boxes, { item: (i: number) => boxes[i] ?? null })
+  })
+  for (const offset of [0, 1]) {
+    expect(glyphRect(range, { node, offset })).toBe(glyph)
+    expect(range.toString()).toBe('🧭')
+  }
+  expect(glyphRect(range, { node, offset: 3 })).toBe(caret)
+  expect(range.startOffset).toBe(3)
 })
 
 it('keeps the dashed image row and numbers the next source line only when it wraps separately', async () => {

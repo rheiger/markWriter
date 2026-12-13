@@ -622,7 +622,7 @@ async function verifyInstalledPackage(){
    saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) }, save: () => menu('File', 'Save'),
    exportHtml: async path => { await menu('File', 'Export as HTML...'); await dialog(path) }, wait,
  }))
- const longCode=await verifyLongCode({dir:fixture,artifacts,run,click,menu,mode,open:openDocument,close:closeCurrentDocument,
+ const longCode=await verifyLongCode({qualifyGutter:true,dir:fixture,artifacts,run,click,menu,mode,open:openDocument,close:closeCurrentDocument,
    saveAs:async path=>{await menu('File','Save As...');await dialog(path)},
    exportHtml:async path=>{await menu('File','Export as HTML...');await dialog(path)},wait,syntax:syntaxHighlighting,request,session})
  cases.push(...longCode.cases)

@@ -2,7 +2,7 @@ import { createRef } from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { foldedRanges } from '@codemirror/language'
 import type { Editor } from '@tiptap/core'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { codeHighlightKey } from '../lib/editorCodeHighlight'
 import { defaultConfig } from '../lib/preferences'
 import { renderedLineMarkers } from '../lib/renderedLineNumbers'
@@ -84,6 +84,40 @@ describe('editor line numbers', () => {
     expect(container.querySelector('.markwriter-preview .rendered-line-numbers, .markwriter-preview .cm-lineNumbers')).toBeNull()
     expect(ref.current!.getMarkdown()).toBe(source)
     expect(useAppStore.getState().currentDocument?.isDirty).toBe(false)
+  })
+
+  it('anchors highlighted code to its first visual row across indents, wraps and blank lines', async () => {
+    const source = ['```python', 'def example():', '    score = 1234567890', '', '\treturn score', '🧭', '```'].join('\n')
+    const { container, editor, ref } = await mount(source)
+    const scroller = editor.view.dom.closest<HTMLElement>('.rendered-gutter-enabled')!
+    const code = editor.view.dom.querySelector('pre code')!
+    expect(code.querySelector('[class*=hljs-]')).toBeTruthy()
+    const bounds = vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300))
+    const ranges = vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+      const boxes: DOMRect[] = []
+      if (code.contains(this.startContainer)) {
+        const prefix = document.createRange()
+        prefix.selectNodeContents(code)
+        prefix.setEnd(this.startContainer, this.startOffset)
+        const line = prefix.toString().split('\n').length - 1
+        // The score line wraps once. The next physical line is empty.
+        const top = [0, 20, 60, 80, 100][line]
+        if (line && !this.collapsed) boxes.push(new DOMRect(180, top - 20, 0, 16))
+        if (this.collapsed || this.toString() !== '\n') boxes.push(new DOMRect(0, top, this.collapsed ? 0 : 8, 16))
+      }
+      return Object.assign(boxes, { item: (i: number) => boxes[i] ?? null })
+    })
+    try {
+      fireEvent.scroll(scroller)
+      await waitFor(() => expect([...container.querySelectorAll<HTMLElement>('.rendered-line-number-snippet')]
+        .map(label => [label.textContent, label.style.top])).toEqual([
+        ['1', '8px'], ['2', '28px'], ['3', '68px'], ['4', '88px'], ['5', '108px'],
+      ]))
+      expect(ref.current!.getMarkdown()).toBe(source)
+    } finally {
+      ranges.mockRestore()
+      bounds.mockRestore()
+    }
   })
 
   it('tracks a revised document with Undo/Redo and leaves visual toggles out of both editor histories', async () => {

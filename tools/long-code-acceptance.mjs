@@ -2,6 +2,7 @@
 // including for the installed production build: no acceptance bridge access here.
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
+import { verifyGutterRows } from './editor-gutter-geometry.mjs'
 import { basename, join } from 'node:path'
 
 function padding(length) {
@@ -30,7 +31,7 @@ export function longCodeFixture() {
   return {blocks,source:'# Long explicit code regression\n\n'+blocks.map(({language,code},n)=>`## Block ${n+1}\n\n\`\`\`${language}\n${code}\n\`\`\``).join('\n\n')+'\n'}
 }
 
-export async function verifyLongCode({dir,artifacts,run,click,menu,mode,open,close,saveAs,exportHtml,wait,syntax,request,session,fixture=longCodeFixture(),name='long-code',label='long Python/JSON',verifyUndo=false}) {
+export async function verifyLongCode({dir,artifacts,run,click,menu,mode,open,close,saveAs,exportHtml,wait,syntax,request,session,fixture=longCodeFixture(),name='long-code',label='long Python/JSON',verifyUndo=false,qualifyGutter=false}) {
   const {blocks,source}=fixture,cases=[]
   const modes=[false,true]
   const path=join(dir,name+'.md'),saved=join(dir,name+'-saved.md')
@@ -51,6 +52,9 @@ export async function verifyLongCode({dir,artifacts,run,click,menu,mode,open,clo
     const elapsedMs=Math.round(performance.now()-started)
     const counts=await run(`return [...document.querySelectorAll('[data-active=true] '+arguments[0]+' pre>code')].map(n=>n.querySelectorAll('[class*=hljs-]').length)`,base)
     evidence.blocks.push({surface:markdown?'Preview':'Tiptap',counts,elapsedMs})
+    if (!markdown && qualifyGutter) {
+      evidence.gutterRows = await wait(() => verifyGutterRows(run, 'python'), 'WYSIWYG Python snippet row alignment')
+    }
     if(markdown) {
       // CodeMirror virtualizes long documents. Navigate to every unique marker
       // with the actual Find UI before inspecting its visible decorated line.
