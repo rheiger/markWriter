@@ -310,7 +310,7 @@ class Observer:
             x,y,w,h = candidate['bounds']
             command('scrot','--overwrite',str(image_path))
             with Image.open(image_path) as frame:
-                crop = frame.convert('RGB').crop((x,y,x+w,y+h)).resize((w*3,h*3),Image.Resampling.LANCZOS)
+                crop = frame.convert('RGB').crop((x,y,x+w,y+h)).resize((w*3,h*3),Image.Resampling.BILINEAR)
                 crop.save(crop_path)
             tsv = command('tesseract',str(crop_path),'stdout','--psm','6','tsv',timeout=6)
             tsv_path.write_text(tsv+'\n')
@@ -321,7 +321,10 @@ class Observer:
         for suffix, path in (('.png',image_path),('-crop.png',crop_path),('-ocr.tsv',tsv_path)):
             path.rename(self.evidence/(name+suffix))
         self.emit({'popup':{**candidate,'label':point[2],'point':list(point[:2]),
-                  'frameSha256':stamp((self.evidence/(name+'.png')).read_bytes())}})
+                  'resampling':'bilinear',
+                  'frameSha256':stamp((self.evidence/(name+'.png')).read_bytes()),
+                  'cropSha256':stamp((self.evidence/(name+'-crop.png')).read_bytes()),
+                  'ocrSha256':stamp((self.evidence/(name+'-ocr.tsv')).read_bytes())}})
         return candidate,point
 
     def open_chooser(self, row):
