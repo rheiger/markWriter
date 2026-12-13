@@ -30,9 +30,10 @@ parent=$(realpath -e "$(dirname "$5")")
 [[ $parent = "$runtime" || $parent = "$runtime/"* ]]
 evidence="$parent/$(basename "$5")"
 mkdir "$evidence"
-for tool in xprop xdotool gdbus dbus-update-activation-environment kbuildsycoca6; do
+for tool in xprop xwininfo xdotool scrot tesseract gdbus dbus-update-activation-environment kbuildsycoca6; do
   command -v "$tool" >/dev/null || { printf 'Missing disposable desktop prerequisite: %s\n' "$tool" >&2; exit 2; }
 done
+/usr/bin/python3 -B -c 'from PIL import Image'
 menu=/etc/xdg/menus/gnome-applications.menu
 test -r "$menu" || { printf 'Install the Ubuntu gnome-menus package before the scratch observation.\n' >&2; exit 2; }
 printf 'xdgMenuPrefix=gnome-\n' > "$evidence/session-readiness.txt"

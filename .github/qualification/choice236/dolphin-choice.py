@@ -1,7 +1,10 @@
 """Observe real Dolphin/KIO gestures in a disposable X11 session."""
 import configparser
+import csv
+from collections import defaultdict
 from hashlib import sha256
 import json
+from io import StringIO
 import os
 from pathlib import Path
 import re
@@ -79,11 +82,76 @@ def workspace_observation(path, raw, workspace):
     return document['id']
 
 
+def label_point(tsv, popup, pattern, scale=3):
+    """Return the one exact recognized row's point in absolute X11 screen coordinates."""
+    px,py,width,height = popup
+    if not (0 <= px < 1440 and 0 <= py < 900 and 0 < width <= 600 and 0 < height <= 650 and
+            px+width <= 1440 and py+height <= 900):
+        raise ValueError('Popup bounds are outside the admitted desktop region')
+    groups = defaultdict(list)
+    for word in csv.DictReader(StringIO(tsv),delimiter='\t'):
+        if word['level'] == '5' and word['text'].strip():
+            groups[tuple(word[field] for field in ('page_num','block_num','par_num','line_num'))].append(word)
+    matches = []
+    for items in groups.values():
+        row = ' '.join(word['text'].strip() for word in items).casefold()
+        if not re.fullmatch(pattern,row):
+            continue
+        # The first label words are sufficient for the gesture. Avoid centering on a remote arrow/shortcut.
+        words = items[:2]
+        if len(words) != 2 or any(float(word['conf']) < 60 for word in words):
+            continue
+        left, top = min(int(word['left']) for word in words), min(int(word['top']) for word in words)
+        right = max(int(word['left'])+int(word['width']) for word in words)
+        bottom = max(int(word['top'])+int(word['height']) for word in words)
+        if 0 <= left < right <= width*scale and 0 <= top < bottom <= height*scale:
+            matches.append((px+(left+right)//(2*scale),py+(top+bottom)//(2*scale),row))
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise RuntimeError('Ambiguous exact OCR menu row')
+    return matches[0]
+
+
+def xids(raw):
+    return {str(int(identifier,16)) for identifier in re.findall(r'(?m)^ +((?:0x)[0-9a-fA-F]+) ',raw)}
+
+
+def window_links(raw):
+    links = {}
+    for line in raw.splitlines():
+        match = re.match(r'^(WM_TRANSIENT_FOR|WM_CLIENT_LEADER)\(WINDOW\).*?window id # (0x[0-9a-fA-F]+)',line)
+        if match and int(match[2],16):
+            links[match[1]] = str(int(match[2],16))
+    return links
+
+
+def popup_bounds(raw):
+    if not re.search(r'Map State: IsViewable\b',raw):
+        return None
+    values = []
+    for key in ('Absolute upper-left X','Absolute upper-left Y','Width','Height'):
+        match = re.search(r'(?m)^ +'+key+r': +(-?\d+)$',raw)
+        if not match:
+            return None
+        values.append(int(match[1]))
+    x,y,w,h = values
+    if 0 <= x < 1440 and 0 <= y < 900 and 40 <= w <= 600 and 18 <= h <= 650 and x+w <= 1440 and y+h <= 900:
+        return tuple(values)
+
+
+def cancel_completed(owned_visible, former_dialog, original_window, active):
+    return (former_dialog != original_window and former_dialog not in owned_visible and
+            original_window in owned_visible and active == original_window)
+
+
 class Observer:
     def __init__(self, root, evidence, expected_elf, ats, gio):
         self.root, self.evidence, self.expected_elf, self.ats, self.gio = root, evidence, expected_elf, ats, gio
         self.phase = 'preflight'
         self.dolphin = None
+        self.dolphin_window = None
+        self.latest_popups = []
 
     def emit(self, record):
         with (self.evidence/'events.ndjson').open('a') as stream:
@@ -179,17 +247,105 @@ class Observer:
         def foreground():
             window = self.window(DOLPHIN,path.parent.name)
             return window if window == owned else None
-        self.emit({'ownedDolphinWindow':wait('activated exact Dolphin window', foreground, 8)})
+        self.dolphin_window = wait('activated exact Dolphin window', foreground, 8)
+        self.emit({'ownedDolphinWindow':self.dolphin_window})
         return self.find('selected synthetic Dolphin file', {'list item','tree item','table cell','icon'}, re.escape(compact(path.name)))
 
-    def chooser(self, row, app, persistent, apply=True):
+    def ownership(self):
+        observed = process(self.dolphin.pid)
+        bound = self.dolphin_window
+        check(observed and (observed['pid'],observed['startTick'],observed['exe']) ==
+              (bound['pid'],bound['startTick'],DOLPHIN), 'Dolphin process changed during menu observation')
+        # Keep full root-tree IDs as well. Qt override-redirect menus need not publish _NET_WM_PID.
+        tree = xids(command('xwininfo','-root','-tree'))
+        pid_windows = set(command('xdotool','search','--onlyvisible','--pid',str(observed['pid'])).splitlines())
+        return tree,pid_windows
+
+    def popup(self, previous, anchor, links):
+        tree,pid_windows = self.ownership()
+        previous_tree, previous_pid = previous
+        candidates = []
+        newly_visible = (tree-previous_tree) | (pid_windows-previous_pid)
+        for wid in sorted(newly_visible,key=int):
+            try:
+                xinfo = command('xwininfo','-id',wid)
+                bounds = popup_bounds(xinfo)
+                if not bounds:
+                    continue
+                x,y,w,h = bounds
+                ax,ay = anchor
+                # Both Qt popup origins may be adjusted to fit the screen or a submenu may open to the left.
+                if not y-120 <= ay <= y+h+120 or min(abs(x-ax),abs(x+w-ax)) > 420:
+                    continue
+                properties = command('xprop','-id',wid,'_NET_WM_PID','WM_TRANSIENT_FOR','WM_CLIENT_LEADER')
+            except subprocess.CalledProcessError:
+                continue
+            advertised = re.search(r'(?m)^_NET_WM_PID\(CARDINAL\) = (\d+)$', properties)
+            relations = window_links(properties)
+            owner = 'unproven'
+            if advertised:
+                owner = 'process-id' if int(advertised[1]) == self.dolphin.pid else 'foreign-process'
+            elif relations.get('WM_TRANSIENT_FOR') in links:
+                owner = 'owned-transient'
+            elif relations.get('WM_CLIENT_LEADER') in links:
+                owner = 'owned-client-leader'
+            elif any(wid in xids(command('xwininfo','-id',parent,'-tree')) for parent in links):
+                owner = 'owned-x11-descendant'
+            candidates.append({'window':wid,'bounds':bounds,'ownership':owner,'inPidSearch':wid in pid_windows,
+                               'overrideRedirect':'Override Redirect State: yes' in xinfo})
+        self.latest_popups = candidates
+        accepted = [candidate for candidate in candidates if candidate['ownership'] in ('process-id','owned-transient','owned-client-leader','owned-x11-descendant')]
+        check(len(accepted) <= 1, 'Ambiguous owned popup windows')
+        return accepted[0] if accepted else None
+
+    def popup_row(self, name, previous, anchor, links, pattern):
+        from PIL import Image
+        image_path = self.evidence/(name+'-last.png')
+        crop_path = self.evidence/(name+'-crop-last.png')
+        tsv_path = self.evidence/(name+'-ocr-last.tsv')
+        def recognize():
+            candidate = self.popup(previous,anchor,links)
+            if not candidate:
+                return None
+            x,y,w,h = candidate['bounds']
+            command('scrot','--overwrite',str(image_path))
+            with Image.open(image_path) as frame:
+                crop = frame.convert('RGB').crop((x,y,x+w,y+h)).resize((w*3,h*3),Image.Resampling.LANCZOS)
+                crop.save(crop_path)
+            tsv = command('tesseract',str(crop_path),'stdout','--psm','6','tsv',timeout=6)
+            tsv_path.write_text(tsv+'\n')
+            point = label_point(tsv,candidate['bounds'],pattern)
+            if point:
+                return candidate,point
+        candidate,point = wait('exact OCR row in the owned '+name,recognize,10)
+        for suffix, path in (('.png',image_path),('-crop.png',crop_path),('-ocr.tsv',tsv_path)):
+            path.rename(self.evidence/(name+suffix))
+        self.emit({'popup':{**candidate,'label':point[2],'point':list(point[:2]),
+                  'frameSha256':stamp((self.evidence/(name+'.png')).read_bytes())}})
+        return candidate,point
+
+    def open_chooser(self, row):
+        bound = self.dolphin_window
+        before = self.ownership()
+        main_properties = command('xprop','-id',bound['window'],'WM_CLIENT_LEADER')
+        leader = window_links(main_properties).get('WM_CLIENT_LEADER')
+        links = {bound['window']}
+        if leader:
+            links.add(leader)
+        x,y,w,h = row.queryComponent().getExtents(self.ats.DESKTOP_COORDS)
+        anchor = (x+w//2,y+h//2)
         self.click(row,'3')
-        self.screen(self.phase+'-context')
-        menu = self.find('Dolphin Open With entry', {'menu','menu item'}, r'open with(?:…|\.\.\.)?')
-        submenu = compact(menu.name) == 'open with'
-        self.click(menu)
-        if submenu:
-            self.click(self.find('Dolphin Other Application', {'menu item'}, r'other application(?:…|\.\.\.)?'))
+        menu,point = self.popup_row(self.phase+'-context',before,anchor,links,
+                                    r'open with(?:\s*[>›»]|\.{3}|…)')
+        if point[2][-1] in '>›»':
+            prior_submenu = self.ownership()
+            command('xdotool','mousemove','--sync',str(point[0]),str(point[1]))
+            _,point = self.popup_row(self.phase+'-submenu',prior_submenu,point[:2],links|{menu['window']},
+                                     r'other application(?:\.{3}|…)?')
+        command('xdotool','mousemove','--sync',str(point[0]),str(point[1]),'click','1')
+
+    def chooser(self, row, app, persistent, apply=True):
+        self.open_chooser(row)
         def observed_chooser():
             window = self.window(DOLPHIN)
             return window if (window and window['pid'] == self.dolphin.pid and compact(window['title']) in ('open with','choose application')) else None
@@ -210,8 +366,27 @@ class Observer:
         if apply:
             self.click(self.find('Open With OK', {'push button'}, r'ok'))
         else:
-            command('xdotool','key','Escape')
-            wait('actual chooser dismissal',lambda: not observed_chooser())
+            original = self.dolphin_window['window']
+            before = self.viewable_windows((original,dialog['window']))
+            check(before == {original,dialog['window']}, 'Need both exact main and chooser windows mapped before Cancel')
+            self.click(self.find('Open With Cancel', {'push button','button'}, r'cancel'))
+            def dismissed():
+                active = command('xdotool','getactivewindow')
+                visible = self.viewable_windows((original,dialog['window']))
+                return cancel_completed(visible,dialog['window'],original,active)
+            wait('native Cancel unmapped the exact chooser and restored Dolphin focus',dismissed)
+            _, after = self.screen(self.phase+'-cancel-after')
+            check(dismissed(),'Chooser state changed after the Cancel screenshot')
+            self.emit({'cancel':{'formerChooser':dialog['window'],'mainWindow':original,'formerChooserViewable':False,
+                                 'mainForeground':True,'frameSha256':after}})
+
+    def viewable_windows(self, ids):
+        tree = xids(command('xwininfo','-root','-tree'))
+        visible = set()
+        for wid in ids:
+            if wid in tree and re.search(r'Map State: IsViewable\b',command('xwininfo','-id',wid)):
+                visible.add(wid)
+        return visible
 
     def body(self, app, path, raw, sentinel):
         seen = wait(app+' foreground and filename', lambda: self.window(APPS[app],path.name),40)
@@ -249,6 +424,8 @@ class Observer:
             self.screen('first-failure')
         except Exception:
             pass
+        if self.latest_popups:
+            self.emit({'popupCandidates':self.latest_popups})
         for args in (('xprop','-root','_NET_SUPPORTING_WM_CHECK','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST'),
                      ('xdotool','getactivewindow')):
             try:
