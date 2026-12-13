@@ -50,9 +50,9 @@ with deb.open("rb") as stream:
         digest.update(block)
 require(digest.hexdigest() == asset["sha256"], "DEB hash mismatch")
 require((source, pin, asset["sha256"], elf, m["buildRun"]) == (
-    "64795ad80cca27f2ec67552e80607361e932a198", "b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20",
-    "657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb",
-    "26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354", "49092004776"), "Wrong approved producer")
+    "64795ad80cca27f2ec67552e80607361e932a198", "e05fd92116f2742d68b7b0432151c03b57b8c17664b8294b034338cf19bc684a",
+    "7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e",
+    "26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354", "49129495628"), "Wrong approved producer")
 print(json.dumps(dict(source=source, manifest=pin, deb=asset["sha256"], elf=elf, size=asset["size"])))
 PY
 if [[ $action = verify ]]; then exit 0; fi

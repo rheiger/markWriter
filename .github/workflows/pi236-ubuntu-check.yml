@@ -12,15 +12,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {kind: 'editor', lane: 'files', run: '49092004776', artifact: '16667108499'}
-          - {kind: 'sushi', lane: 'sushi', run: '49092004791', artifact: '16667166387'}
-          - {kind: 'dolphin', lane: 'dolphin', run: '49092004791', artifact: '16666169526'}
+          - {kind: 'editor', lane: 'files', run: '49129495628', artifact: '16682973704'}
+          - {kind: 'sushi', lane: 'sushi', run: '49129495665', artifact: '16682403926'}
+          - {kind: 'dolphin', lane: 'dolphin', run: '49129495665', artifact: '16682243131'}
     runs-on: ubuntu-26.04
     timeout-minutes: 36
     env:
       SOURCE: '64795ad80cca27f2ec67552e80607361e932a198'
-      INPUT_PIN: 'dcc4069e8b2e81852e93235c241c2ac87986a40427b8c635778ac8fd263e0a5a'
-      PHASE: 'candidate'
+      INPUT_PIN: 'bb876c3d4dba295199164359c3baf183448592b6fcfc1006d9d97850745befc5'
+      PHASE: 'tagged'
       KIND: ${{ matrix.kind }}
       LANE: ${{ matrix.lane }}
       ROOT: .github/qualification/ubuntu236
@@ -36,6 +36,9 @@ jobs:
           git fetch --no-tags origin 64795ad80cca27f2ec67552e80607361e932a198 055d266424a9bd1c295c7cef64129cab66792d4a
           test "$(git rev-parse 64795ad80cca27f2ec67552e80607361e932a198^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
           test "$(git rev-parse 055d266424a9bd1c295c7cef64129cab66792d4a^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
+          actual="$(git ls-remote --exit-code origin refs/tags/v2.36.16 'refs/tags/v2.36.16^{}' | LC_ALL=C sort)"
+          expected="$(printf '%s\trefs/tags/v2.36.16\n%s\trefs/tags/v2.36.16^{}\n' f10814ec17d6a31b7f8fd8ddb53eb277a3055f02 64795ad80cca27f2ec67552e80607361e932a198 | LC_ALL=C sort)"
+          test "$actual" = "$expected"
       - name: Fetch the reviewed production package
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:

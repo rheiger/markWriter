@@ -16,8 +16,8 @@ jobs:
         scenario: [sushi-apt-cancel]
     env:
       SOURCE: '64795ad80cca27f2ec67552e80607361e932a198'
-      PRODUCER: '49092004776'
-      PIN: 'b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20'
+      PRODUCER: '49129495628'
+      PIN: 'e05fd92116f2742d68b7b0432151c03b57b8c17664b8294b034338cf19bc684a'
       LANE: ${{ matrix.scenario }}
       KIT: .github/qualification/apt236
       DEB: packages/MarkWriter-2.36.16-ubuntu-26.04-x64.deb
@@ -37,6 +37,9 @@ jobs:
           git fetch --no-tags origin 64795ad80cca27f2ec67552e80607361e932a198 055d266424a9bd1c295c7cef64129cab66792d4a
           test "$(git rev-parse 64795ad80cca27f2ec67552e80607361e932a198^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
           test "$(git rev-parse 055d266424a9bd1c295c7cef64129cab66792d4a^{tree})" = 817986951162f6454acba0c7e2cea2784d27bc1f
+          actual="$(git ls-remote --exit-code origin refs/tags/v2.36.16 'refs/tags/v2.36.16^{}' | LC_ALL=C sort)"
+          expected="$(printf '%s\trefs/tags/v2.36.16\n%s\trefs/tags/v2.36.16^{}\n' f10814ec17d6a31b7f8fd8ddb53eb277a3055f02 64795ad80cca27f2ec67552e80607361e932a198 | LC_ALL=C sort)"
+          test "$actual" = "$expected"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24.22.2'
@@ -45,7 +48,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ env.PRODUCER }}
-          artifact-ids: '16667108499'
+          artifact-ids: '16682973704'
           merge-multiple: true
           path: packages/
       - name: Check the reviewed editor and production manifest

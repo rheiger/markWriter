@@ -29,8 +29,8 @@ build_deb=$(jq -er .asset.sha256 "$manifest")
 build_elf=$(jq -er .binaryInspection.sha256 "$manifest")
 [[ $build_source =~ ^[0-9a-f]{40}$ && $build_deb =~ ^[0-9a-f]{64}$ && $build_elf =~ ^[0-9a-f]{64}$ ]]
 test "$build_source" = 64795ad80cca27f2ec67552e80607361e932a198
-test "$manifest_pin" = b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20
-test "$build_deb" = 657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb
+test "$manifest_pin" = e05fd92116f2742d68b7b0432151c03b57b8c17664b8294b034338cf19bc684a
+test "$build_deb" = 7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e
 test "$build_elf" = 26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354
 test "$(git -C "$repo" rev-parse "$build_source^{tree}")" = "$tree"
 test "$(sha "$deb")" = "$build_deb"

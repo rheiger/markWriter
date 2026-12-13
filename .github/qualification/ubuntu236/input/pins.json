@@ -1,23 +1,23 @@
 {
   "schemaVersion": 1,
-  "role": "candidate",
+  "role": "tagged",
   "source": "64795ad80cca27f2ec67552e80607361e932a198",
   "tree": "817986951162f6454acba0c7e2cea2784d27bc1f",
   "version": "2.36.16",
-  "reviewedApprovalSha256": "91cd9a4aee07899e972630ef56a0bb37010936e299a5ec4628ddcaba411aa178",
+  "reviewedApprovalSha256": "1fde665a1bebd5e3c80f71181ef3b66a396d3e7d103f5ee8c7a6fa721a3ff76e",
   "packages": {
     "dolphin": {
       "candidate": {
-        "archiveSha256": "575aff606872c5c8e1b6de86bb2fc35677a38f228807d91e426437c52df17720",
-        "archiveSize": 12363,
-        "artifact": 16666169526,
+        "archiveSha256": "b9bf902f0db97ad661cedabbbcc09e4cc49f4ee965b948b979e17eea8892f842",
+        "archiveSize": 12341,
+        "artifact": 16682243131,
         "artifactName": "shell-preview-dolphin",
         "attempt": 1,
         "installedSha256": "7f0db8fd2cfc4778a453bc98d037ca2e0e44b0e143271b151006e01b417132ef",
-        "job": 151010424367,
-        "run": 49092004791,
-        "sha256": "33708c5da8dd8b9c479fbc7691f1ca7180b62f8828abb8f87860eadaa0076864",
-        "size": 11446,
+        "job": 151128995908,
+        "run": 49129495665,
+        "sha256": "f35698ddebde03e1582f2bdd7bd1242a45da39fcde2397b8e485530a10a2bbc4",
+        "size": 11440,
         "name": "MarkWriter-2.36.16-ubuntu-26.04-x64-dolphin-preview.deb"
       },
       "baseline": {
@@ -31,16 +31,16 @@
     },
     "editor": {
       "candidate": {
-        "archiveSha256": "39cf8cf03577386be2b694fbde194d27638e3150c2eb5331b6670ce0df024b58",
-        "archiveSize": 11034029,
-        "artifact": 16667108499,
+        "archiveSha256": "92a53623850f770414c894c144a94ba8413445d1afafb81c552548010605c104",
+        "archiveSize": 11034059,
+        "artifact": 16682973704,
         "artifactName": "package-ubuntu-26.04-x64",
         "attempt": 1,
         "installedSha256": "26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354",
-        "job": 151010424470,
-        "run": 49092004776,
-        "sha256": "657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb",
-        "size": 10827988,
+        "job": 151128996010,
+        "run": 49129495628,
+        "sha256": "7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e",
+        "size": 10827978,
         "name": "MarkWriter-2.36.16-ubuntu-26.04-x64.deb"
       },
       "baseline": {
@@ -54,14 +54,14 @@
     },
     "sushi": {
       "candidate": {
-        "archiveSha256": "39f8bdb53e5608297d92e4a1d176e6b6423cb864a414eeea4f1e52d0418f7ec4",
+        "archiveSha256": "cf5a2cf8611ecf6eef3a568e6d21bd97e91d9b64aa899d34aa964b4466bbef2a",
         "archiveSize": 4900,
-        "artifact": 16667166387,
+        "artifact": 16682403926,
         "artifactName": "shell-preview-sushi",
         "attempt": 1,
         "installedSha256": "0abef80e79efb6a8bd801e7d932d2465ff509af4e7e18252e8a2233538f1468e",
-        "job": 151010424604,
-        "run": 49092004791,
+        "job": 151128995849,
+        "run": 49129495665,
         "sha256": "416fdc5cc2f02840d997076529618bf43a6d6efa11dba7ca5cf8b66f90d2a077",
         "size": 3930,
         "name": "MarkWriter-2.36.16-ubuntu-26.04-x64-sushi-preview.zip"
@@ -90,20 +90,20 @@
       "sha256": "c2feeca391fb9dad296010bd8b3fefaceb6b30d593bbb1c27aa38f90612c4ae8"
     },
     "candidate/MarkWriter-2.36.16-ubuntu-26.04-x64-dolphin-preview.deb": {
-      "size": 11446,
-      "sha256": "33708c5da8dd8b9c479fbc7691f1ca7180b62f8828abb8f87860eadaa0076864"
+      "size": 11440,
+      "sha256": "f35698ddebde03e1582f2bdd7bd1242a45da39fcde2397b8e485530a10a2bbc4"
     },
     "candidate/MarkWriter-2.36.16-ubuntu-26.04-x64-sushi-preview.zip": {
       "size": 3930,
       "sha256": "416fdc5cc2f02840d997076529618bf43a6d6efa11dba7ca5cf8b66f90d2a077"
     },
     "candidate/MarkWriter-2.36.16-ubuntu-26.04-x64.deb": {
-      "size": 10827988,
-      "sha256": "657b86b09c908092bc64d4c46cd20d9fcb985d46158c05a19d4c1b50149d23eb"
+      "size": 10827978,
+      "sha256": "7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e"
     },
     "candidate/dolphin.preview.json": {
       "size": 1197,
-      "sha256": "008649986ff2ad92f8ca5eac93f2073757a1ff1ed52ac1cb8dcfffac67fd02d7"
+      "sha256": "d9836b18e6ad173c01f59bf0d16a8feadf8928a5914ced01a17ea3c1f93b73e7"
     },
     "candidate/sushi.preview.json": {
       "size": 1306,
@@ -111,7 +111,7 @@
     },
     "candidate/ubuntu-26.04-x64.manifest.json": {
       "size": 46123,
-      "sha256": "b6d0c8cc51dd47cc07deb065fb6750fc609a17a34ed5d77168915844338ced20"
+      "sha256": "e05fd92116f2742d68b7b0432151c03b57b8c17664b8294b034338cf19bc684a"
     },
     "chooser/chooser.py": {
       "size": 12581,
