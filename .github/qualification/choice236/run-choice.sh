@@ -30,6 +30,13 @@ parent=$(realpath -e "$(dirname "$5")")
 [[ $parent = "$runtime" || $parent = "$runtime/"* ]]
 evidence="$parent/$(basename "$5")"
 mkdir "$evidence"
+for tool in xprop xdotool gdbus dbus-update-activation-environment kbuildsycoca6; do
+  command -v "$tool" >/dev/null || { printf 'Missing disposable desktop prerequisite: %s\n' "$tool" >&2; exit 2; }
+done
+menu=/etc/xdg/menus/gnome-applications.menu
+test -r "$menu" || { printf 'Install the Ubuntu gnome-menus package before the scratch observation.\n' >&2; exit 2; }
+printf 'xdgMenuPrefix=gnome-\n' > "$evidence/session-readiness.txt"
+sha256sum "$menu" >> "$evidence/session-readiness.txt"
 work=$(mktemp -d "$runtime/mw-dolphin-choice.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,12 +45,31 @@ printf '%s\n' '{"version":1,"config":{"automaticUpdateChecks":false}}' > "$work/
 dpkg-query -W dolphin kate libkf6kiowidgets6 libwebkit2gtk-4.1-0 at-spi2-core > "$evidence/environment.txt"
 printf 'source=%s\nscratch=%s\ndebSha256=%s\nelfSha256=%s\nmode=%s\n' "$source_pin" "$GITHUB_SHA" "$deb_pin" "$elf_pin" "$mode" >> "$evidence/environment.txt"
 env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
-  XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=x11 \
+  XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=x11 XDG_MENU_PREFIX=gnome- \
   QT_QPA_PLATFORM=xcb QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 GDK_BACKEND=x11 NO_AT_BRIDGE=0 GSK_RENDERER=cairo LANGUAGE=en LC_ALL=C.UTF-8 \
   MARKWRITER_PROFILE_DIR="$work/profile" MW_DOLPHIN_EVIDENCE="$evidence" MW_DOLPHIN_ROOT="$work" \
   timeout --verbose --kill-after=10s 9m xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
     openbox >"$MW_DOLPHIN_EVIDENCE/window-manager.log" 2>&1 &
     manager=$!
     trap "kill $manager 2>/dev/null || true" EXIT
+    ready=0
+    for unused in {1..40}; do
+      kill -0 "$manager" || { echo "Openbox exited before becoming ready"; exit 2; }
+      check=$(xprop -root _NET_SUPPORTING_WM_CHECK)
+      if [[ $check =~ (0x[1-9a-f][0-9a-f]*)$ ]]; then
+        name=$(xprop -id "${BASH_REMATCH[1]}" _NET_WM_NAME)
+        if [[ $name == *\"Openbox\" ]]; then
+          printf "%s\n%s\n" "$check" "$name" >> "$MW_DOLPHIN_EVIDENCE/session-readiness.txt"
+          ready=1
+          break
+        fi
+      fi
+      sleep 0.25
+    done
+    test "$ready" = 1 || { echo "Openbox did not register as the X11 window manager"; exit 2; }
+    dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_MENU_PREFIX
+    timeout 8s gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null
+    printf "a11yBus=ready\n" >> "$MW_DOLPHIN_EVIDENCE/session-readiness.txt"
+    timeout 15s kbuildsycoca6 --noincremental > "$MW_DOLPHIN_EVIDENCE/kservice.log" 2>&1
     /usr/bin/python3 -B "$1" "$2" "$3"
   ' bash "$here/dolphin-choice.py" "$mode" "$elf_pin" 2>&1 | tee "$evidence/suite.log"

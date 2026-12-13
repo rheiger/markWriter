@@ -13,6 +13,7 @@ MIME = 'text/markdown'
 KATE = 'org.kde.kate.desktop'
 MARK = 'MarkWriter.desktop'
 APPS = {'Kate': '/usr/bin/kate', 'MarkWriter': '/usr/bin/markwriter'}
+DOLPHIN = "/usr/bin/dolphin"
 FIXTURES = (('a-cold-md','AlphaCold.md','VisibleDolphinAlpha42'), ('b-warm-markdown','BetaWarm.markdown','VisibleDolphinBeta42'),
             ('c-cold-markdown','GammaCold.markdown','VisibleDolphinGamma42'), ('d-warm-md','DeltaWarm.md','VisibleDolphinDelta42'))
 
@@ -37,7 +38,7 @@ def wait(label, function, seconds=15):
             value = function()
             if value:
                 return value
-        except (OSError, LookupError, subprocess.CalledProcessError, json.JSONDecodeError):
+        except (OSError, LookupError, subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError):
             pass
         time.sleep(.25)
     raise RuntimeError('Timed out waiting for '+label)
@@ -139,18 +140,46 @@ class Observer:
         base = ('xdotool','mousemove','--sync',str(x+w//2),str(y+h//2))
         command(*base, 'click','--repeat',repeat,'--delay','100',button)
 
+    def owned_window(self, wid, app, pid=None):
+        if not wid.isdecimal() or int(wid) <= 0:
+            return None
+        window_pid = int(command('xdotool','getwindowpid',wid))
+        if pid is not None and window_pid != pid:
+            return None
+        ident = process(window_pid)
+        if ident and ident['exe'] == app:
+            return {'window':wid, 'title':command('xdotool','getwindowname',wid), **ident}
+
     def window(self, app, fixture=None):
         wid = command('xdotool','getactivewindow')
-        title = command('xdotool','getwindowname',wid)
-        ident = process(int(command('xdotool','getwindowpid',wid)))
-        if ident and ident['exe'] == app and (fixture is None or fixture in title):
-            return {'window':wid, 'title':title, **ident}
+        owned = self.owned_window(wid,app)
+        if owned and (fixture is None or fixture in owned['title']):
+            return owned
+
+    def find_dolphin_window(self, folder):
+        pid = self.dolphin.pid
+        check(self.dolphin.poll() is None, 'Owned Dolphin process exited before its window was mapped')
+        visible = command('xdotool','search','--onlyvisible','--pid',str(pid)).splitlines()
+        matching = []
+        for wid in dict.fromkeys(visible):
+            try:
+                owned = self.owned_window(wid,DOLPHIN,pid)
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                continue
+            if owned and folder in owned['title']:
+                matching.append(owned)
+        if len(matching) == 1:
+            return matching[0]
 
     def open_dolphin(self, path):
         with (self.evidence/'dolphin.log').open('a') as log:
-            self.dolphin = subprocess.Popen(['/usr/bin/dolphin','--new-window','--select',str(path)], stdout=log, stderr=log)
-        window = wait('owned Dolphin foreground window', lambda: self.window('/usr/bin/dolphin'))
-        check(window['pid'] == self.dolphin.pid, 'Dolphin foreground belongs to a different process')
+            self.dolphin = subprocess.Popen([DOLPHIN,'--new-window','--select',str(path)], stdout=log, stderr=log)
+        owned = wait('mapped file window of the owned Dolphin process', lambda: self.find_dolphin_window(path.parent.name))
+        command('xdotool','windowactivate','--sync',owned['window'])
+        def foreground():
+            window = self.window(DOLPHIN,path.parent.name)
+            return window if window == owned else None
+        self.emit({'ownedDolphinWindow':wait('activated exact Dolphin window', foreground, 8)})
         return self.find('selected synthetic Dolphin file', {'list item','tree item','table cell','icon'}, re.escape(compact(path.name)))
 
     def chooser(self, row, app, persistent, apply=True):
@@ -161,8 +190,10 @@ class Observer:
         self.click(menu)
         if submenu:
             self.click(self.find('Dolphin Other Application', {'menu item'}, r'other application(?:…|\.\.\.)?'))
-        dialog = wait('owned Dolphin chooser window', lambda: self.window('/usr/bin/dolphin'))
-        check(dialog['pid'] == self.dolphin.pid, 'Open With window is not owned by Dolphin')
+        def observed_chooser():
+            window = self.window(DOLPHIN)
+            return window if (window and window['pid'] == self.dolphin.pid and compact(window['title']) in ('open with','choose application')) else None
+        dialog = wait('owned Dolphin chooser window', observed_chooser)
         checkbox = self.find('remember association checkbox', {'check box'}, r'remember application association .*')
         check(not checkbox.getState().contains(self.ats.STATE_CHECKED), 'Chooser initially remembered an association')
         command('xdotool','type','--clearmodifiers',app)
@@ -180,6 +211,7 @@ class Observer:
             self.click(self.find('Open With OK', {'push button'}, r'ok'))
         else:
             command('xdotool','key','Escape')
+            wait('actual chooser dismissal',lambda: not observed_chooser())
 
     def body(self, app, path, raw, sentinel):
         seen = wait(app+' foreground and filename', lambda: self.window(APPS[app],path.name),40)
@@ -217,7 +249,18 @@ class Observer:
             self.screen('first-failure')
         except Exception:
             pass
+        for args in (('xprop','-root','_NET_SUPPORTING_WM_CHECK','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST'),
+                     ('xdotool','getactivewindow')):
+            try:
+                self.emit({'x11Command':list(args),'output':command(*args)})
+            except (OSError, subprocess.SubprocessError):
+                pass
         if self.dolphin and self.dolphin.poll() is None:
+            try:
+                self.emit({'dolphinPid': self.dolphin.pid,
+                           'visibleWindowIds': command('xdotool','search','--onlyvisible','--pid',str(self.dolphin.pid)).splitlines()})
+            except (OSError, subprocess.SubprocessError):
+                pass
             try:
                 self.emit({'visibleWidgets': [[node.getRoleName(),(node.name or '')[:100]] for node in list(self.nodes())[:140]]})
             except Exception:
@@ -246,6 +289,7 @@ class Observer:
                 self.dolphin.wait(timeout=10)
 
     def run(self, mode):
+        check(self.ats.Registry.getDesktop(0) is not None, 'Missing disposable AT-SPI desktop')
         check(self.gio.DesktopAppInfo.new(MARK) is not None and self.gio.DesktopAppInfo.new(KATE) is not None,
               'Admitted editor registrations missing')
         fixtures = []

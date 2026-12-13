@@ -53,7 +53,7 @@ jobs:
           set -euo pipefail
           bash tools/setup-linux-packages.sh package
           source tools/ubuntu-ci-apt.sh
-          ubuntu_apt_install -y --no-install-recommends dolphin kate kio-extras python3-gi python3-pil iproute2
+          ubuntu_apt_install -y --no-install-recommends dolphin kate kio-extras python3-gi python3-pil iproute2 gnome-menus x11-utils
           test ! -e /usr/bin/markwriter
           sudo dpkg --install "packages/$DEB"
           printf '%s  %s\n' "$ELF_SHA" /usr/bin/markwriter | sha256sum -c -
