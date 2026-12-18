@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useAppStore } from '../store/useAppStore'
+import { scheduleUpdate, updateNow } from './updateClock'
 
 export const updateInterval = 24 * 60 * 60 * 1000
 
@@ -23,20 +24,20 @@ export type UpdateCheckResult =
   | { kind: 'serviceUnavailable' }
   | { kind: 'unsupported'; reason: string }
 
-export function useUpdateChecks(enabled: boolean, discover: () => Promise<UpdateCheckResult>) {
+export function useUpdateChecks(enabled: boolean, discover: (automatic?: boolean) => Promise<UpdateCheckResult>) {
   const inFlight = useRef<Promise<UpdateCheckResult> | null>(null)
   const announced = useRef(new Map<string, number>())
   const [notice, setNotice] = useState<AvailableUpdate | null>(null)
 
-  const check = useCallback(() => {
+  const check = useCallback((automatic = false) => {
     if (inFlight.current) return inFlight.current
-    const request = Promise.resolve().then(discover).finally(() => { inFlight.current = null })
+    const request = Promise.resolve().then(() => discover(automatic)).finally(() => { inFlight.current = null })
     inFlight.current = request
     return request
   }, [discover])
 
   const markSeen = useCallback((update: AvailableUpdate) => {
-    announced.current.set(update.version, Date.now())
+    announced.current.set(update.version, updateNow())
     setNotice(current => current?.version === update.version ? null : current)
   }, [])
 
@@ -46,27 +47,27 @@ export function useUpdateChecks(enabled: boolean, discover: () => Promise<Update
       return
     }
     let stopped = false
-    let timer: ReturnType<typeof window.setTimeout>
-    let nextRegularCheck = Date.now() + updateInterval
+    let cancelTimer: (() => void) | undefined
+    let nextRegularCheck = updateNow() + updateInterval
     const schedule = () => {
-      window.clearTimeout(timer)
-      const now = Date.now()
+      cancelTimer?.()
+      const now = updateNow()
       let next = nextRegularCheck
       for (const choice of Object.values(useAppStore.getState().updateChoices)) {
         if (choice.kind === 'remind' && choice.until > now) next = Math.min(next, choice.until)
       }
-      timer = window.setTimeout(refresh, Math.max(0, next - now))
+      cancelTimer = scheduleUpdate(refresh, next)
     }
     function refresh() {
-      const now = Date.now()
+      const now = updateNow()
       if (now >= nextRegularCheck) nextRegularCheck = now + updateInterval
       schedule()
-      void check().then(update => {
+      void check(true).then(update => {
         if (stopped) return
         if (update.kind === 'current') setNotice(null)
         if (update.kind !== 'available') return
         const choice = useAppStore.getState().updateChoices[update.version]
-        const now = Date.now()
+        const now = updateNow()
         if (choice?.kind === 'skip' || (choice?.kind === 'remind' && choice.until > now)) {
           setNotice(null)
           return
@@ -86,7 +87,7 @@ export function useUpdateChecks(enabled: boolean, discover: () => Promise<Update
     return () => {
       stopped = true
       stopWatching()
-      window.clearTimeout(timer)
+      cancelTimer?.()
     }
   }, [enabled, check])
 

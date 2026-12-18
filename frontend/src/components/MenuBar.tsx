@@ -19,6 +19,7 @@ import { version as buildVersion } from '../../package.json'
 import { SampleDownloadPanel, useSampleDownload } from './SampleDownload'
 import { UpdateDialog } from './UpdateDialog'
 import { updateInterval, useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
+import { updateNow } from '../lib/updateClock'
 import { saveUpdateChoice } from '../lib/persistence'
 import type { UpdateChoiceAction } from '../lib/preferences'
 import { SqlImportDialog } from './SqlImportDialog'
@@ -34,12 +35,13 @@ const viewChoices = [
   ['preview', 'Preview'],
   ['wysiwyg', 'WYSIWYG'],
 ] as const
-const discoverUpdates = () => isTauri()
-  ? invoke<UpdateCheckResult>('check_updates')
+const discoverUpdates = (automatic = false) => isTauri()
+  ? invoke<UpdateCheckResult>('check_updates', import.meta.env.MODE === 'acceptance' &&
+    import.meta.env.VITE_MARKWRITER_UPDATE_ACCEPTANCE === '1' ? { automatic } : undefined)
   : Promise.resolve<UpdateCheckResult>({ kind: 'unsupported', reason: 'Open the desktop app to check for updates.' })
 const openUpdateLink = (version: string, url: string) => invoke<void>('open_update_link', { version, url })
 const rememberUpdateChoice = (update: AvailableUpdate, action: UpdateChoiceAction) => saveUpdateChoice(update.version,
-  action === 'skip' ? { kind: 'skip' } : { kind: 'remind', until: Date.now() + updateInterval })
+  action === 'skip' ? { kind: 'skip' } : { kind: 'remind', until: updateNow() + updateInterval })
 
 
 interface MenuBarProps {

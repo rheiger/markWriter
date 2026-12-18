@@ -3,6 +3,14 @@ use reqwest::{header, Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, future::Future, num::NonZeroU64, time::Duration};
 use tokio::time::Instant;
+#[cfg(feature = "update-discovery-acceptance")]
+use tauri::Manager;
+
+#[cfg(all(feature = "update-discovery-acceptance", not(all(debug_assertions, target_os = "linux"))))]
+compile_error!("Update discovery fixtures require an isolated Linux debug build");
+
+#[cfg(feature = "update-discovery-acceptance")]
+mod acceptance;
 
 const API_ORIGIN: &str = "https://api.github.com";
 const RELEASES_PATH: &str = "/repos/rheiger/markWriter/releases";
@@ -551,7 +559,25 @@ fn release_client() -> reqwest::Result<Client> {
 }
 
 #[tauri::command]
-pub async fn check_updates() -> UpdateCheckResult {
+pub async fn check_updates(window: tauri::WebviewWindow, automatic: Option<bool>) -> UpdateCheckResult {
+    #[cfg(feature = "update-discovery-acceptance")]
+    {
+        assert_eq!(window.app_handle().config().identifier, "com.markwriter.acceptance");
+        let automatic = automatic.unwrap_or(false);
+        if automatic {
+            acceptance::wait_for_restore(window.label()).await;
+        }
+        acceptance::trace("request", window.label(), automatic, serde_json::json!({}));
+        return acceptance::run(acceptance::scan_id(), window.label(), automatic).await;
+    }
+    #[cfg(not(feature = "update-discovery-acceptance"))]
+    {
+        let _ = (window, automatic);
+        discover_online().await
+    }
+}
+
+async fn discover_online() -> UpdateCheckResult {
     let Ok(client) = release_client() else {
         return UpdateCheckResult::ServiceUnavailable;
     };
