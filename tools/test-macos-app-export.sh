@@ -89,14 +89,15 @@ case "$version" in
     mixed_fence_baseline=2.34.0
     baseline_sha256=0a18ac3e72001f3d8ce12b20cf39a4c4bea882be7813c75f95cf1058aae7a4ea
     ;;
-  2.36.*)
+  2.36.*|2.37.*)
     baseline=$(
       cd "$tools/.."
       node --input-type=module -e '
-        import { rollbackBaseline } from "./tools/release-policy.mjs";
+        import { rollbackBaselineFor } from "./tools/release-policy.mjs";
+        const rollbackBaseline = rollbackBaselineFor(process.argv[1]);
         const macOS = rollbackBaseline.packages["macos-arm64"];
         console.log(rollbackBaseline.version, macOS.packageSha256);
-      '
+      ' "$version"
     )
     read -r mixed_fence_baseline baseline_sha256 <<< "$baseline"
     ;;
@@ -107,24 +108,24 @@ if [[ -n "$mixed_fence_baseline" ]]; then
   flags+=(-D HOSTED_MIXED_FENCE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.3[123456].* ]]; then
+if [[ "$version" == 2.3[1-7].* ]]; then
   flags+=(-D HOSTED_SAMPLES_ACCEPTANCE)
 fi
-if [[ "$version" == 2.3[23456].* ]]; then
+if [[ "$version" == 2.3[2-7].* ]]; then
   flags+=(-D HOSTED_EDITOR_GUTTERS -D HOSTED_NATIVE_SAMPLE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.33.3 || "$version" == 2.3[456].* ]]; then
+if [[ "$version" == 2.33.3 || "$version" == 2.3[4-7].* ]]; then
   flags+=(-D HOSTED_PREVIEW_GUTTERS)
 fi
 
-if [[ "$version" == 2.3[456].* ]]; then
+if [[ "$version" == 2.3[4-7].* ]]; then
   flags+=(-D HOSTED_ARCHIVE_PREVIEW)
 fi
 
 xcrun swiftc "${flags[@]}" "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
   "$tools/macos-app-acceptance-main.swift" -o "$work/driver"
-if [[ "$version" == 2.3[23456].* ]]; then
+if [[ "$version" == 2.3[2-7].* ]]; then
   archive="$(dirname "$3")/sample-pack/MarkWriter-$version-samples.zip"
   node "$tools/staged-sample-delivery.mjs" "$version" "$archive" "$work/driver" "$1" "$2" "$3" "$tools/fixtures"
 else

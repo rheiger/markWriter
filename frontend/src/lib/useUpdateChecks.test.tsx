@@ -2,9 +2,10 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from './useUpdateChecks'
 import { useAppStore } from '../store/useAppStore'
+import { defaultConfig } from './preferences'
 
 const day = 24 * 60 * 60 * 1000
-const available = (version: string): UpdateCheckResult => ({
+const available = (version: string): AvailableUpdate => ({
   kind: 'available',
   currentVersion: '2.12.2',
   version,
@@ -12,131 +13,119 @@ const available = (version: string): UpdateCheckResult => ({
   installer: { kind: 'unavailable', reason: 'missingInstaller' },
 })
 
+function discovered(result: UpdateCheckResult, scan = 1, nextCheckAt = Date.now() + day) {
+  return { nextCheckAt, completed: { result, scan } }
+}
+
+function coordinator() {
+  return {
+    automatic: vi.fn(async (_reminder?: number) => discovered(available('2.13.1'))),
+    manual: vi.fn(async (): Promise<UpdateCheckResult> => ({ kind: 'current', version: '2.12.2' })),
+    claimNotice: vi.fn(async (_scan: number, _version: string) => true),
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
-  useAppStore.setState({ updateChoices: {} })
+  useAppStore.setState({ updateChoices: {}, config: defaultConfig })
 })
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
 })
 
-it('checks at startup and once per day and only announces each version once', async () => {
-  const check = vi.fn()
-    .mockResolvedValueOnce(available('2.13.1'))
-    .mockResolvedValueOnce(available('2.13.1'))
-    .mockResolvedValueOnce(available('2.13.2'))
-  const { result } = renderHook(() => useUpdateChecks(true, check))
+it('polls at the shared deadline and leaves a declined notice dismissed', async () => {
+  const native = coordinator()
+  const alreadyScheduled = Date.now() + day / 2
+  native.automatic.mockResolvedValueOnce(discovered(available('2.13.1'), 1, alreadyScheduled))
+  native.claimNotice.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  const { result } = renderHook(() => useUpdateChecks(true, native))
   await act(async () => {})
-  expect(check).toHaveBeenCalledTimes(1)
   expect(result.current.notice?.version).toBe('2.13.1')
   act(() => result.current.dismissNotice())
-  await act(async () => vi.advanceTimersByTimeAsync(day - 1))
-  expect(check).toHaveBeenCalledTimes(1)
+  await act(async () => vi.advanceTimersByTimeAsync(day / 2 - 1))
+  expect(native.automatic).toHaveBeenCalledOnce()
   await act(async () => vi.advanceTimersByTimeAsync(1))
-  expect(check).toHaveBeenCalledTimes(2)
+  expect(native.automatic).toHaveBeenCalledTimes(2)
   expect(result.current.notice).toBeNull()
-  await act(async () => vi.advanceTimersByTimeAsync(day))
-  expect(result.current.notice?.version).toBe('2.13.2')
 })
 
-it('respects opt-out and coalesces automatic and manual checks', async () => {
-  let finish!: (result: UpdateCheckResult) => void
-  const check = vi.fn(() => new Promise<UpdateCheckResult>(resolve => { finish = resolve }))
-  const { result, rerender } = renderHook(enabled => useUpdateChecks(enabled, check), { initialProps: false })
+it('refreshes the installer action in an existing same-version notice', async () => {
+  const native = coordinator()
+  native.claimNotice.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+  const { result } = renderHook(() => useUpdateChecks(true, native))
+  await act(async () => {})
+  expect(result.current.notice?.installer.kind).toBe('unavailable')
+  const installer = { kind: 'available', url: 'https://github.com/rheiger/markWriter/releases/download/v2.13.1/MarkWriter-2.13.1-ubuntu-26.04-x64.deb' } as const
+  native.automatic.mockResolvedValueOnce(discovered({ ...available('2.13.1'), installer }, 2))
   await act(async () => vi.advanceTimersByTimeAsync(day))
-  expect(check).not.toHaveBeenCalled()
+  expect(result.current.notice?.installer).toEqual(installer)
+})
 
+it('keeps manual checks available during opt-out and ignores a late result', async () => {
+  const native = coordinator()
+  const pending = Promise.withResolvers<ReturnType<typeof discovered>>()
+  native.automatic.mockReturnValueOnce(pending.promise)
+  const { result, rerender } = renderHook(enabled => useUpdateChecks(enabled, native), { initialProps: false })
+  await act(async () => vi.advanceTimersByTimeAsync(day))
+  expect(native.automatic).not.toHaveBeenCalled()
   rerender(true)
-  let manual!: Promise<UpdateCheckResult>
-  await act(async () => { manual = result.current.check() })
-  expect(check).toHaveBeenCalledOnce()
+  expect(native.automatic).toHaveBeenCalledOnce()
   rerender(false)
-  await act(async () => {
-    finish(available('2.13.1'))
-    expect(await manual).toEqual(available('2.13.1'))
-  })
+  await act(async () => pending.resolve(discovered(available('2.13.1'))))
+  expect(native.claimNotice).not.toHaveBeenCalled()
   expect(result.current.notice).toBeNull()
+  await expect(result.current.check()).resolves.toEqual({ kind: 'current', version: '2.12.2' })
   await act(async () => vi.advanceTimersByTimeAsync(day))
-  expect(check).toHaveBeenCalledOnce()
-
-  await act(async () => { manual = result.current.check() })
-  expect(check).toHaveBeenCalledTimes(2)
-  await act(async () => {
-    finish({ kind: 'current', version: '2.12.2' })
-    expect(await manual).toEqual({ kind: 'current', version: '2.12.2' })
-  })
+  expect(native.automatic).toHaveBeenCalledOnce()
 })
 
-it('keeps startup and periodic failures quiet', async () => {
-  const check = vi.fn().mockRejectedValueOnce(new Error('rate limited'))
-    .mockResolvedValueOnce({ kind: 'networkUnavailable' })
-  const { result } = renderHook(() => useUpdateChecks(true, check))
-  await act(async () => {})
-  expect(result.current.notice).toBeNull()
-  await act(async () => vi.advanceTimersByTimeAsync(day))
-  expect(result.current.notice).toBeNull()
-})
-
-it('suppresses the exact skipped release across remounts and still returns it for a manual check', async () => {
+it('suppresses a saved skip while allowing manual discovery and later eligible releases', async () => {
   useAppStore.setState({ updateChoices: { '2.13.1': { kind: 'skip' } } })
-  const check = vi.fn().mockResolvedValue(available('2.13.1'))
-  const first = renderHook(() => useUpdateChecks(true, check))
+  const native = coordinator()
+  native.manual.mockResolvedValueOnce(available('2.13.1'))
+  const { result } = renderHook(() => useUpdateChecks(true, native))
   await act(async () => {})
-  expect(first.result.current.notice).toBeNull()
-  first.unmount()
-
-  const { result } = renderHook(() => useUpdateChecks(true, check))
-  await act(async () => {})
+  expect(native.claimNotice).not.toHaveBeenCalled()
   expect(result.current.notice).toBeNull()
   await expect(result.current.check()).resolves.toEqual(available('2.13.1'))
-  check.mockResolvedValue(available('2.13.2'))
+  native.automatic.mockResolvedValueOnce(discovered(available('2.13.2'), 2))
   await act(async () => vi.advanceTimersByTimeAsync(day))
   expect(result.current.notice?.version).toBe('2.13.2')
 })
 
-it('reminds again at the selected deadline and does not interrupt a newer version', async () => {
-  const check = vi.fn().mockResolvedValue(available('2.13.1'))
-  const first = renderHook(() => useUpdateChecks(true, check))
+it('clears the notice when another window saves a reminder and polls when it is due', async () => {
+  const native = coordinator()
+  const { result } = renderHook(() => useUpdateChecks(true, native))
   await act(async () => {})
-  expect(first.result.current.notice?.version).toBe('2.13.1')
-  await act(async () => vi.advanceTimersByTimeAsync(30_000))
-  act(() => {
-    useAppStore.setState({ updateChoices: { '2.13.1': { kind: 'remind', until: Date.now() + day } } })
-    first.result.current.markSeen(available('2.13.1') as AvailableUpdate)
-  })
-  await act(async () => vi.advanceTimersByTimeAsync(day - 1))
-  expect(first.result.current.notice).toBeNull()
-  await act(async () => vi.advanceTimersByTimeAsync(1))
-  expect(first.result.current.notice?.version).toBe('2.13.1')
-  first.unmount()
-
-  useAppStore.setState({ updateChoices: { '2.13.1': { kind: 'remind', until: Date.now() + day } } })
-  const { result } = renderHook(() => useUpdateChecks(true, check))
-  await act(async () => {})
+  expect(result.current.notice?.version).toBe('2.13.1')
+  const until = Date.now() + day / 2
+  act(() => useAppStore.setState({ updateChoices: { '2.13.1': { kind: 'remind', until } } }))
   expect(result.current.notice).toBeNull()
-  check.mockResolvedValue(available('2.13.2'))
-  await act(async () => vi.advanceTimersByTimeAsync(day))
-  expect(result.current.notice?.version).toBe('2.13.2')
+  await act(async () => vi.advanceTimersByTimeAsync(day / 2 - 1))
+  expect(native.automatic).toHaveBeenCalledOnce()
+  native.automatic.mockResolvedValueOnce(discovered(available('2.13.1'), 2))
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(native.automatic).toHaveBeenLastCalledWith(until)
+  expect(native.claimNotice).toHaveBeenLastCalledWith(2, '2.13.1')
+  expect(result.current.notice?.version).toBe('2.13.1')
 })
 
 it.each(['networkUnavailable', 'rateLimited', 'incomplete', 'serviceUnavailable'] as const)(
-  'resumes after %s without rescheduling or duplicating manual retries', async kind => {
-    const next = Promise.withResolvers<UpdateCheckResult>()
-    const discover = vi.fn().mockResolvedValueOnce({ kind }).mockReturnValueOnce(next.promise)
-      .mockResolvedValueOnce(available('2.36.5'))
-    const { result } = renderHook(() => useUpdateChecks(true, discover))
+  'keeps automatic %s quiet and preserves fresh manual checks and the next scheduled check', async kind => {
+    const native = coordinator()
+    const nextCheckAt = Date.now() + day
+    native.automatic.mockResolvedValueOnce(discovered({ kind }, 1, nextCheckAt))
+    const { result } = renderHook(() => useUpdateChecks(true, native))
     await act(async () => vi.advanceTimersByTimeAsync(day / 2))
-    expect(discover).toHaveBeenCalledOnce()
     expect(result.current.notice).toBeNull()
-    const retry = result.current.check()
-    expect(result.current.check()).toBe(retry)
-    next.resolve({ kind: 'current', version: '2.36.4' })
-    await expect(retry).resolves.toEqual({ kind: 'current', version: '2.36.4' })
-    await act(async () => vi.advanceTimersByTimeAsync(day / 2 - 1))
-    expect(discover).toHaveBeenCalledTimes(2)
-    await act(async () => vi.advanceTimersByTimeAsync(1))
-    expect(discover).toHaveBeenCalledTimes(3)
-    expect(result.current.notice?.version).toBe('2.36.5')
+    await result.current.check()
+    await result.current.check()
+    expect(native.manual).toHaveBeenCalledTimes(2)
+    expect(native.automatic).toHaveBeenCalledOnce()
+    await act(async () => vi.advanceTimersByTimeAsync(day / 2))
+    expect(native.automatic).toHaveBeenCalledTimes(2)
+    expect(result.current.notice?.version).toBe('2.13.1')
   },
 )

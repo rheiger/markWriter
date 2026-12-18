@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, future::Future, num::NonZeroU64, time::Duration};
 use tokio::time::Instant;
 
+#[cfg(all(feature = "update-discovery-acceptance", not(all(debug_assertions, target_os = "linux"))))]
+compile_error!("Update discovery fixtures require an isolated Linux debug build");
+
+#[cfg(feature = "update-discovery-acceptance")]
+mod acceptance;
+pub(crate) mod discovery;
+
 const API_ORIGIN: &str = "https://api.github.com";
 const RELEASES_PATH: &str = "/repos/rheiger/markWriter/releases";
 const RELEASES_ID_PATH: &str = "/repositories/1035005194/releases";
@@ -105,21 +112,21 @@ fn is_supported_ubuntu(data: &str) -> bool {
     value("ID") == Some("ubuntu") && value("VERSION_ID") == Some("26.04")
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallerUnavailableReason {
     UnsupportedPlatform,
     MissingInstaller,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Installer {
     Available { url: String },
     Unavailable { reason: InstallerUnavailableReason },
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -550,8 +557,7 @@ fn release_client() -> reqwest::Result<Client> {
         .build()
 }
 
-#[tauri::command]
-pub async fn check_updates() -> UpdateCheckResult {
+async fn discover_online() -> UpdateCheckResult {
     let Ok(client) = release_client() else {
         return UpdateCheckResult::ServiceUnavailable;
     };

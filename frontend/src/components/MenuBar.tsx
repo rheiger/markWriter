@@ -18,7 +18,8 @@ import { PreviewSetup } from './PreviewSetup'
 import { version as buildVersion } from '../../package.json'
 import { SampleDownloadPanel, useSampleDownload } from './SampleDownload'
 import { UpdateDialog } from './UpdateDialog'
-import { updateInterval, useUpdateChecks, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
+import { updateInterval, useUpdateChecks, type AutomaticUpdateCheck, type AvailableUpdate, type UpdateCheckResult } from '../lib/useUpdateChecks'
+import { updateNow } from '../lib/updateClock'
 import { saveUpdateChoice } from '../lib/persistence'
 import type { UpdateChoiceAction } from '../lib/preferences'
 import { SqlImportDialog } from './SqlImportDialog'
@@ -34,12 +35,16 @@ const viewChoices = [
   ['preview', 'Preview'],
   ['wysiwyg', 'WYSIWYG'],
 ] as const
-const discoverUpdates = () => isTauri()
-  ? invoke<UpdateCheckResult>('check_updates')
-  : Promise.resolve<UpdateCheckResult>({ kind: 'unsupported', reason: 'Open the desktop app to check for updates.' })
+const updateDiscovery = {
+  manual: () => isTauri()
+    ? invoke<UpdateCheckResult>('check_updates')
+    : Promise.resolve<UpdateCheckResult>({ kind: 'unsupported', reason: 'Open the desktop app to check for updates.' }),
+  automatic: (reminder?: number) => invoke<AutomaticUpdateCheck>('check_automatic_updates', { reminder }),
+  claimNotice: (scan: number, version: string) => invoke<boolean>('claim_update_notice', { scan, version }),
+}
 const openUpdateLink = (version: string, url: string) => invoke<void>('open_update_link', { version, url })
 const rememberUpdateChoice = (update: AvailableUpdate, action: UpdateChoiceAction) => saveUpdateChoice(update.version,
-  action === 'skip' ? { kind: 'skip' } : { kind: 'remind', until: Date.now() + updateInterval })
+  action === 'skip' ? { kind: 'skip' } : { kind: 'remind', until: updateNow() + updateInterval })
 
 
 interface MenuBarProps {
@@ -100,7 +105,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const [previewSetupOpen, setPreviewSetupOpen] = useState(false)
   const samples = useSampleDownload()
   const [updatesOpen, setUpdatesOpen] = useState<true | AvailableUpdate | null>(null)
-  const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, discoverUpdates)
+  const { check, notice, markSeen, dismissNotice } = useUpdateChecks(isTauri() && config.automaticUpdateChecks, updateDiscovery)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [windowsOpen, setWindowsOpen] = useState(false)

@@ -2,7 +2,7 @@
 
 [Issue and acceptance criteria](https://github.com/rheiger/markWriter/issues/355) · [PI 2.37 proposal](../pi-2.37-kickoff.md) · [Working agreement](../README.md)
 
-**Pending implementation and installed measurement.** At [the reviewed baseline](https://github.com/rheiger/markWriter/commit/64795ad80cca27f2ec67552e80607361e932a198), each window owns an [update hook](https://github.com/rheiger/markWriter/blob/v2.36.16/frontend/src/lib/useUpdateChecks.ts). The issue reports 12 calls from 12 hooks with a stub. The installed request count and the cause of a separate hosted rate limit remain unknown. No implementation patch or companion handoff for #355 is included here.
+At [the reviewed baseline](https://github.com/rheiger/markWriter/commit/64795ad80cca27f2ec67552e80607361e932a198), each window owns an [update hook](https://github.com/rheiger/markWriter/blob/v2.36.16/frontend/src/lib/useUpdateChecks.ts). The issue reports 12 calls from 12 hooks with a stub. The installed request count and the cause of a separate hosted rate limit remain unknown. Use the same synthetic fixture and desktop driver for the instrumented baseline and the candidate.
 
 ## Prepare
 
@@ -26,10 +26,10 @@ Run the same cases on baseline and candidate. Use the [46-release fixture](https
 
 | Action | Expected candidate scans / fetches | Observed baseline | Observed candidate |
 | --- | --- | --- | --- |
-| Restore 12 together while the first response is pending | 1 / 6 | Pending | Pending |
-| Restore 12 staggered beyond the first completion in a new profile | 1 / 6 | Pending | Pending |
+| Restore 12 together while the first response is pending | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
+| Restore 12 staggered beyond the first completion after restarting the synthetic workspace | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
 | Close the first window and open a later one before the next deadline | 0 / 0 | Pending | Pending |
-| Advance the same session to the next 24-hour check | 1 / 6 | Pending | Pending |
+| Advance the same session to the next 24-hour check | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
 | Start two simultaneous manual checks in different windows while idle | 1 / 6 | Pending | Pending |
 | Check manually after the shared result completes | 1 / 6 | Pending | Pending |
 | Disable automatic checks before launch and advance one day | 0 / 0 | Pending | Pending |
@@ -38,6 +38,21 @@ Run the same cases on baseline and candidate. Use the [46-release fixture](https
 | Press Retry once with a healthy fixture | 1 / 6 | Pending | Pending |
 
 Include one- and two-window controls. While discovery is pending, close the initiator in one run and turn automatic checks off in another. Surviving callers must settle, late unwanted notices must stay suppressed and later manual checks must work.
+
+### Instrumented package
+
+Build the test frontend and an isolated debug DEB from the revision under test.
+
+```sh
+VITE_MARKWRITER_UPDATE_ACCEPTANCE=1 npm run build:acceptance --prefix frontend
+(cd src-tauri && node ../frontend/node_modules/@tauri-apps/cli/tauri.js build \
+  --debug --bundles deb --ci --config tauri.acceptance.conf.json \
+  --features update-discovery-acceptance)
+```
+
+On a disposable Ubuntu 26.04 x64 runner, install that DEB and compare the installed executable with the build before running the [desktop driver](../../../tools/update-discovery-installed-acceptance.mjs). The [hosted workflow](../../../.github/workflows/v2-ci.yml) uses an ordinary account, Xvfb and a separate D-Bus session in a loopback-only network namespace. The driver seeds an isolated profile with distinct synthetic Markdown files, restores them in separate native editor windows and counts native traversal starts and page attempts. The staggered scenario lets the native windows restore, then delays when their automatic requests enter discovery.
+
+For the baseline, use the instrumentation-only parent of the implementation commit and set `MARKWRITER_EXPECTED=baseline` for the same driver. A private DEB extraction and launch on Debian 13 provides supplementary desktop evidence. The pull request records the installed Ubuntu result and package provenance.
 
 ## Review evidence
 

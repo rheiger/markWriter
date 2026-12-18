@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { includesBackupQualification } from './backup-acceptance.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
-import { rollbackBaseline, includesNativeSampleDownload } from './release-policy.mjs'
+import { rollbackBaselineFor, includesMixedFenceRollback, includesNativeSampleDownload, includesInstalledUpdateQualification } from './release-policy.mjs'
 
 export async function verifyReleaseAssets(directory, manifests, expected) {
  const targets={'macos-arm64':['arm64','dmg'],'windows-x64':['x64','exe'],'ubuntu-26.04-x64':['x64','deb']}
@@ -34,7 +34,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(rollback.sha256, /^[0-9a-f]{64}$/, 'Installed profile rollback receipt digest required')
    }
   }
-  if (/^2\.(30|31|32|33|34|35|36)\./.test(expected.version)) {
+  if (includesMixedFenceRollback(expected.version)) {
    const macOS = m.platform === 'macos-arm64'
    const prefix = macOS ? 'editor-export/' : ''
    const mixedFences = m.acceptance.mixedFences
@@ -47,7 +47,9 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
     assert.match(mixedFences.exports[phase].sha256, /^[0-9a-f]{64}$/)
    }
    if (!macOS) {
-    const baselineVersion = {30: '2.29.3', 31: '2.30.2', 32: '2.31.9', 33: '2.32.3', 34: '2.33.3', 35: '2.34.0', 36: rollbackBaseline.version}[expected.version.split('.')[1]]
+    const minor = expected.version.split('.')[1]
+    const legacyBaseline = {30: '2.29.3', 31: '2.30.2', 32: '2.31.9', 33: '2.32.3', 34: '2.33.3', 35: '2.34.0'}
+    const baselineVersion = legacyBaseline[minor] ?? rollbackBaselineFor(expected.version).version
     const rollback = m.acceptance.profileRollback
     assert.equal(rollback?.path, 'profile-rollback.json', 'Installed profile rollback qualification required')
     assert.equal(rollback.baselineVersion, baselineVersion)
@@ -65,7 +67,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
    assert.match(lineNumbers.sha256, /^[0-9a-f]{64}$/)
    assert.match(lineNumbers.fixtureSha256, /^[0-9a-f]{64}$/)
   }
-  if (/^2\.36\.\d+$/.test(expected.version) && Number(expected.version.split('.')[2]) >= 4) {
+  if (includesInstalledUpdateQualification(expected.version)) {
    verifyUpdateSummary(m.acceptance.updateChecks, m.platform)
   }
   const [architecture,extension]=targets[m.platform];assert.equal(m.architecture,architecture)
