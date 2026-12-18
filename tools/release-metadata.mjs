@@ -9,7 +9,7 @@ import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { assertGutterRows } from './editor-gutter-geometry.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
-import { releasePolicy, rollbackBaseline, draftReleaseArgs, includesNativeSampleDownload } from './release-policy.mjs'
+import { releasePolicy, rollbackBaselineFor, draftReleaseArgs, includesMixedFenceRollback, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { readSampleEntries } from './samples/fixtures.mjs'
@@ -240,7 +240,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
  const phases = Object.entries({enabled: 'enabled', disabled: 'disabled'})
- if (process.platform === 'darwin' && /^2\.(30|31|32|33|34|35|36)\./.test(version)) phases.push(['globalOff', 'global-off'])
+ if (process.platform === 'darwin' && includesMixedFenceRollback(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
   const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
@@ -250,10 +250,11 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.notEqual(exports.enabled.sha256, exports.disabled.sha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
-  if (/^2\.(30|31|32|33|34|35|36)\./.test(version)) {
-   const baseline = version.startsWith('2.36.') ? {
-    version: rollbackBaseline.version,
-    ...rollbackBaseline.packages['macos-arm64'],
+  if (includesMixedFenceRollback(version)) {
+   const currentBaseline = /^2\.3[67]\./.test(version) ? rollbackBaselineFor(version) : undefined
+   const baseline = currentBaseline ? {
+    version: currentBaseline.version,
+    ...currentBaseline.packages['macos-arm64'],
    } : version.startsWith('2.35.') ? {
     version: '2.34.0',
     packageSha256: '0a18ac3e72001f3d8ce12b20cf39a4c4bea882be7813c75f95cf1058aae7a4ea',
@@ -357,7 +358,7 @@ if(args.includes('--collect')){
     html:{path:'editor-export/export.html',sha256:exportSha256},
    },
   }
-  if (/^2\.3[456]\./.test(version)) {
+  if (/^2\.3[4-7]\./.test(version)) {
    acceptance.hostedMacOS.coldOpen = await verifyReceipt('cold-open.json', {packageSha256, executableSha256: binaryInspection.sha256})
    const path = 'editor-export/sample-markdown-previews.json'
    const receipt = await readFile(join(root, 'package-acceptance-results', path))
@@ -410,10 +411,10 @@ if(args.includes('--collect')){
  if (includesBackupQualification(version)) {
   Object.assign(acceptance, await collectBackupReceipt(binaryInspection.sha256, packageSha256))
  }
- if (/^2\.(29|30|31|32|33|34|35|36)\./.test(version)) {
+ if (version.startsWith('2.29.') || includesMixedFenceRollback(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.(31|32|33|34|35|36)\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (/^2\.3[1-7]\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
  if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)
@@ -442,6 +443,7 @@ if(args.includes('--attach-profile-rollback')){
  assert.equal(version, releasePolicy.version)
  const platforms = {win32: 'windows-x64', linux: 'ubuntu-26.04-x64'}
  const platform = platforms[process.platform]
+ const rollbackBaseline = rollbackBaselineFor(version)
  const baseline = rollbackBaseline.packages[platform]
  assert.ok(baseline && process.arch === 'x64')
  const manifestPath = join(assets, `${platform}.manifest.json`)

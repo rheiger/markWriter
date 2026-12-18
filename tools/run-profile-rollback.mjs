@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { recoveredMarkdown, savedMarkdown, sha256 } from './profile-rollback-acceptance.mjs'
-import { releasePolicy, rollbackBaseline } from './release-policy.mjs'
+import { releasePolicy, rollbackBaselineFor } from './release-policy.mjs'
 
 const platform = process.platform
 const windows = platform === 'win32'
@@ -25,6 +25,7 @@ const platformName = windows ? 'windows-x64' : 'ubuntu-26.04-x64'
 const binary = windows ? join(env.ProgramFiles, 'MarkWriter', 'markwriter.exe') : '/usr/bin/markwriter'
 assert.equal(await realpath(env.MARKWRITER_BINARY), await realpath(binary), 'Use the ordinary installed package path')
 if (windows) assert.ok(env.MARKWRITER_GSUDO && env.MARKWRITER_NATIVE_DRIVER, 'Use the qualified Windows desktop driver')
+const rollbackBaseline = rollbackBaselineFor(releasePolicy.version)
 const { version: baselineVersion, source: baselineSource } = rollbackBaseline
 const {
   packageSha256: baselinePackageSha256,

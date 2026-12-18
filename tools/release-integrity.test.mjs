@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
+import { updateReceiptPath } from './installed-update-receipts.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
 
 async function fixture(version = '2.1.0-alpha3') {
@@ -81,7 +82,7 @@ test('requires installed backup evidence on every target and a macOS profile rol
   await assert.rejects(verifyReleaseAssets(dir, manifests, expected), /Installed backup qualification/)
 })
 
-for (const [candidate, baseline, requiresNativeSamples] of [
+for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
   ['2.30.2', '2.29.3', false],
   ['2.31.6', '2.30.2', false],
   ['2.31.9', '2.30.2', false],
@@ -90,6 +91,9 @@ for (const [candidate, baseline, requiresNativeSamples] of [
   ['2.34.0', '2.33.3', true],
   ['2.35.1', '2.34.0', true],
   ['2.36.1', '2.35.10', true],
+  ['2.36.16', '2.35.10', true, true],
+  ['2.37.1', '2.36.16', true, true],
+  ['2.37.9', '2.36.16', true, true],
 ]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
@@ -111,8 +115,24 @@ for (const [candidate, baseline, requiresNativeSamples] of [
         manifest.acceptance.editorLineNumbers = {path: prefix + 'editor-line-numbers.json', sha256, fixtureSha256: sha256}
         manifest.acceptance.sampleDownload = {path: prefix + 'sample-download.json', sha256, archiveSha256: sha256}
       }
+      if (requiresUpdates) {
+        manifest.acceptance.updateChecks = {
+          publicVersion: '2.36.16',
+          offline: {path: updateReceiptPath(manifest.platform, 'offline'), sha256},
+          online: {path: updateReceiptPath(manifest.platform, 'online'), sha256: 'b'.repeat(64)},
+        }
+      }
     }
     await verifyReleaseAssets(dir, manifests, expected)
+    if (requiresUpdates) {
+      const { updateChecks } = manifests[0].acceptance
+      const { online } = updateChecks
+      delete updateChecks.online
+      await assert.rejects(verifyReleaseAssets(dir, manifests, expected), {
+        expected: updateReceiptPath(manifests[0].platform, 'online'),
+      })
+      updateChecks.online = online
+    }
     if (requiresNativeSamples) {
       const lineNumbers = manifests[1].acceptance.editorLineNumbers
       delete manifests[1].acceptance.editorLineNumbers

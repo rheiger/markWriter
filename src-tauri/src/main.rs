@@ -335,6 +335,7 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .manage(native_menu::NativeState::default())
+        .manage(update_policy::discovery::UpdateDiscovery::default())
         .manage(window_service::WindowService::default())
         .manage(window_preferences::PreferenceState::default())
         .manage(sql_import::SqlPicker::default())
@@ -344,7 +345,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             native_menu::sync_native_menu,
-            update_policy::check_updates,
+            update_policy::discovery::check_updates,
+            update_policy::discovery::check_automatic_updates,
+            update_policy::discovery::claim_update_notice,
             update_policy::open_update_link,
             sample_download::download_sample_files,
             sample_download::cancel_sample_download,

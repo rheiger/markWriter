@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 
 // Draft staging only. Tagging and stable publication require separate installed reviews.
-export const releasePolicy = Object.freeze({ version: '2.36.16', publicationAuthorized: true, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.36.md' })
+export const releasePolicy = Object.freeze({ version: '2.37.1', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.37.md' })
 
-export const rollbackBaseline = Object.freeze({
+const pi236RollbackBaseline = Object.freeze({
   version: '2.35.10',
   source: '23e514a9b6b6a08f602341772cdf0f515744b77f',
   packages: {
@@ -22,8 +22,42 @@ export const rollbackBaseline = Object.freeze({
   },
 })
 
+const pi237RollbackBaseline = Object.freeze({
+  version: '2.36.16',
+  source: '64795ad80cca27f2ec67552e80607361e932a198',
+  packages: {
+    'macos-arm64': {
+      packageSha256: '7212963485093bdcbf4b2eb2cf8eb48846ab11c00f0629cb990959a727c7425d',
+      executableSha256: '804b5b8811ddc11e8e05361208f3d62fc6d9fdf6980f2dcd962fc4476360f888',
+    },
+    'windows-x64': {
+      packageSha256: 'a4406b3cece4a98967e75b2746f982d778960db65904ff62eae294ac4c4a5f30',
+      executableSha256: 'd159b075011b901fafba0df5b331e02f3c2cb5f2d7aead38b5edd739ee11d3ed',
+    },
+    'ubuntu-26.04-x64': {
+      packageSha256: '7a5a4188d521fdb19f22ea1d42fec9a9234ad14f39ef7ca40e544576de8f9f3e',
+      executableSha256: '26ae4380a2fff40093005b6fd00219640ad52b77628346492884282780823354',
+    },
+  },
+})
+
+export function rollbackBaselineFor(version) {
+  if (version.startsWith('2.36.')) return pi236RollbackBaseline
+  if (version.startsWith('2.37.')) return pi237RollbackBaseline
+  assert.fail('No verified rollback baseline for ' + version)
+}
+
+export function includesMixedFenceRollback(version) {
+  return /^2\.3[0-7]\./.test(version)
+}
+
+export function includesInstalledUpdateQualification(version) {
+  const match = /^2\.(36|37)\.(\d+)$/.exec(version)
+  return match !== null && (match[1] === '37' || Number(match[2]) >= 4)
+}
+
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[23456]\./.test(version)
+  return /^2\.3[2-7]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {

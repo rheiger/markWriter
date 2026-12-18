@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { rollbackBaseline } from './release-policy.mjs'
+import { rollbackBaselineFor } from './release-policy.mjs'
 
 export const savedMarkdown = '# Profile rollback\r\n\r\nGrüße, café 🧪.  \r\nFinal line'
 export const recoveredMarkdown = 'Z' + savedMarkdown
@@ -28,7 +28,7 @@ export async function exerciseProfileRollback({
   assert.ok(profileRollbackPhases.includes(phase))
   const expectedProfile = join(state, phase === 'seed' ? 'profile' : 'trial')
   assert.equal(pathKey(await realpath(profile)), pathKey(await realpath(expectedProfile)))
-  const version = phase === 'recover' ? rollbackBaseline.version : candidateVersion
+  const version = phase === 'recover' ? rollbackBaselineFor(candidateVersion).version : candidateVersion
   const input = join(state, 'rollback-input.md')
   const saved = join(state, 'rollback-saved.md')
   const json = async name => JSON.parse(await readFile(join(profile, name), 'utf8'))

@@ -5,13 +5,9 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::PathBuf,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
+    sync::Mutex,
 };
 
-static NEXT_SCAN: AtomicU64 = AtomicU64::new(1);
 static TRACE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Deserialize)]
@@ -80,10 +76,6 @@ pub(super) fn trace(event: &str, window: &str, automatic: bool, fields: Value) {
         .open(root().join("trace.jsonl"))
         .expect("Open update trace");
     writeln!(file, "{record}").expect("Write update trace");
-}
-
-pub(super) fn scan_id() -> u64 {
-    NEXT_SCAN.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(super) async fn run(scan: u64, window: &str, automatic: bool) -> UpdateCheckResult {

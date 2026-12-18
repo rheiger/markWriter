@@ -286,11 +286,16 @@ it('starts HTML Export in its own folder and retains the original document durin
   }
 })
 
+const automaticUpdate = (result: unknown) => ({
+  nextCheckAt: Date.now() + 86_400_000,
+  completed: { scan: 1, result },
+})
+
 it('announces an update without taking focus or touching the active document', async () => {
   let finish!: (value: unknown) => void
-  vi.mocked(invoke).mockImplementation(command => command === 'check_updates'
-    ? new Promise(resolve => { finish = resolve })
-    : Promise.resolve(null))
+  vi.mocked(invoke).mockImplementation(command => command === 'check_automatic_updates'
+    ? new Promise(resolve => { finish = result => resolve(automaticUpdate(result)) })
+    : Promise.resolve(command === 'claim_update_notice' ? true : null))
   const source = { ...doc('draft', 3), isDirty: true }
   useAppStore.setState({ documents: [source], currentDocument: source, config: { ...defaultConfig } })
   const focus = vi.fn(() => screen.getByRole('textbox', { name: 'Editor fixture' }).focus())
@@ -317,7 +322,8 @@ it('announces an update without taking focus or touching the active document', a
   fireEvent.click(viewUpdate)
   const dialog = screen.getByRole('dialog', { name: 'Check for Updates' })
   expect(dialog).toBeVisible()
-  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'check_updates')).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === 'check_automatic_updates')).toHaveLength(1)
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).not.toContain('check_updates')
   fireEvent.click(screen.getByRole('button', { name: 'Open release page' }))
   await act(async () => {})
   expect(invoke).toHaveBeenCalledWith('open_update_link', { version: '2.13.1', url })
@@ -334,11 +340,11 @@ it.each([
   { noticeFocused: false, hasDocument: true },
   { noticeFocused: true, hasDocument: false },
 ])('dismisses the notice with focus ownership $noticeFocused and document $hasDocument', async ({ noticeFocused, hasDocument }) => {
-  vi.mocked(invoke).mockImplementation(async command => command === 'check_updates' ? {
+  vi.mocked(invoke).mockImplementation(async command => command === 'check_automatic_updates' ? automaticUpdate({
     kind: 'available', version: '2.13.1', currentVersion: '2.12.2',
     releasePageUrl: 'https://github.com/rheiger/markWriter/releases/tag/v2.13.1',
     installer: { kind: 'unavailable', reason: 'missingInstaller' },
-  } : null)
+  }) : command === 'claim_update_notice' ? true : null)
   useAppStore.setState({ config: { ...defaultConfig } })
   if (!hasDocument) useAppStore.setState({ documents: [], currentDocument: null })
   const editorFocus = vi.fn(() => screen.getByRole('textbox', { name: 'Editor fixture' }).focus())
@@ -389,7 +395,11 @@ it('writes the skip choice from the update dialog and still finds the release fr
     releasePageUrl: 'https://github.com/rheiger/markWriter/releases/tag/v2.13.1',
     installer: { kind: 'unavailable', reason: 'missingInstaller' },
   }
-  vi.mocked(invoke).mockImplementation(async command => command === 'check_updates' ? update : null)
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === 'check_automatic_updates') return automaticUpdate(update)
+    if (command === 'claim_update_notice') return true
+    return command === 'check_updates' ? update : null
+  })
   useAppStore.setState({ config: { ...defaultConfig }, updateChoices: {} })
   const source = { ...doc('synthetic draft', 4), isDirty: true }
   useAppStore.setState({ documents: [source], currentDocument: source })

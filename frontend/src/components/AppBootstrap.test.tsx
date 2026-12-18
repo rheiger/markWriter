@@ -46,10 +46,10 @@ it('loads a saved update opt-out before scheduling checks and keeps the manual m
   useAppStore.setState({ documents: [doc], currentDocument: doc })
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
   render(<App />)
-  expect(invoke).not.toHaveBeenCalledWith('check_updates')
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain('check_automatic_updates')
   await act(async () => loadSettings({ version: 1, config: { automaticUpdateChecks: false } }))
   const help = await screen.findByRole('button', { name: 'Help', exact: true })
-  expect(invoke).not.toHaveBeenCalledWith('check_updates')
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).not.toContain('check_automatic_updates')
   fireEvent.click(help)
   fireEvent.click(screen.getByRole('button', { name: 'Check for Updates…' }))
   expect(await screen.findByText('Version 2.12.2 is up to date.')).toBeVisible()
