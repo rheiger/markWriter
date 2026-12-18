@@ -12,6 +12,8 @@ MarkWriter is a Rust/Tauri 2, React and TypeScript desktop Markdown editor. The 
 
 ## Development
 
+For PI planning, implementation handoffs and release coordination, start with the [PI working agreement and current proposal](docs/plans/README.md). Confirm the live issues, source and scope before dispatch. Use the authority given for this session. A checked-in plan or prompt grants no permission to merge, publish, operate a guest or change its settings.
+
 Before setup or development on a new machine, follow [development environment setup](docs/development-setup.md): inspect first, install only missing prerequisites, verify the baseline, and use an isolated profile with synthetic documents.
 
 Use Node 24+, the pinned frontend lockfile and the Rust version in `src-tauri/Cargo.toml`. Run the frontend tests, lint and build for frontend changes, relevant Rust tests for native changes, and inspect CI workflows for platform/package gates. Keep issues and documentation aligned with evidence and current scope. For dependencies and assets included in releases, follow the [redistribution and package evidence guidance](docs/roadmap.md#redistribution-in-release-planning). Existing release notes are historical and should not be rewritten.
