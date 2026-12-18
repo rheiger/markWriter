@@ -4,6 +4,8 @@ The [live backlog](https://github.com/rheiger/markWriter/issues) owns acceptance
 
 ## Selecting work
 
+Use the [PI working agreement and current proposal](plans/README.md) to turn the selected issue into a small, testable iteration. Keep reusable process improvements in the repository so a new host can start from the same instructions.
+
 | GitHub label | Planning meaning |
 | --- | --- |
 | P0 | Active release blocker or confirmed data-loss defect. |

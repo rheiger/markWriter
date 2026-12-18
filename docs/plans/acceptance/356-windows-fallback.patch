@@ -1,0 +1,465 @@
+diff --git a/tools/test-windows-offline-rollback.ps1 b/tools/test-windows-offline-rollback.ps1
+--- a/tools/test-windows-offline-rollback.ps1
++++ b/tools/test-windows-offline-rollback.ps1
+@@ -157,34 +157,56 @@
+         throw 'The synthetic saved file or isolated workspace changed during the package operation.'
+     }
+ }
++# No registry provider fallbacks. Missing values and failed reads are different.
++function Read-AssociationKey($Hive, $Path, [string[]]$Names) {
++    $key = $Hive.OpenSubKey($Path, $false)
++    if ($null -eq $key) { return }
++    try {
++        $values = @{}
++        $present = $key.GetValueNames()
++        foreach ($name in $Names) {
++            if ($present -notcontains $name) { continue }
++            $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
++            if ($key.GetValueKind($name) -ne [Microsoft.Win32.RegistryValueKind]::String -or
++                [string]::IsNullOrWhiteSpace($value)) { throw 'Malformed association value.' }
++            $values[$name] = $value
++        }
++        $values
++    } finally { $key.Dispose() }
++}
+ function Read-MarkdownChoice($Extension) {
+-    $root = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Extension"
+-    # Treat an unreadable key as a failed observation, never as evidence
+-    # that a clean account has no explicit choice.
+-    function Read-ChoiceKey($Path) {
+-        if (Test-Path -LiteralPath $Path) { Get-ItemProperty -LiteralPath $Path }
+-    }
+-    $latest = Read-ChoiceKey "$root\UserChoiceLatest\ProgId"
+-    $protected = Read-ChoiceKey "$root\UserChoiceLatest"
+-    $legacy = Read-ChoiceKey "$root\UserChoice"
+-    $progId = $latest.ProgId
+-    if (!$progId) { $progId = Read-DefaultValue "$root\UserChoiceLatest\ProgId" }
+-    if (!$progId) { $progId = $protected.ProgId }
+-    if ($progId) {
+-        $hash = if ($latest.Hash) { $latest.Hash } elseif ($protected.Hash) { $protected.Hash }
+-        return @{ ProgId = $progId; Hash = $hash; Source = 'UserChoiceLatest' }
+-    }
+-    if ($legacy.ProgId -and !$legacy.Hash) { throw "Incomplete legacy user choice for $Extension." }
+-    if ($legacy.ProgId -and $legacy.Hash) {
+-        return @{ ProgId = $legacy.ProgId; Hash = $legacy.Hash; Source = 'UserChoice' }
+-    }
++    $root = "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$Extension"
++    $cu = [Microsoft.Win32.Registry]::CurrentUser
++    $child = Read-AssociationKey $cu "$root\UserChoiceLatest\ProgId" @('ProgId', '', 'Hash')
++    $latest = Read-AssociationKey $cu "$root\UserChoiceLatest" @('ProgId', 'Hash')
++    $legacy = Read-AssociationKey $cu "$root\UserChoice" @('ProgId', 'Hash')
++    Resolve-EditorChoice $child $latest $legacy
+ }
+ function Read-EffectiveMarkdownProgId($Extension) {
+-    if (!('MarkWriter89Shell' -as [type])) {
++    if (!('MarkWriter356Shell' -as [type])) {
+         Add-Type @'
++using System;
+ using System.Runtime.InteropServices;
+ using System.Text;
+-public static class MarkWriter89Shell {
++[ComImport, Guid("4E530B0A-E611-4C77-A3AC-9031D022281B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++interface IMarkWriterAssociationReader {
++    [PreserveSig] int QueryCurrentDefault([MarshalAs(UnmanagedType.LPWStr)] string extension,
++        int type, int level, [MarshalAs(UnmanagedType.LPWStr)] out string value);
++}
++public static class MarkWriter356Shell {
++    // AT_FILEEXTENSION. Only the documented ERROR_NO_ASSOCIATION denotes absence.
++    public static string Query(string extension, int level) {
++        var clsid = new Guid("591209C7-767B-42B2-9FBA-44EE4615F2C7");
++        var reader = (IMarkWriterAssociationReader)Activator.CreateInstance(Type.GetTypeFromCLSID(clsid, true));
++        try {
++            string value;
++            int hr = reader.QueryCurrentDefault(extension, 0, level, out value);
++            if (hr == unchecked((int)0x80070483)) return null;
++            if (hr != 0 || String.IsNullOrWhiteSpace(value))
++                throw new InvalidOperationException(String.Format("Association level {0} failed (0x{1:X8}).", level, hr));
++            return value;
++        } finally { Marshal.ReleaseComObject(reader); }
++    }
+     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+     public static extern int AssocQueryStringW(uint flags, uint kind, string association, string extra, StringBuilder result, ref uint length);
+ }
+@@ -193,7 +215,7 @@
+     [uint32]$length = 32768
+     $result = [Text.StringBuilder]::new([int]$length)
+     # ASSOCSTR_PROGID, with flags 0 to include the user's effective choice.
+-    $status = [MarkWriter89Shell]::AssocQueryStringW(0, 20, $Extension, $null, $result, [ref]$length)
++    $status = [MarkWriter356Shell]::AssocQueryStringW(0, 20, $Extension, $null, $result, [ref]$length)
+     if ($status -ne 0) {
+         $code = 'HRESULT 0x{0:x8}' -f $status
+         if ($code -in 'HRESULT 0x80070483', 'HRESULT 0x80070002') { return $code }
+@@ -207,13 +229,53 @@
+     Assert-EditorChoice $State $Extension $Mode $choice $effective
+     @{ choice = $choice; effective = $effective }
+ }
+-function Observe-ExplorerOpen($State, $Label, $Mode = 'DoubleClick', [switch]$Reverse) {
++function Read-ExplorerPair($State, $Mode, $Evidence, [bool]$CheckInstall) {
++    $pair = @{}
++    foreach ($ext in '.md', '.markdown') {
++        $path = "Software\Classes\$ext"
++        $machine = Read-AssociationKey ([Microsoft.Win32.Registry]::LocalMachine) $path @('')
++        $user = Read-AssociationKey ([Microsoft.Win32.Registry]::CurrentUser) $path @('')
++        $shell = Read-EffectiveMarkdownProgId $ext
++        $pair[$ext] = @{
++            choice = Read-MarkdownChoice $ext
++            effective = $shell
++            machine = [MarkWriter356Shell]::Query($ext, 0)
++            resolved = [MarkWriter356Shell]::Query($ext, 1)
++            user = [MarkWriter356Shell]::Query($ext, 2)
++            machineClass = if ($null -ne $machine) { $machine[''] }
++            userClass = if ($null -ne $user) { $user[''] }
++            registrationVerified = $false
++        }
++        $key = $ext.TrimStart('.')
++        $Evidence[$ext] = Get-EditorEvidence $pair[$ext] $State.original.$key
++    }
++    if ($CheckInstall) {
++        Assert-Installed $State.candidate
++        Assert-EditorRegistration $binary $true
++        $shadow = Read-AssociationKey ([Microsoft.Win32.Registry]::CurrentUser) 'Software\Classes\MarkWriter.Markdown\shell\open\command' @('')
++        if ($null -ne $shadow -and $shadow.ContainsKey('')) { throw 'Unexpected per-user MarkWriter open command.' }
++        foreach ($ext in '.md', '.markdown') { $pair[$ext].registrationVerified = $true }
++    }
++    foreach ($ext in '.md', '.markdown') { Assert-EditorSnapshot $State $ext $Mode $pair[$ext] }
++    $pair
++}
++function Observe-ExplorerOpen($State, $Label, $Mode = 'DoubleClick', [switch]$Reverse, [hashtable]$Sequence = @{}) {
++    $recheck = $Label -in 'fresh-once-recheck','upgrade-once-recheck'
+     $extensions = if ($Reverse) { '.markdown', '.md' } else { '.md', '.markdown' }
+     $owner = $null
+     $expectMarkWriter = $Mode -in 'OpenWith', 'OptIn'
+-    if ($expectMarkWriter) { Assert-MarkWriterClosed }
++    if ($expectMarkWriter -or $recheck) { Assert-MarkWriterClosed }
+     foreach ($extension in $extensions) {
+-        $before = Get-ExpectedChoice $State $extension $Mode
++        $observation = @{ phase = $Label; extension = $extension; gesture = $Mode
++                          before = @{}; after = @{}; result = 'incomplete'; delivery = 'unverified' }
++        $State.observations += $observation
++        $checkInstall = $Mode -in 'OpenWith','OptIn' -or $Label -in 'fresh','upgraded','blocked' -or $recheck
++        $beforePair = Read-ExplorerPair $State $Mode $observation.before $checkInstall
++        if ($Sequence.last) {
++            # Nothing may change between the two files or while closing the first process.
++            $null = Compare-EditorGesture $State $Label $Mode $extension $Sequence.last $beforePair $false
++        }
++        $before = $beforePair[$extension]
+         $choice = $before.choice
+         $name = "$Label-89-$($extension.TrimStart('.'))$extension"
+         $file = Join-Path $fixture $name
+@@ -227,7 +289,7 @@
+         $expectedList = if ($Label -in 'before-install', 'removed') { 'absent' } else { 'MarkWriter' }
+         if ($listed -ine $expectedList) { throw "Unexpected Open With list for $extension during $Label." }
+         if ($Mode -eq 'OpenWith') {
+-            Write-Host 'Select MarkWriter, then Just once. Leave it running for the second file.'
++            Write-Host 'Select MarkWriter, then Just once. Enter the code only if you used Just once. Leave MarkWriter running.'
+         } else {
+             Write-Host "Cancel the chooser, then double-click $name in Explorer."
+         }
+@@ -242,6 +304,16 @@
+             throw 'Explorer did not open the expected unchanged synthetic file.'
+         }
+         $editor = if ($chooser) { $null } else { (Read-Host 'Type the app name that displayed the code').Trim() }
++        $delivery = if ($chooser) { 'cancelled' }
++        elseif ($Mode -eq 'OpenWith') { 'just-once' }
++        else {
++            (Read-Host 'After double-click, type direct or prompted if you had to choose the original editor once').Trim()
++        }
++        if ($delivery -in 'direct','prompted','cancelled','just-once') { $observation.delivery = $delivery }
++        if (!$chooser -and $Mode -ne 'OpenWith' -and $delivery -ine 'direct' -and
++            !($delivery -ieq 'prompted' -and $State.scenario -eq 'Competing' -and $Label -in 'fresh','upgraded')) {
++            throw 'Expected direct delivery. Record any unexpected chooser separately.'
++        }
+         $processId = $null
+         if (!$chooser -and (!$editor -or $editor -match 'Open With|\A[0-9a-f]{8}\z')) { throw 'An editor name is required.' }
+         if ($expectMarkWriter -or $editor -ieq 'MarkWriter') {
+@@ -258,11 +330,16 @@
+             if ($State.editors.$key -and $State.editors.$key -ine $editor) { throw "Another app displayed $extension." }
+             $State.editors.$key = $editor
+         }
+-        $after = Get-ExpectedChoice $State $extension $Mode
+-        if ($after.choice.ProgId -cne $choice.ProgId -or $after.choice.Hash -cne $choice.Hash -or
+-            $after.choice.Source -cne $choice.Source -or $after.effective -ine $before.effective) {
+-            throw "Explorer changed the $extension choice."
+-        }
++        $afterPair = Read-ExplorerPair $State $Mode $observation.after $checkInstall
++        $priorChooser = $Sequence[$extension] -eq $true
++        $result = Compare-EditorGesture $State $Label $Mode $extension $beforePair $afterPair $priorChooser
++        if ($recheck -and $before.effective -ieq 'MarkWriter.Markdown' -and
++            ($delivery -ine 'direct' -or $editor -ine 'MarkWriter')) {
++            throw "The effective fallback did not directly deliver $extension to MarkWriter."
++        }
++        $observation.result = $result
++        if ($Label -in 'fresh','upgraded') { $Sequence[$extension] = $chooser -and $before.effective -ceq 'Unknown' }
++        $Sequence.last = $afterPair
+         $State.operations += @{ phase = $Label; extension = $extension; gesture = $Mode; editor = $editor
+                                 progId = $choice.ProgId; effective = $before.effective; choiceSource = $choice.Source
+                                 markWriterListed = $listed -ieq 'MarkWriter'; markWriterPid = $processId
+@@ -271,6 +348,10 @@
+     if ($owner) {
+         Read-Host 'Close MarkWriter normally, then press Enter' | Out-Null
+         Assert-MarkWriterClosed
++    }
++    if ($Mode -eq 'OpenWith') {
++        # New fixtures, a cold start, then the second suffix with the same owner.
++        Observe-ExplorerOpen $State "$Label-recheck" 'DoubleClick' -Reverse:$Reverse -Sequence $Sequence
+     }
+ }
+ function Save-Receipt($State) {
+@@ -301,12 +382,12 @@
+     }
+     $package = if ($Phase -eq 'Fresh') { Read-Package $CandidateVersion } else { Read-Package $baseline }
+     New-Item -ItemType Directory -Path $statePath, $fixture, $profile | Out-Null
+-    $state = @{ schemaVersion = 2; scenario = $Scenario; phase = ''; os = $os.Caption; build = $os.BuildNumber; architecture = 'x64'
+-                candidateVersion = $CandidateVersion; passed = $false; operations = @()
++    $state = @{ schemaVersion = 3; scenario = $Scenario; phase = ''; os = $os.Caption; build = $os.BuildNumber; architecture = 'x64'
++                candidateVersion = $CandidateVersion; passed = $false; operations = @(); observations = @()
+                 original = @{ md = $null; markdown = $null }; editors = @{ md = $null; markdown = $null } }
+ } else {
+     $state = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+-    if ($state.schemaVersion -ne 2 -or $state.scenario -ne $Scenario) { throw 'Use the original scenario and a current receipt.' }
++    if ($state.schemaVersion -ne 3 -or $state.scenario -ne $Scenario) { throw 'Use the original scenario and a current receipt.' }
+     if ($Scenario -eq 'Competing') { $expectedPrevious['Remove'] = 'OptIn' }
+     if ($state.phase -cne $expectedPrevious[$Phase]) { throw "Expected the previous phase to be $($expectedPrevious[$Phase])." }
+     if ($state.candidateVersion -cne $CandidateVersion) {
+@@ -328,8 +409,9 @@
+             Install-Package $package
+             $state.candidate = Package-Receipt $package
+             Assert-EditorRegistration $binary $true
+-            Observe-ExplorerOpen $state 'fresh'
+-            Observe-ExplorerOpen $state 'fresh-once' 'OpenWith'
++            $sequence = @{}
++            Observe-ExplorerOpen $state 'fresh' -Sequence $sequence
++            Observe-ExplorerOpen $state 'fresh-once' 'OpenWith' -Sequence $sequence
+             $state.passed = $true
+         }
+         Prepare {
+@@ -366,16 +448,18 @@
+             $state.workspaceSha256 = Get-Hash $workspace
+             Assert-PreviewAssociations $state
+             Assert-EditorRegistration $binary $true
+-            Observe-ExplorerOpen $state 'upgraded'
+-            Observe-ExplorerOpen $state 'upgrade-once' 'OpenWith' -Reverse
++            $sequence = @{}
++            Observe-ExplorerOpen $state 'upgraded' -Sequence $sequence
++            Observe-ExplorerOpen $state 'upgrade-once' 'OpenWith' -Reverse -Sequence $sequence
+         }
+         OptIn {
+             if ($Scenario -ne 'Competing') { throw 'Use the competing-editor run for the reversible Settings switch.' }
+             Assert-MarkWriterClosed
+             Assert-PreservedFiles $state
+             Assert-Installed $state.candidate
+-            Observe-ExplorerOpen $state 'opt-in' 'OptIn'
+-            Observe-ExplorerOpen $state 'opt-in-reverse' 'OptIn' -Reverse
++            $sequence = @{}
++            Observe-ExplorerOpen $state 'opt-in' 'OptIn' -Sequence $sequence
++            Observe-ExplorerOpen $state 'opt-in-reverse' 'OptIn' -Reverse -Sequence $sequence
+             Write-Host 'Restore the two original editors in Settings before running Remove.'
+         }
+         Remove {
+diff --git a/tools/windows-editor-registration.ps1 b/tools/windows-editor-registration.ps1
+--- a/tools/windows-editor-registration.ps1
++++ b/tools/windows-editor-registration.ps1
+@@ -52,3 +52,84 @@
+         $State.original.$key = $choice.ProgId
+     }
+ }
++
++# The protected fields are local comparison material only. Keep both records
++# even when the latest and legacy ProgIDs agree.
++function Resolve-EditorChoice($Child, $Latest, $Legacy) {
++    if ($null -ne $Legacy -and (!$Legacy.ProgId -or !$Legacy.Hash)) { throw 'Incomplete legacy choice.' }
++    if ($null -eq $Latest -and $null -eq $Child) {
++        if ($Legacy) { return @{ ProgId = $Legacy.ProgId; Hash = $Legacy.Hash; Source = 'UserChoice' } }
++        return
++    }
++    $defaultId = if ($null -ne $Child) { $Child[''] }
++    $ids = @($Child.ProgId, $defaultId, $Latest.ProgId | Where-Object { $_ })
++    if ($null -eq $Latest -or !$ids.Count -or ($null -ne $Child -and !$Child.ProgId -and !$defaultId)) {
++        throw 'Incomplete latest choice.'
++    }
++    foreach ($id in $ids + @($Legacy.ProgId)) {
++        if ($id -and $id -cne $ids[0]) { throw 'Inconsistent editor choices.' }
++    }
++    if ($Child.Hash -and $Latest.Hash -and $Child.Hash -cne $Latest.Hash) { throw 'Inconsistent latest choice.' }
++    @{ ProgId = $ids[0]; Source = 'UserChoiceLatest'; Hash = $Child.Hash; parentHash = $Latest.Hash
++       legacyHash = $Legacy.Hash; childId = $Child.ProgId; defaultId = $defaultId; parentId = $Latest.ProgId }
++}
++
++function Assert-EditorSnapshot($State, $Extension, $Mode, $Sample) {
++    foreach ($field in 'choice','effective','resolved','user','machine','userClass','machineClass') {
++        if (!$Sample.ContainsKey($field)) { throw "Missing association reading for $Extension." }
++    }
++    Assert-EditorChoice $State $Extension $Mode $Sample.choice $Sample.effective
++    $unresolved = $Sample.effective -in 'Unknown','HRESULT 0x80070483','HRESULT 0x80070002'
++    if ([string]::IsNullOrWhiteSpace($Sample.effective) -or
++        ($unresolved -and $null -ne $Sample.resolved) -or
++        (!$unresolved -and $Sample.resolved -ine $Sample.effective) -or
++        ($null -eq $Sample.choice -and $null -ne $Sample.user) -or
++        ($Sample.choice -and $Sample.user -ine $Sample.choice.ProgId) -or
++        ($Sample.registrationVerified -and !$Sample.machineClass) -or
++        $Sample.machine -ine $Sample.machineClass) {
++        throw "Inconsistent Shell, user or machine resolution for $Extension."
++    }
++}
++
++# Check both suffixes around the same gesture. Only its target can activate.
++function Compare-EditorGesture($State, $Label, $Mode, $Target, $Before, $After, [bool]$PriorChooser) {
++    $result = 'unchanged'
++    foreach ($ext in '.md', '.markdown') {
++        $a = $Before[$ext]
++        $b = $After[$ext]
++        Assert-EditorSnapshot $State $ext $Mode $a
++        Assert-EditorSnapshot $State $ext $Mode $b
++        foreach ($field in 'ProgId','Source','Hash','parentHash','legacyHash','childId','defaultId','parentId') {
++            if (![object]::Equals($a.choice.$field, $b.choice.$field)) { throw "Protected choice changed for $ext." }
++        }
++        foreach ($field in 'machine','machineClass','user','userClass') {
++            if (![object]::Equals($a.$field, $b.$field)) { throw "Association registration changed for $ext." }
++        }
++        if ($a.effective -ieq $b.effective -and $a.resolved -ieq $b.resolved) { continue }
++        if ($State.scenario -ne 'Unselected' -or $Mode -ne 'OpenWith' -or
++            $Label -notin 'fresh-once','upgrade-once' -or $ext -ne $Target -or !$PriorChooser -or
++            $null -ne $a.choice -or $null -ne $b.choice -or $null -ne $a.userClass -or
++            !$a.registrationVerified -or !$b.registrationVerified -or
++            $a.machine -ine 'MarkWriter.Markdown' -or $a.effective -cne 'Unknown' -or
++            $b.effective -ine 'MarkWriter.Markdown') {
++            throw "Unexplained effective handler change for $ext."
++        }
++        $result = 'machine-fallback-activated'
++    }
++    $result
++}
++
++# Only known Shell results go into the diagnostic record. Keep the existing
++# local operation fields separate. Never serialize the private comparison pair.
++function Get-EditorEvidence($Sample, $Original) {
++    $result = @{ choicePresent = $null -ne $Sample.choice; userClassPresent = $null -ne $Sample.userClass }
++    foreach ($field in 'effective','resolved','machine','machineClass','user') {
++        $value = $Sample.$field
++        $result[$field] = if ($null -eq $value) { $null }
++        elseif ($value -in 'Unknown','MarkWriter.Markdown','Applications\markwriter.exe',
++                'HRESULT 0x80070483','HRESULT 0x80070002') { $value }
++        elseif ($Original -and $value -ieq $Original) { 'original' }
++        else { 'other' }
++    }
++    $result
++}
+diff --git a/tools/test-editor-registration.ps1 b/tools/test-editor-registration.ps1
+--- a/tools/test-editor-registration.ps1
++++ b/tools/test-editor-registration.ps1
+@@ -63,6 +63,115 @@
+ if (($state | ConvertTo-Json) -match 'synthetic') { throw 'Protected hash leaked into the public receipt.' }
+ Write-Output 'Synthetic installed, absent, competing, opt-in and changed-editor checks passed.'
+
++# Exercise the gesture guard with no registry, COM, installation or host input.
++$registry = @{
++    'HKLM:\Software\RegisteredApplications' = @{ 'MarkWriter' = 'Software\MarkWriter\Capabilities' }
++    'HKLM:\Software\MarkWriter\Capabilities' = @{ 'ApplicationName' = 'MarkWriter' }
++    'HKLM:\Software\Classes\MarkWriter.Markdown\shell\open\command' = @{ '' = '"wrong.exe" "%1"' }
++}
++Expect-Rejection { Assert-EditorRegistration $binary $true $readFixture } 'incorrect.*shell\\open\\command'
++Expect-Rejection { Assert-EditorRegistration $binary $true { throw 'Unreadable fixture' } } 'Unreadable fixture'
++
++function New-Pair($Handler = 'Unknown', $Choice = $null) {
++    $pair = @{}
++    foreach ($ext in '.md', '.markdown') {
++        $pair[$ext] = @{
++            choice = $Choice
++            effective = $Handler
++            resolved = if ($Handler -ne 'Unknown') { $Handler }
++            machine = 'MarkWriter.Markdown'
++            machineClass = 'MarkWriter.Markdown'
++            user = $Choice.ProgId
++            userClass = $null
++            registrationVerified = $true
++        }
++    }
++    $pair
++}
++function Check-Gesture($Label = 'fresh-once', $Mode = 'OpenWith', $PriorChooser = $true) {
++    Compare-EditorGesture $scenario $Label $Mode $target $before $after $PriorChooser
++}
++$mw = 'MarkWriter.Markdown'
++foreach ($target in '.md', '.markdown') {
++    $peer = if ($target -eq '.md') { '.markdown' } else { '.md' }
++    $scenario = @{ scenario = 'Unselected'; original = @{ md = $null; markdown = $null } }
++    $before = New-Pair
++    $after = New-Pair
++    if ((Check-Gesture) -ne 'unchanged') { throw 'A steady chooser was lost.' }
++    $after[$target].effective = $after[$target].resolved = $mw
++    foreach ($label in 'fresh-once','upgrade-once') {
++        if ((Check-Gesture $label) -ne 'machine-fallback-activated') { throw 'Expected the documented transition.' }
++    }
++    Expect-Rejection { Check-Gesture -PriorChooser $false } 'Unexplained'
++    Expect-Rejection { Check-Gesture 'fresh' 'DoubleClick' } 'Unexplained'
++    Expect-Rejection { Check-Gesture 'removed' } 'Unexplained'
++    foreach ($bad in @(
++        @{ user = $mw }, @{ userClass = $mw }, @{ machine = 'Other.Editor' },
++        @{ machineClass = $null }, @{ resolved = $null }, @{ registrationVerified = $false },
++        @{ choice = $chosen; user = $mw }, @{ effective = 'Other.Editor'; resolved = 'Other.Editor' }
++    )) {
++        $copy = $after[$target].Clone()
++        foreach ($key in $bad.Keys) { $after[$target][$key] = $bad[$key] }
++        Expect-Rejection { Check-Gesture } 'Inconsistent|changed|Unexpected|Unexplained'
++        $after[$target] = $copy
++    }
++    $after[$peer].effective = $after[$peer].resolved = $mw
++    Expect-Rejection { Check-Gesture } 'Unexplained'
++    $after[$peer] = $before[$peer].Clone()
++    foreach ($id in 'HRESULT 0x80070483','HRESULT 0x80070002','Other.Editor') {
++        $before[$target].effective = $id
++        $before[$target].resolved = if ($id -eq 'Other.Editor') { $id }
++        Expect-Rejection { Check-Gesture } 'Unexplained'
++    }
++    $before = New-Pair
++    $before[$target].machine = $before[$target].machineClass = 'Other.Editor'
++    Expect-Rejection { Check-Gesture } 'registration changed'
++    $before = New-Pair
++    $before[$target].Remove('user')
++    Expect-Rejection { Check-Gesture } 'Missing association'
++    $before = New-Pair $mw
++    $after = New-Pair $mw
++    $after[$target].choice = $chosen
++    $after[$target].user = $mw
++    Expect-Rejection { Check-Gesture } 'Unexpected user choice'
++    $after = New-Pair $mw
++    $after[$target].machine = $after[$target].machineClass = $null
++    Expect-Rejection { Check-Gesture } 'Inconsistent'
++    $after = New-Pair $mw
++    if ((Check-Gesture) -ne 'unchanged') { throw 'Steady fallback was misclassified.' }
++    $after[$target] = (New-Pair)[$target]
++    Expect-Rejection { Check-Gesture } 'Unexplained'
++
++    $scenario.scenario = 'Competing'
++    $saved = Resolve-EditorChoice $null $null @{ ProgId = 'Other.Editor'; Hash = 'private-test-value' }
++    $before = New-Pair 'Other.Editor' $saved
++    $after = New-Pair 'Other.Editor' $saved
++    if ((Check-Gesture) -ne 'unchanged') { throw 'A stable saved editor was lost.' }
++    foreach ($field in 'Hash','Source','ProgId') {
++        $after[$target].choice = $saved.Clone()
++        $after[$target].choice[$field] = 'changed'
++        Expect-Rejection { Check-Gesture } 'changed|competing editor'
++    }
++    $after[$target].choice = $null
++    Expect-Rejection { Check-Gesture } 'competing editor'
++    $after = New-Pair $mw $chosen
++    Expect-Rejection { Check-Gesture } 'competing editor'
++    $before = New-Pair $mw $chosen
++    if ((Check-Gesture 'opt-in' 'OptIn') -ne 'unchanged') { throw 'Opt-in failed.' }
++    $after[$target].effective = 'Other.Editor'
++    Expect-Rejection { Check-Gesture 'opt-in' 'OptIn' } 'Select MarkWriter'
++}
++$nested = Resolve-EditorChoice @{ '' = $mw } @{ Hash = 'private-test-value' } $null
++if ($nested.Source -ne 'UserChoiceLatest' -or $nested.ProgId -ne $mw) { throw 'Latest choice was lost.' }
++Expect-Rejection { Resolve-EditorChoice $null $null @{ ProgId = $mw } } 'Incomplete'
++Expect-Rejection { Resolve-EditorChoice $null @{ Hash = 'private-test-value' } $null } 'Incomplete'
++Expect-Rejection { Resolve-EditorChoice @{ ProgId = $mw } @{} $saved } 'Inconsistent'
++$public = Get-EditorEvidence (New-Pair 'Other.Editor' $saved)['.md']
++if (($public | ConvertTo-Json) -match 'private-test-value|Other.Editor|Hash|UserChoice') {
++    throw 'Protected or unrelated association data escaped.'
++}
++Write-Output 'Synthetic fallback, peer, consent, opt-in and ambiguity checks passed.'
++
+ # Load only the point helper. Never run the interactive fixture or send input.
+ if ($IsWindows) {
+     Add-Type -AssemblyName WindowsBase

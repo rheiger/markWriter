@@ -1,0 +1,2 @@
+# Git needs the blank context line in this review diff to stay LF on Windows.
+356-windows-fallback.patch text eol=lf
