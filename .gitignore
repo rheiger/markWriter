@@ -145,6 +145,7 @@ Desktop.ini
 .playwright-mcp/
 frontend/dist-acceptance/
 native-acceptance-results/
+update-discovery-results/
 
 # Packaged third-party notices (public is otherwise ignored historically)
 !frontend/public/

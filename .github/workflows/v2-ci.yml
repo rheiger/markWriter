@@ -63,7 +63,7 @@ jobs:
       matrix:
         os: [macos-26, ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.os == 'ubuntu-26.04' && 45 || 30 }}
     defaults:
       run:
         shell: bash
@@ -139,6 +139,7 @@ jobs:
           cd src-tauri
           node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle --ci --config tauri.acceptance.conf.json
       - name: Install external Tauri WebDriver
+        id: tauri-webdriver
         if: runner.os != 'macOS'
         run: cargo install tauri-driver --version 2.1.0 --locked
       - name: Match Windows WebView2 driver
@@ -160,6 +161,65 @@ jobs:
         run: |
           & $env:MARKWRITER_GSUDO --integrity Medium pwsh -NoProfile -Command "node tools/native-acceptance.mjs"
           exit $LASTEXITCODE
+      - name: Build and install the isolated Ubuntu update-discovery test package
+        id: update-discovery-package
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.tauri-webdriver.outcome == 'success' }}
+        run: |
+          source tools/ubuntu-ci-apt.sh
+          ubuntu_apt_install -y --no-install-recommends openbox dbus-x11 xdotool
+          VITE_MARKWRITER_UPDATE_ACCEPTANCE=1 npm run build:acceptance --prefix frontend
+          (
+            cd src-tauri
+            node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --debug --bundles deb --ci \
+              --config tauri.acceptance.conf.json --features update-discovery-acceptance
+          )
+          shopt -s nullglob
+          packages=(src-tauri/target/debug/bundle/deb/*_amd64.deb)
+          test "${#packages[@]}" -eq 1
+          package="${packages[0]}"
+          sudo dpkg -i "$package"
+          dpkg-query -L "$(dpkg-deb -f "$package" Package)" | grep -Fx '/usr/bin/markwriter'
+          cmp src-tauri/target/debug/markwriter /usr/bin/markwriter
+          {
+            echo "MARKWRITER_BINARY=/usr/bin/markwriter"
+            echo "MARKWRITER_PACKAGE_SHA256=$(sha256sum "$package" | cut -d ' ' -f 1)"
+            echo "MARKWRITER_EXECUTABLE_SHA256=$(sha256sum /usr/bin/markwriter | cut -d ' ' -f 1)"
+            echo "MARKWRITER_SOURCE=$(git rev-parse HEAD)"
+          } >> "$GITHUB_ENV"
+      - name: Measure update discovery across 12 installed Ubuntu windows
+        if: ${{ !cancelled() && steps.update-discovery-package.outcome == 'success' }}
+        env:
+          GDK_BACKEND: x11
+          MARKWRITER_UPDATE_RESULTS: update-discovery-results
+        run: |
+          mkdir -p update-discovery-results
+          sudo --preserve-env=PATH,GDK_BACKEND,MARKWRITER_BINARY,MARKWRITER_PACKAGE_SHA256,MARKWRITER_EXECUTABLE_SHA256,MARKWRITER_SOURCE,MARKWRITER_UPDATE_RESULTS \
+            unshare --net bash -eu -c '
+              ip link set lo up
+              test "$(id -u "$SUDO_USER")" -ne 0
+              exec runuser -u "$SUDO_USER" -- env PATH="$PATH" GDK_BACKEND="$GDK_BACKEND" \
+                MARKWRITER_BINARY="$MARKWRITER_BINARY" MARKWRITER_PACKAGE_SHA256="$MARKWRITER_PACKAGE_SHA256" \
+                MARKWRITER_EXECUTABLE_SHA256="$MARKWRITER_EXECUTABLE_SHA256" MARKWRITER_SOURCE="$MARKWRITER_SOURCE" \
+                MARKWRITER_UPDATE_RESULTS="$MARKWRITER_UPDATE_RESULTS" "$@"
+            ' _ "$(command -v xvfb-run)" -a -s '-screen 0 1920x1080x24' dbus-run-session -- bash -eu -c '
+              openbox &
+              wm_pid=$!
+              trap "kill $wm_pid 2>/dev/null || true" EXIT
+              status=0
+              for windows in 12 1 2; do
+                MARKWRITER_TAURI_DRIVER="$2" MARKWRITER_WINDOW_COUNT="$windows" \
+                  MARKWRITER_UPDATE_RESULTS="$MARKWRITER_UPDATE_RESULTS/windows-$windows.json" \
+                  "$1" tools/update-discovery-installed-acceptance.mjs || status=1
+              done
+              exit "$status"
+            ' _ "$(command -v node)" "$HOME/.cargo/bin/tauri-driver"
+      - name: Retain installed update-discovery counts and traces
+        if: always() && runner.os == 'Linux' && hashFiles('update-discovery-results/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-update-discovery-ubuntu
+          path: update-discovery-results/
+          retention-days: 7
       - name: Retain native application acceptance evidence
         if: always() && runner.os != 'macOS' && hashFiles('native-acceptance-results/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
