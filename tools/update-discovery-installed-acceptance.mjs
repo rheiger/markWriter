@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -95,6 +95,9 @@ try {
     const path = join(dir, `synthetic-${index}.md`)
     await writeFile(path, `# Synthetic window ${index}\n\nIsolated update test.\n`)
     await action('open', path)
+    const canonical = await realpath(path)
+    await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.snapshot().document?.path === arguments[0]', canonical),
+      `synthetic document ${index} is active before checkpoint`)
   }
   await seedDocument(1)
   for (let count = 2; count <= windowCount; count++) {
@@ -119,6 +122,8 @@ try {
   const documents = []
   for (const handle of await handles()) {
     await switchTo(handle)
+    await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.snapshot().document?.content?.includes("Isolated update test.")'),
+      'restored editor has loaded its synthetic document')
     documents.push(await run('return window.__MARKWRITER_ACCEPTANCE__.snapshot().document?.content'))
   }
   assert.equal(new Set(documents).size, windowCount)
