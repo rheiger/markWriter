@@ -29,7 +29,7 @@ async function settled({ trace, wait }, offset, minimum, kind = 'available') {
 }
 
 export async function verifyClosingInitiator(context) {
-  const { handles, switchTo, run, wait, trace, advance, setControl, menu, expected } = context
+  const { handles, switchTo, run, wait, trace, advance, setControl, menu, click, expected } = context
   const windows = await handles()
   if (windows.length < 2) return []
   let main
@@ -53,7 +53,15 @@ export async function verifyClosingInitiator(context) {
   await menu('Window', 'Close Window')
   await wait(async () => !(await handles()).includes(main), 'initiator closed while page 1 was held')
   await switchTo(windows.find(handle => handle !== main))
+  await menu('Help', 'Check for Updates…')
+  await wait(() => run(dialog, 'Checking for updates'), 'surviving caller joined the held discovery')
+  if (expected === 'candidate') {
+    await wait(async () => (await trace()).slice(offset).some(row => row.event === 'join' && row.trigger === 'manual'),
+      'surviving manual caller joined the native scan')
+  }
   await setControl({ hold: false })
+  await wait(() => run(dialog, '3.14.15'), 'surviving caller received the update')
+  await click(button('Close'))
   const closeRows = await settled(context, offset, expected === 'candidate' ? 1 : windows.length - 1)
   if (expected === 'candidate') {
     assert.equal(count(closeRows, 'scan'), 1)

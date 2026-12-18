@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -38,6 +38,23 @@ async function setControl(change) {
   await writeFile(tmp, JSON.stringify(control)); await rename(tmp, join(testDir, 'control.json'))
 }
 await setControl({})
+async function seedWorkspace() {
+  const workspaces = []
+  for (let index = 1; index <= windowCount; index++) {
+    const title = `synthetic-${index}.md`
+    const file = join(dir, title)
+    const content = `# Synthetic window ${index}\n\nIsolated update test.\n`
+    await writeFile(file, content)
+    const id = randomUUID()
+    const document = { id, title, content, savedContent: content, path: await realpath(file),
+      isDirty: false, lastModified: new Date(0), revision: 0 }
+    workspaces.push({ version: 1, activeId: id, documents: [document], fileViews: [] })
+  }
+  const [main, ...secondary] = workspaces
+  const windows = secondary.map(workspace => ({ label: `editor-${randomUUID()}`, workspace }))
+  await writeFile(join(profile, 'workspace.json'), JSON.stringify({ ...main, windows }))
+}
+
 const driver = spawn(process.env.MARKWRITER_TAURI_DRIVER || join(homedir(), '.cargo/bin/tauri-driver'), ['--port', '4444', '--native-port', '4445'], {
   detached: true, stdio: 'ignore', env: { ...process.env, MARKWRITER_PROFILE_DIR: profile, MARKWRITER_UPDATE_TEST_DIR: testDir, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: xdgData, XDG_CACHE_HOME: xdgCache },
 })
@@ -83,39 +100,18 @@ async function start() {
   await request('POST', `/session/${session}/timeouts`, { script: 30000 })
   await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__?.editorWindows().then(ws => ws.some(w => w.label === "main" && w.ready))'), 'main window ready')
 }
+async function stopSession() {
+  await stopOwnedApplication(driver.pid, binary)
+  await request('DELETE', `/session/${session}`).catch(() => {})
+  session = undefined
+}
 async function action(name, ...args) {
   const result = await request('POST', `/session/${session}/execute/async`, { script: 'const done=arguments[arguments.length-1]; Promise.resolve(window.__MARKWRITER_ACCEPTANCE__[arguments[0]](...arguments[1])).then(()=>done({ok:true}),e=>done({error:String(e)}))', args: [name, args] })
   assert.equal(result.ok, true, JSON.stringify(result))
 }
 try {
+  await seedWorkspace()
   await wait(async () => (await request('GET', '/status')).ready, 'driver startup')
-  await start()
-  const initial = (await handles())[0]
-  async function seedDocument(index) {
-    const path = join(dir, `synthetic-${index}.md`)
-    await writeFile(path, `# Synthetic window ${index}\n\nIsolated update test.\n`)
-    await action('open', path)
-    const canonical = await realpath(path)
-    await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.snapshot().document?.path === arguments[0]', canonical),
-      `synthetic document ${index} is active before checkpoint`)
-  }
-  await seedDocument(1)
-  for (let count = 2; count <= windowCount; count++) {
-    const prior = await handles()
-    await switchTo(initial)
-    await menu('Window', 'New Window')
-    await wait(async () => (await handles()).length === count, `${count} native windows`)
-    const added = (await handles()).find(handle => !prior.includes(handle))
-    await switchTo(added)
-    await wait(() => run('return !!window.__MARKWRITER_ACCEPTANCE__'), `window ${count} bridge`)
-    await seedDocument(count)
-  }
-  await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.editorWindows().then(ws => ws.filter(w=>w.ready).length === arguments[0])', windowCount), 'windows ready')
-  await action('checkpointForRestart')
-  await stopOwnedApplication(driver.pid, binary)
-  await request('DELETE', `/session/${session}`).catch(() => {})
-  session = undefined
-  await writeFile(join(testDir, 'trace.jsonl'), '')
   await start()
   await wait(async () => (await handles()).length === windowCount, 'simultaneously restored windows')
   await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.editorWindows().then(ws => ws.filter(w=>w.ready).length === arguments[0])', windowCount), 'simultaneously restored windows ready')
@@ -144,9 +140,7 @@ try {
   const sanitized = rows => rows.map(({ event, window, trigger, scan, page, result }) => ({ event, window, trigger, ...(scan === undefined ? {} : { scan }), ...(page === undefined ? {} : { page }), ...(result === undefined ? {} : { result: result.kind }) }))
   const evidence = [{ scenario: 'simultaneous restored windows', expected, windows: windowCount, distinctDocuments: documents.length, scans: scans.length, pages: pages.length, sequences: scans.map(s => pages.filter(e => e.scan === s.scan).map(e => e.page)), trace: sanitized(events) }]
   await action('checkpointForRestart')
-  await stopOwnedApplication(driver.pid, binary)
-  await request('DELETE', `/session/${session}`).catch(() => {})
-  session = undefined
+  await stopSession()
   await writeFile(join(testDir, 'trace.jsonl'), '')
   await setControl({ hold: false, allowedWindows: ['main'] })
   await start()
@@ -246,8 +240,16 @@ try {
     evidence.push({ scenario: 'concurrent manual checks', scans: sharedScans,
       pages: sharedScans * 6, trace: sanitized(concurrent) })
   }
+  await action('checkpointForRestart')
+  await stopSession()
+  const choices = JSON.parse(await readFile(join(profile, 'preferences.json'), 'utf8')).updateChoices
+  assert.equal(choices?.['3.14.16'], undefined, 'the pending release must be eligible')
   const beforePendingOptOut = (await trace()).length
-  await advance(86_400_000, { mode: 'healthy', hold: true })
+  await setControl({ mode: 'later', hold: true, allowedWindows: [] })
+  await start()
+  await wait(() => run('return window.__MARKWRITER_ACCEPTANCE__.editorWindows().then(windows => windows.filter(window => window.ready).length === arguments[0])', windowCount),
+    'restored windows ready with fresh announcement state')
+  await setControl({ allowedWindows: null })
   await wait(async () => {
     const pending = (await trace()).slice(beforePendingOptOut)
     return pending.filter(row => row.event === 'request').length >= windowCount &&
@@ -263,13 +265,17 @@ try {
   await setControl({ hold: false })
   const disabledPending = await wait(async () => {
     const rows = (await trace()).slice(beforePendingOptOut)
-    return rows.filter(row => row.event === 'result').length >= expectedScans && rows
-  }, 'the already pending discovery settled')
+    const results = rows.filter(row => row.event === 'result')
+    if (results.length < expectedScans) return false
+    assert.ok(results.every(row => row.result.kind === 'available' && row.result.version === '3.14.16'))
+    return rows
+  }, 'the pending eligible release settled')
+  await delay(350)
   for (const handle of await handles()) {
     await switchTo(handle)
     await wait(() => run('return !document.querySelector(".update-notice")'), 'no late notice after opt-out')
   }
-  evidence.push({ scenario: 'pending discovery settles without a notice after opt-out', trace: sanitized(disabledPending) })
+  evidence.push({ scenario: 'pending eligible release settles without a notice after opt-out', trace: sanitized(disabledPending) })
   const countBeforeOptOut = (await trace()).filter(e => e.event === 'request').length
   await setControl({ mode: 'healthy', now: control.now + 86400000 })
   await run('localStorage.setItem("markwriter-update-test-now",String(arguments[0])); window.dispatchEvent(new Event("markwriter-update-test-clock"))', control.now)
@@ -285,9 +291,7 @@ try {
   evidence.push({ scenario: 'manual check while automatic checks are disabled', scans: 1, pages: 6,
     trace: sanitized(manualWhileOff) })
   await action('checkpointForRestart')
-  await stopOwnedApplication(driver.pid, binary)
-  await request('DELETE', `/session/${session}`).catch(() => {})
-  session = undefined
+  await stopSession()
   const beforeRestart = (await trace()).filter(e => e.event === 'request').length
   await start()
   await wait(async () => (await handles()).length === windowCount, 'opted-out windows restored')

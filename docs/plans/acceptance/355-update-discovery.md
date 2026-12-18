@@ -27,7 +27,7 @@ Run the same cases on baseline and candidate. Use the [46-release fixture](https
 | Action | Expected candidate scans / fetches | Observed baseline | Observed candidate |
 | --- | --- | --- | --- |
 | Restore 12 together while the first response is pending | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
-| Restore 12 staggered beyond the first completion in a new profile | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
+| Restore 12 staggered beyond the first completion after restarting the synthetic workspace | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
 | Close the first window and open a later one before the next deadline | 0 / 0 | Pending | Pending |
 | Advance the same session to the next 24-hour check | 1 / 6 | 12 / 72 on Debian | 1 / 6 on Debian |
 | Start two simultaneous manual checks in different windows while idle | 1 / 6 | Pending | Pending |
@@ -50,7 +50,7 @@ VITE_MARKWRITER_UPDATE_ACCEPTANCE=1 npm run build:acceptance --prefix frontend
   --features update-discovery-acceptance)
 ```
 
-On a disposable Ubuntu 26.04 x64 runner, install that DEB and compare the installed executable with the build before running the [desktop driver](../../../tools/update-discovery-installed-acceptance.mjs). The [hosted workflow](../../../.github/workflows/v2-ci.yml) uses an ordinary account, Xvfb and a separate D-Bus session in a loopback-only network namespace. The driver uses isolated synthetic profiles and counts native traversal starts and page attempts. The staggered scenario lets the native windows restore, then delays when their automatic requests enter discovery.
+On a disposable Ubuntu 26.04 x64 runner, install that DEB and compare the installed executable with the build before running the [desktop driver](../../../tools/update-discovery-installed-acceptance.mjs). The [hosted workflow](../../../.github/workflows/v2-ci.yml) uses an ordinary account, Xvfb and a separate D-Bus session in a loopback-only network namespace. The driver seeds an isolated profile with distinct synthetic Markdown files, restores them in separate native editor windows and counts native traversal starts and page attempts. The staggered scenario lets the native windows restore, then delays when their automatic requests enter discovery.
 
 For the baseline, use the instrumentation-only parent of the implementation commit and set `MARKWRITER_EXPECTED=baseline` for the same driver. A private DEB extraction and launch on Debian 13 provides supplementary desktop evidence. The pull request records the installed Ubuntu result and package provenance.
 
