@@ -165,6 +165,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   const preferences = useRef(new Compartment())
   const highlighting = useRef(new Compartment())
   const sourceGutter = useRef(new Compartment())
+  const sourceSelectionDrawing = useRef(new Compartment())
   const editorRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const previewScrollRef = useRef<HTMLDivElement>(null)
@@ -1272,7 +1273,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
           ...(config.wrapContinuation ? [wrapContinuation()] : []),
           EditorState.tabSize.of(config.tabWidth), ...(isDark ? [oneDark] : []),
         ]),
-        drawSelection(),
+        sourceSelectionDrawing.current.of(drawSelection()),
         CodeMirrorView.updateListener.of((update) => {
           if (isSwitchingModeRef.current) return
           if (update.selectionSet) {
@@ -1388,7 +1389,12 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   }, [isDark, config.wordWrap, config.wrapContinuation, config.tabWidth])
 
   useLayoutEffect(() => {
-    editorViewRef.current?.dispatch({ effects: sourceGutter.current.reconfigure(lineNumbers ? sourceLineNumbers() : []) })
+    // A horizontal gutter shift can leave the viewport unchanged. Refresh
+    // selection geometry in the same transaction, with its original layer order.
+    editorViewRef.current?.dispatch({ effects: [
+      sourceGutter.current.reconfigure(lineNumbers ? sourceLineNumbers() : []),
+      sourceSelectionDrawing.current.reconfigure(drawSelection()),
+    ] })
   }, [lineNumbers])
 
   useEffect(() => {

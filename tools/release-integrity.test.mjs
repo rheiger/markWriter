@@ -94,6 +94,8 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
   ['2.36.16', '2.35.10', true, true],
   ['2.37.1', '2.36.16', true, true],
   ['2.37.9', '2.36.16', true, true],
+  ['2.38.1', '2.37.1', true, true],
+  ['2.38.12', '2.37.1', true, true],
 ]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
@@ -117,7 +119,7 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
       }
       if (requiresUpdates) {
         manifest.acceptance.updateChecks = {
-          publicVersion: '2.36.16',
+          publicVersion: baseline,
           offline: {path: updateReceiptPath(manifest.platform, 'offline'), sha256},
           online: {path: updateReceiptPath(manifest.platform, 'online'), sha256: 'b'.repeat(64)},
         }
