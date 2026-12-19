@@ -251,7 +251,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
   if (includesMixedFenceRollback(version)) {
-   const currentBaseline = /^2\.3[67]\./.test(version) ? rollbackBaselineFor(version) : undefined
+   const currentBaseline = /^2\.3[678]\./.test(version) ? rollbackBaselineFor(version) : undefined
    const baseline = currentBaseline ? {
     version: currentBaseline.version,
     ...currentBaseline.packages['macos-arm64'],
@@ -358,7 +358,7 @@ if(args.includes('--collect')){
     html:{path:'editor-export/export.html',sha256:exportSha256},
    },
   }
-  if (/^2\.3[4-7]\./.test(version)) {
+  if (/^2\.3[4-8]\./.test(version)) {
    acceptance.hostedMacOS.coldOpen = await verifyReceipt('cold-open.json', {packageSha256, executableSha256: binaryInspection.sha256})
    const path = 'editor-export/sample-markdown-previews.json'
    const receipt = await readFile(join(root, 'package-acceptance-results', path))
@@ -414,7 +414,7 @@ if(args.includes('--collect')){
  if (version.startsWith('2.29.') || includesMixedFenceRollback(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.3[1-7]\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (/^2\.3[1-8]\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
  if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)

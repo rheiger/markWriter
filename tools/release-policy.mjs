@@ -41,23 +41,43 @@ const pi237RollbackBaseline = Object.freeze({
   },
 })
 
+const pi238RollbackBaseline = Object.freeze({
+  version: '2.37.1',
+  source: 'b802069d73c7878af433ce26941cc00ae308226f',
+  packages: {
+    'macos-arm64': {
+      packageSha256: '2d306781496e25ee5840f90ebbcd8a360ef474518d313829653d074eb455aa35',
+      executableSha256: '54f994054577e023737de6960908755087a97ba65cc711f90232a19bfa167af5',
+    },
+    'windows-x64': {
+      packageSha256: '977c2b029a228c0208f30457c0562420b78802a9bc4be0a71ce816f61e60d4bf',
+      executableSha256: '166b68412c846c9d8b096b273940b2abc4fb20d441b229467c3c0c998b21808c',
+    },
+    'ubuntu-26.04-x64': {
+      packageSha256: 'ef9e4bab0147ff488a02bf28583c4e2e5517940673d60a97ac89213be6878266',
+      executableSha256: '6f1122dc3af1aa15e931e3188a765067975ac2eb8be86b08b10a30e8163b36b7',
+    },
+  },
+})
+
 export function rollbackBaselineFor(version) {
   if (version.startsWith('2.36.')) return pi236RollbackBaseline
   if (version.startsWith('2.37.')) return pi237RollbackBaseline
+  if (version.startsWith('2.38.')) return pi238RollbackBaseline
   assert.fail('No verified rollback baseline for ' + version)
 }
 
 export function includesMixedFenceRollback(version) {
-  return /^2\.3[0-7]\./.test(version)
+  return /^2\.3[0-8]\./.test(version)
 }
 
 export function includesInstalledUpdateQualification(version) {
-  const match = /^2\.(36|37)\.(\d+)$/.exec(version)
-  return match !== null && (match[1] === '37' || Number(match[2]) >= 4)
+  const match = /^2\.(36|37|38)\.(\d+)$/.exec(version)
+  return match !== null && (match[1] !== '36' || Number(match[2]) >= 4)
 }
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[2-7]\./.test(version)
+  return /^2\.3[2-8]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {
