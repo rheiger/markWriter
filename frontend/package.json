@@ -1,7 +1,7 @@
 {
   "name": "markwriter-frontend",
   "private": true,
-  "version": "2.38.1",
+  "version": "2.39.1",
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173",
