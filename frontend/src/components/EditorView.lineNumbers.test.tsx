@@ -189,6 +189,9 @@ describe('editor line numbers', () => {
       for (const enabled of [false, true]) {
         rerender(<EditorView ref={ref} lineNumbers={enabled} />)
         await waitFor(() => expect(edge()).toBe(enabled ? '29px' : '4px'))
+        const continuationLayer = cm.scrollDOM.querySelector<HTMLElement>('.wrap-continuation-layer')!
+        const selectionLayer = cm.scrollDOM.querySelector<HTMLElement>('.cm-selectionLayer')!
+        expect(Number(continuationLayer.style.zIndex)).toBeGreaterThan(Number(selectionLayer.style.zIndex))
         expect(ref.current!.getEditorView()).toBe(cm)
         expect(cm.state.selection.eq(selection)).toBe(true)
         expect(cm.hasFocus).toBe(true)

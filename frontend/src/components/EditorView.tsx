@@ -67,14 +67,6 @@ type PendingSourceEdit = { markdown: string; baseline: RenderedBaseline }
 
 type EditingMode = 'markdown' | 'wysiwyg'
 export type EditorMode = EditingMode | 'source' | 'preview'
-
-// Moving the gutter can shift the text without changing the viewport. Refresh
-// CodeMirror's selection drawing configuration in the same transaction so its
-// layers remeasure without dispatching a selection change.
-function sourceLayout(lineNumbers: boolean) {
-  return [lineNumbers ? sourceLineNumbers() : [], drawSelection()]
-}
-
 interface EditorViewProps { onModeChange?: (mode: EditorMode) => void; lineNumbers?: boolean }
 interface DocumentEditorProps extends EditorViewProps { documentId?: string, active: boolean, reloadCount?: number }
 
@@ -172,7 +164,8 @@ function showPreviewFenceFallback(element: HTMLElement, message: string, chart: 
 const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeChange, documentId, active, reloadCount = 0, lineNumbers = true }, ref) => {
   const preferences = useRef(new Compartment())
   const highlighting = useRef(new Compartment())
-  const sourceLayoutCompartment = useRef(new Compartment())
+  const sourceGutter = useRef(new Compartment())
+  const sourceSelectionDrawing = useRef(new Compartment())
   const editorRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
   const previewScrollRef = useRef<HTMLDivElement>(null)
@@ -1264,7 +1257,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
         markdown({ base: markdownLanguage }),
         CodeMirrorView.domEventHandlers({ beforeinput: event => cancelAutomaticReplacement(event) }),
         embeddedSourceFolds(),
-        sourceLayoutCompartment.current.of(sourceLayout(lineNumbers)),
+        sourceGutter.current.of(lineNumbers ? sourceLineNumbers() : []),
         sourceSearchDecorations,
         highlighting.current.of(config.syntaxHighlighting ? [sourceCodeHighlighting, detectSourceCodeFences.of(config.detectUnlabeledCodeFences)] : []),
         CodeMirrorView.clipboardOutputFilter.of(() => {
@@ -1280,6 +1273,7 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
           ...(config.wrapContinuation ? [wrapContinuation()] : []),
           EditorState.tabSize.of(config.tabWidth), ...(isDark ? [oneDark] : []),
         ]),
+        sourceSelectionDrawing.current.of(drawSelection()),
         CodeMirrorView.updateListener.of((update) => {
           if (isSwitchingModeRef.current) return
           if (update.selectionSet) {
@@ -1395,7 +1389,12 @@ const DocumentEditor = forwardRef<EditorViewRef, DocumentEditorProps>(({ onModeC
   }, [isDark, config.wordWrap, config.wrapContinuation, config.tabWidth])
 
   useLayoutEffect(() => {
-    editorViewRef.current?.dispatch({ effects: sourceLayoutCompartment.current.reconfigure(sourceLayout(lineNumbers)) })
+    // A horizontal gutter shift can leave the viewport unchanged. Refresh
+    // selection geometry in the same transaction, with its original layer order.
+    editorViewRef.current?.dispatch({ effects: [
+      sourceGutter.current.reconfigure(lineNumbers ? sourceLineNumbers() : []),
+      sourceSelectionDrawing.current.reconfigure(drawSelection()),
+    ] })
   }, [lineNumbers])
 
   useEffect(() => {
