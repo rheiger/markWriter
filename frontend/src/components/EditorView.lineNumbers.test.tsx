@@ -1,5 +1,6 @@
 import { createRef } from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { RectangleMarker } from '@codemirror/view'
 import { foldedRanges } from '@codemirror/language'
 import type { Editor } from '@tiptap/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -160,6 +161,48 @@ describe('editor line numbers', () => {
     expect(ref.current!.getMarkdown()).toBe(edited)
     act(() => ref.current!.redo())
     expect(ref.current!.getMarkdown()).toBe('Source ' + edited)
+  })
+
+  it.each([
+    ['source', '\n'], ['source', '\r\n'], ['markdown', '\n'], ['markdown', '\r\n'],
+  ] as const)('repositions an active %s selection with %j when the gutter moves', async (mode, newline) => {
+    const source = '# Heading' + newline.repeat(2) + 'Wrapping text '.repeat(24) + (newline === '\n' ? newline : '')
+    const { ref, container, rerender } = await mount(source)
+    act(() => ref.current!.setMode(mode))
+    await waitFor(() => expect(ref.current!.getEditorView()).toBeTruthy())
+    const cm = ref.current!.getEditorView()!
+    // jsdom has no layout. Supply only the range bounds and let CodeMirror
+    // schedule the measurement and paint its real selection layer.
+    const measure = vi.spyOn(RectangleMarker, 'forRange').mockImplementation((view, name) =>
+      [new RectangleMarker(name, view.dom.querySelector('.cm-lineNumbers') ? 29 : 4, 0, 120, 18)])
+    try {
+      act(() => {
+        cm.focus()
+        cm.dispatch({ changes: { from: 2, insert: 'Edited ' } })
+        ref.current!.selectAll()
+      })
+      const edited = source.replace('Heading', 'Edited Heading')
+      const edge = () => container.querySelector<HTMLElement>('.cm-selectionBackground')?.style.left
+      await waitFor(() => expect(edge()).toBe('29px'))
+      const selection = cm.state.selection
+      const revision = useAppStore.getState().currentDocument?.revision
+      for (const enabled of [false, true]) {
+        rerender(<EditorView ref={ref} lineNumbers={enabled} />)
+        await waitFor(() => expect(edge()).toBe(enabled ? '29px' : '4px'))
+        expect(ref.current!.getEditorView()).toBe(cm)
+        expect(cm.state.selection.eq(selection)).toBe(true)
+        expect(cm.hasFocus).toBe(true)
+        expect(useAppStore.getState().currentDocument?.revision).toBe(revision)
+        expect(copyText(cm.contentDOM)).toBe(edited)
+        expect(ref.current!.getMarkdown()).toBe(edited)
+      }
+      act(() => ref.current!.undo())
+      expect(ref.current!.getMarkdown()).toBe(source)
+      act(() => ref.current!.redo())
+      expect(ref.current!.getMarkdown()).toBe(edited)
+    } finally {
+      measure.mockRestore()
+    }
   })
 
   it.each([9, 99])('reserves and releases gutter width after adding a line to %i lines', async boundary => {

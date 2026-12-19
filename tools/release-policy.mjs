@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Draft staging only. Tagging and stable publication require separate installed reviews.
-export const releasePolicy = Object.freeze({ version: '2.37.1', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.37.md' })
+export const releasePolicy = Object.freeze({ version: '2.38.1', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.38.md' })
 
 const pi236RollbackBaseline = Object.freeze({
   version: '2.35.10',
