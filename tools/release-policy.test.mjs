@@ -7,7 +7,7 @@ test('the current candidate can stage only its authorized release as a draft', (
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
   assert.equal(releasePolicy.version, version)
   const baseline = rollbackBaselineFor(version)
-  if (version.startsWith('2.37.') || version.startsWith('2.38.')) {
+  if (/^2\.3[7-9]\./.test(version)) {
     assert.equal(releasePolicy.publicationAuthorized, false)
     assert.throws(() => draftReleaseArgs(version, ['SHA256SUMS']), /separate reviewed release instruction/)
   } else {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.39.1
+
+- Add [offline editing exercises](docs/examples.md#everyday-editing) for wrapped selections, Find and Replace, and independent drafts in two tabs.
+- Map 30 tasks to Help topics, tests and coverage gaps. The downloadable samples are unchanged.
+
+[Release notes](docs/releases/2.39.1.md) · [Installation and rollback](docs/install-2.39.md)
+
 ## 2.36.16
 
 - Restore update checks as the release history grows. Report incomplete checks and provide a retry.

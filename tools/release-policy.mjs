@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Draft staging only. Tagging and stable publication require separate installed reviews.
-export const releasePolicy = Object.freeze({ version: '2.38.1', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.38.md' })
+export const releasePolicy = Object.freeze({ version: '2.39.1', publicationAuthorized: false, prerelease: false, makeLatest: true, installationGuide: 'docs/install-2.39.md' })
 
 const pi236RollbackBaseline = Object.freeze({
   version: '2.35.10',
@@ -60,24 +60,44 @@ const pi238RollbackBaseline = Object.freeze({
   },
 })
 
+const pi239RollbackBaseline = Object.freeze({
+  version: '2.38.1',
+  source: 'dd76c6856e67a9f8525f87822b014992335f2e76',
+  packages: {
+    'macos-arm64': {
+      packageSha256: 'ac4434537a3aed1833f39e0cc64edc03ad97c2dc01f98b6d53155ec2cc442596',
+      executableSha256: '6b289aed48072651dd16d32b06f1ad1dac9816b8494c4ae121035885cfe9e5f7',
+    },
+    'windows-x64': {
+      packageSha256: '6dece3f02569c6fc9bc082ee5ce7852b2f8392d4fb150b0ee4bd77695d762a84',
+      executableSha256: '3c953a9e16adc75c4b7b1fc19950de86e8d47a8dd81d997e5c5b032c1e8c6465',
+    },
+    'ubuntu-26.04-x64': {
+      packageSha256: 'd379729a6d6c2ec52aaa09479176cba27d67f69266306835456f1a2e5997f4d0',
+      executableSha256: '6d55151cdab84b058596ecc6848bedcd5dddd2e3fdf39b212d0151fa0c86af53',
+    },
+  },
+})
+
 export function rollbackBaselineFor(version) {
   if (version.startsWith('2.36.')) return pi236RollbackBaseline
   if (version.startsWith('2.37.')) return pi237RollbackBaseline
   if (version.startsWith('2.38.')) return pi238RollbackBaseline
+  if (version.startsWith('2.39.')) return pi239RollbackBaseline
   assert.fail('No verified rollback baseline for ' + version)
 }
 
 export function includesMixedFenceRollback(version) {
-  return /^2\.3[0-8]\./.test(version)
+  return /^2\.3[0-9]\./.test(version)
 }
 
 export function includesInstalledUpdateQualification(version) {
-  const match = /^2\.(36|37|38)\.(\d+)$/.exec(version)
+  const match = /^2\.(36|37|38|39)\.(\d+)$/.exec(version)
   return match !== null && (match[1] !== '36' || Number(match[2]) >= 4)
 }
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[2-8]\./.test(version)
+  return /^2\.3[2-9]\./.test(version)
 }
 
 export function draftReleaseArgs(version, names) {
