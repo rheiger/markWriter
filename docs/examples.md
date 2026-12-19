@@ -94,10 +94,11 @@ mock layout bounds. Inspect the actual pixels separately, as in the
    **Whole word** and **Regex**. Find `Draft`. Expect two matches, one
    in each Mermaid fence, even when folded.
 2. Enable **Regex** and enter `Dr[a]ft`. Wait for the same two matches.
-   Turn Regex off, restore `Draft` and use **Next** until you see
-   `Draft --> Review`. Enter `Plan` in **Replace with** and click
-   **Replace** once. Look for `Plan --> Review`, one remaining `Draft`
-   and a dirty tab. Close Find and use **Edit → Undo** in the editor.
+   Turn Regex off and restore `Draft`. Enter `Plan` in **Replace with**
+   before choosing a match. Use **Next** until **1 of 2** highlights
+   `Draft` in `Draft --> Review`. Click **Replace** once. Look for
+   `Plan --> Review`, one remaining `Draft` and a dirty tab. Close Find
+   and use **Edit → Undo** in the editor.
 3. In **WYSIWYG**, use **Edit → Find…** with the same literal options.
    `Outer` matches once in the list. `Draft` gives **No matches** because
    diagram interiors are excluded. With `Draft` still entered, choose
@@ -246,7 +247,7 @@ For installed results check the version and provider in the linked evidence.
 | Task | Help topic | Coverage | Example, check or smallest next step |
 | --- | --- | --- | --- |
 | Keep selected text aligned while wrapping | Appearance and settings | Existing | [Selection](#keep-a-selection-across-wraps) |
-| Find and replace in folded and rendered content | Find and navigate | Existing | [Search](#find-a-word-inside-a-diagram) |
+| Search folded and rendered text and replace in Source | Find and navigate | Existing | [Search](#find-a-word-inside-a-diagram) |
 | Edit, undo and save two independent tabs | Files and recovery | Existing | [Drafts](#keep-two-drafts-separate) |
 | Edit rendered text and preserve untouched Markdown | Getting started | Existing | [Source fidelity](#saving-and-recovering-documents) |
 | Compare saved and draft text | Files and recovery | Existing | Saved Markdown comparison with separated edits, endings and a missing file |
