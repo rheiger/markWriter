@@ -6,6 +6,8 @@ fresh profile for persistence checks. The [isolated desktop setup](development-s
 explains how to start MarkWriter with `MARKWRITER_PROFILE_DIR`. In the app,
 open **Help → User Guide** to find the Help topics below.
 
+[Try everyday editing](#everyday-editing) · [Find a task or gap](#task-inventory)
+
 ## Downloadable samples
 
 In MarkWriter, choose **Help → Download Sample Files…** and select where to save
@@ -48,6 +50,112 @@ candidate's installed download and public delivery need their own receipts.
 [Release checksums](https://github.com/rheiger/markWriter/releases/download/v2.35.10/SHA256SUMS) ·
 [Package acceptance manifest](https://github.com/rheiger/markWriter/releases/download/v2.35.10/release-manifest.json)
 
+## Everyday editing
+
+Keep this page offline alongside the extracted samples. Start each exercise
+with clean copies on a local disk. The filenames below are at the ZIP root.
+The [download table](#downloadable-samples) links their exact repository
+sources. Check the active tab name, opening line and pane before each edit.
+For a [list of tasks and gaps](#task-inventory), see the inventory below.
+
+### Keep a selection across wraps
+
+**Help topic — Appearance and settings** · `editor-gutters.md`
+
+1. Choose **View → Source**. In Settings enable **Wrap source lines** and
+   **Show soft-wrap continuation markers**, then **Apply**. Start with
+   **View → Line Numbers** checked. Narrow the window until line 3 wraps
+   several times. Look for a small arrow on each continuation instead of
+   another number.
+2. Click in the editor and Select All. Toggle **Line Numbers** off and on.
+   The highlight should start at the `#` of `# Editor gutter sample` and
+   follow the text as it moves. Check the background across the wrapped
+   rows and look for the arrows through the highlight. Copy and compare
+   with the original text, including the folded fences.
+3. Start partway through a continuation and extend the selection backwards
+   with Shift+Up into an earlier row. Copy before and after both toggles
+   and compare the two ends of the text. Repeat both selections in
+   **View → Split**, in the left Markdown pane. Preview is read-only.
+
+A gap beside selected letters, a hidden arrow or a changed selection fails
+even if the tab stays clean. Clear the selection and restore the window
+width, view and settings. [Gutter tests](../frontend/src/components/EditorView.lineNumbers.test.tsx)
+mock layout bounds. Inspect the actual pixels separately, as in the
+[historical macOS check](https://github.com/rheiger/markWriter/pull/361).
+
+### Find a word inside a diagram
+
+**Help topic — Find and navigate** · `editor-gutters.md`
+
+1. In Settings enable **Collapse diagram and embedded-image source by
+   default** and **Apply** before opening the copy. In **Source**, check
+   the heading `# Editor gutter sample` and collapse the Mermaid blocks
+   if needed. Choose **Edit → Replace…**. Enable **Match case** and clear
+   **Whole word** and **Regex**. Find `Draft`. Expect two matches, one
+   in each Mermaid fence, even when folded.
+2. Enable **Regex** and enter `Dr[a]ft`. Wait for the same two matches.
+   Turn Regex off, restore `Draft` and use **Next** until you see
+   `Draft --> Review`. Enter `Plan` in **Replace with** and click
+   **Replace** once. Look for `Plan --> Review`, one remaining `Draft`
+   and a dirty tab. Close Find and use **Edit → Undo** in the editor.
+3. In **WYSIWYG**, use **Edit → Find…** with the same literal options.
+   `Outer` matches once in the list. `Draft` gives **No matches** because
+   diagram interiors are excluded. With `Draft` still entered, choose
+   **Search source** to see both hits again.
+
+A second changed fence or a missing match after Undo is a failure.
+Close Find, restore the folding preference and discard any remaining
+changes. See the [search tests](../frontend/src/lib/editorSearch.test.ts),
+[regex tests](../frontend/src/lib/regexSearch.test.ts) and
+[editor integration tests](../frontend/src/components/EditorView.test.tsx).
+
+### Keep two drafts separate
+
+**Help topic — Files and recovery** · `editor-gutters.md` and `source-fidelity.md`
+
+1. Use **Source** with backup generations at zero in a fresh profile.
+   Keep the gutter copy as LF with its final newline. For the second copy
+   use CRLF without a final newline. Use the Node 24 steps below
+   to prepare and check the copies, or use a local editor and file comparison tool.
+2. Open both copies as tabs in one window. Insert `X` before `Editor` in
+   the first heading and `Y` before `Intro paragraph.` in the second tab.
+   Both tabs should have dots. In each, visit **Preview** and return to
+   **Source**. Look for `XEditor` in one and `YIntro` in the other.
+3. In the gutter tab choose **Edit → Undo**, then **Redo**. Only its `X`
+   and dot should disappear and return. Save that tab. The other dot
+   should remain. In the fidelity tab repeat Undo and Redo for `Y` and
+   Save. Both dots should now be gone.
+
+For an exact check, start `node` in the extracted folder. Paste this
+**before** opening the files. Use the two `.md` copies in `practice` and
+leave the Node prompt open. The expected bytes stay in memory.
+
+```js
+const fs = require('node:fs')
+fs.mkdirSync('practice')
+const gutter = 'practice/editor-gutters.md'
+const fidelity = 'practice/source-fidelity.md'
+const a = fs.readFileSync('editor-gutters.md', 'utf8')
+const b = fs.readFileSync('source-fidelity.md', 'utf8').replace(/\n$/, '').replaceAll('\n', '\r\n')
+fs.writeFileSync(gutter, a, { flag: 'wx' })
+fs.writeFileSync(fidelity, b, { flag: 'wx' })
+```
+
+After saving, paste these two lines. Expect `true` twice. A missing edit,
+an edit in the wrong file or even one changed newline fails.
+
+```js
+console.log(fs.readFileSync(gutter).equals(Buffer.from(a.replace('# Editor', '# XEditor'))))
+console.log(fs.readFileSync(fidelity).equals(Buffer.from('Y' + b)))
+```
+
+Exit Node with `.exit`. Close the copies and remove only the practice
+folder you created.
+See [tab menu tests](../frontend/src/components/DocumentTabs.test.tsx),
+[Save ownership tests](../frontend/src/store/useAppStore.test.ts) and
+the [ownership contract](document-ownership.md). Compare the files even
+if both tabs look clean.
+
 ## Saving and recovering documents
 
 | Example | Expected result | Help and checks |
@@ -55,7 +163,7 @@ candidate's installed download and public delivery need their own receipts.
 | [Explicit Save backups](../tools/backup-acceptance.mjs) | With two generations enabled, changing a synthetic file through A → B → C → D gives histories [A], [B, A] and [C, B]. Repeat Save of D leaves [C, B]. Copy and verify B at a fresh path. The original still contains D. | **Files and recovery** covers **Backup generations** and the [restore guide](install-2.27.3.md#restore-an-earlier-saved-version) explains how to verify a generation. The [installed backup acceptance](evidence/pi-2.27-backup-acceptance.md) describes the macOS, Windows and Ubuntu exercises. The [history reader test](../tools/backup-acceptance.test.mjs) checks manifest and bytes without running the editor. |
 | [Saved Markdown comparison](../tools/fixtures/source-fidelity/README.md#compare-raw-markdown) | The seeded separated draft changes lines 1 and 15. The line-endings draft changes only the first LF to CRLF and removes the final LF. The missing-file draft reports **The saved Markdown is unavailable for this draft.** | **Files and recovery** explains **View → Compare with Saved Markdown…**. The [fixture test](../frontend/src/lib/comparisonFixtures.test.ts) checks recovery and comparison inputs. The fixture guide has an [isolated desktop walkthrough](../tools/fixtures/source-fidelity/README.md#inspect-in-an-isolated-desktop-session). |
 | [Source fidelity](../tools/fixtures/source-fidelity/installed.input.md) | Mode changes preserve the input bytes. In WYSIWYG, inserting `Edited ` at the start of the first paragraph and saving yields the [expected file](../tools/fixtures/source-fidelity/installed.expected.md), including the untouched wrapping and hard breaks. | **Getting started**, **Markdown conventions** and the [editing guide](supported-markdown.md) describe canonical Markdown. The [editor test](../frontend/src/components/EditorView.sourceFidelity.test.tsx) covers LF and CRLF, with and without a final newline. The [SupportOS runbook](supportos-qualification.md#evidence-and-cleanup) documents the native Save check. |
-| [Workspace recovery and Discard](../tools/backup-acceptance.mjs) | A completed checkpoint restores a dirty tab on restart while disk still contains D and the comparison uses D as the saved baseline. Close with **Discard**. Another restart leaves the draft absent and [C, B] still readable. If the original changed or vanished, recovery opens a separate draft. | **Files and recovery** covers interrupted sessions and external changes. The [ownership contract](document-ownership.md) explains checkpoint timing and Discard. The [session tests](../frontend/src/lib/session.test.ts) cover recovery conflicts, and the [installed backup acceptance](evidence/pi-2.27-backup-acceptance.md) documents the same-owner and second-restart cases on Windows and Ubuntu. |
+| [Workspace recovery and Discard](../tools/backup-acceptance.mjs) | A completed checkpoint restores a dirty tab on restart while disk still contains D and the comparison uses D as the saved baseline. Close with **Discard**. Another restart leaves the draft absent and [C, B] still readable. If the original changed or vanished, recovery opens a separate draft. | **Files and recovery** covers interrupted sessions and external changes. The ownership contract above explains checkpoint timing and Discard. The [session tests](../frontend/src/lib/session.test.ts) cover recovery conflicts, and the [installed backup acceptance](evidence/pi-2.27-backup-acceptance.md) documents the same-owner and second-restart cases on Windows and Ubuntu. |
 
 ### Isolated desktop walkthrough
 
@@ -124,10 +232,62 @@ providers. The linked shell receipts apply to their recorded platforms and
 versions. Check the renderer and fallback observations there before treating
 an editor example as a shell example.
 
-## Coverage to extend
+## Task inventory
 
-The [examples inventory issue](https://github.com/rheiger/markWriter/issues/197)
-tracks broader coverage and organization. Further language coverage belongs
-to [#44](https://github.com/rheiger/markWriter/issues/44).
-When an indexed feature changes, update its expected result, Help or manual
-reference, and check alongside it. Prefer reusing an existing synthetic fixture.
+Count each outcome once across the [README features](../README.md#features)
+and [User Guide](../frontend/src/components/HelpContent.ts). Related views,
+shortcuts, dialects and platforms share a row. **Existing** means the index
+or a linked walkthrough gives an input, action and recognizable result.
+**Partial** demonstrates only part of the task. **Missing** lacks an indexed
+exercise even if a test exists. **Non-file** needs an app, service or OS
+procedure to establish the outcome. These grades describe documentation.
+For installed results check the version and provider in the linked evidence.
+
+| Task | Help topic | Coverage | Example, check or smallest next step |
+| --- | --- | --- | --- |
+| Keep selected text aligned while wrapping | Appearance and settings | Existing | [Selection](#keep-a-selection-across-wraps) |
+| Find and replace in folded and rendered content | Find and navigate | Existing | [Search](#find-a-word-inside-a-diagram) |
+| Edit, undo and save two independent tabs | Files and recovery | Existing | [Drafts](#keep-two-drafts-separate) |
+| Edit rendered text and preserve untouched Markdown | Getting started | Existing | [Source fidelity](#saving-and-recovering-documents) |
+| Compare saved and draft text | Files and recovery | Existing | Saved Markdown comparison with separated edits, endings and a missing file |
+| Restore a backup generation | Files and recovery | Existing | Explicit Save backups and isolated desktop walkthrough |
+| Recover a session and discard a draft | Files and recovery | Existing | Workspace recovery and Discard |
+| Reload or save a copy after an outside change | Files and recovery | Partial | Recovery covers conflicts. Adapt the [external change check](../tools/external-file-acceptance.mjs) into a warning and Save a Copy exercise. |
+| Move a tab to another window | Files and recovery | Missing | Repeat the two-draft exercise across windows and verify history after transfer. [Window tests](../frontend/src/lib/windowWorkspace.test.ts) |
+| Format text and toggle tasks | Markdown conventions | Partial | Fidelity covers lists and breaks. Add a checkbox round trip using the guide’s small document. |
+| Edit a table | Markdown conventions | Missing | Insert a table in a fidelity copy, edit one cell and check Undo against [table commands](../frontend/src/lib/tableCommands.test.ts). |
+| Map Split selections and scrolling | Markdown conventions | Partial | The export example covers a link label. Add a dashed block fallback and scroll check beside it. [Sync tests](../frontend/src/lib/previewSync.test.ts) |
+| Read rendered line numbers | Appearance and settings | Partial | The ZIP walkthrough covers WYSIWYG. Add standalone Preview beside it. [Preview tests](../frontend/src/components/EditorView.previewLineNumbers.test.tsx) |
+| Change theme and independent fonts | Appearance and settings | Missing | Compare one paragraph in both editors after changing only the source font and switching theme. [Settings tests](../frontend/src/components/SettingsDialog.test.tsx) |
+| Highlight explicit and unlabeled fences | Code and diagrams | Existing | [Rendering and export](#rendering-and-html-export), including mixed and over-budget cases |
+| Render Mermaid and DOT offline | Code and diagrams | Existing | Technical writing |
+| Render PlantUML components | Code and diagrams | Existing | Original and edited component examples |
+| Render PlantUML sequence and class diagrams | Code and diagrams | Partial | The editing guide gives snippets. Pair each with an expected label and fallback in the index. |
+| Render DBML relationships | Code and diagrams | Existing | DBML schema |
+| Preview SQL DDL and append DBML | Code and diagrams | Existing | SQL import manual and two dialects above. Help covers the output format. |
+| Render explicit math | Mathematics | Existing | Technical writing and literal dollar controls |
+| Export HTML with active links | Getting started | Existing | Mixed fences and export check |
+| Compare Finder Space and Preview pane | Code and diagrams | Existing | [Native shell previews](#native-shell-previews) and provider matrix |
+| Inspect Explorer, Sushi and Dolphin output | Linux file manager previews | Existing | Native shell previews, including the separate Explorer manual for Windows |
+| Search offline Help for a shortcut | Keyboard shortcuts | Non-file | Search for Undo in User Guide. [Help tests](../frontend/src/components/HelpDialog.test.tsx) |
+| Download the matching sample pack | Getting started | Non-file | [Download and checksum](#downloadable-samples) |
+| Choose a default app | Choose a default editor | Non-file | Check actual file delivery separately from registration. [Windows qualification](windows-default-editor-qualification.md) |
+| Check for an update | Appearance and settings | Non-file | Compare manual and automatic notices. [Update checks](../tools/update-check-acceptance.mjs) |
+| Transfer settings and keep local folders | Appearance and settings | Non-file | Review imported values before Apply. [Profile tests](../frontend/src/lib/settingsProfile.test.ts) |
+| Set up optional Linux providers | Linux file manager previews | Non-file | [Companion setup](linux-preview-setup.md) |
+
+The [baseline](https://github.com/rheiger/markWriter/issues/362#issuecomment-7872539818)
+at `dd76c68` had 13 existing, 6 partial, 5 missing and 6 non-file tasks.
+The three recipes bring those counts to **16 existing, 5 partial, 3 missing
+and 6 non-file** out of 30. The [catalog](../tools/samples/fixtures.json)
+supplies 30 samples and 19 controls for v2.38.1. Of these 49 entries,
+13 read repository sources and 36 use inline bytes. The generated README
+and the project LICENSE bring the ZIP to 51. The 13 probe-only rows and specialist
+fixtures such as the SQL import schemas stay outside the ZIP.
+
+When a feature changes, update the row, Help reference, expected result
+and linked check together. Reuse synthetic inputs. Keep downloadable
+filenames in the archive table aligned with the catalog and run
+`node --test tools/examples.test.mjs tools/build-samples.test.mjs`.
+Track wider gaps in [#197](https://github.com/rheiger/markWriter/issues/197)
+and further language coverage in [#44](https://github.com/rheiger/markWriter/issues/44).
