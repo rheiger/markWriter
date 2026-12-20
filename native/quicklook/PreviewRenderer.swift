@@ -32,6 +32,14 @@ enum PreviewRenderer {
         return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(content)</pre>")
     }
 
+    static func sourceText(_ data: Data, extension ext: String) -> String? {
+        guard ext.lowercased() == "spec" else { return String(data: data, encoding: .utf8) }
+        // Foundation drops a UTF-8 BOM, moving the 4 KiB boundary. Preserve all
+        // bytes and reject lossy decoding even on macOS before String(validating:as:).
+        let text = String(decoding: data, as: UTF8.self)
+        return text.utf8.elementsEqual(data) ? text : nil
+    }
+
     static func render(data: Data, extension ext: String, filename: String? = nil, lineNumbers: Bool = false) -> String {
         if data.count > limit {
             guard isMarkdown(ext) else { return page("<p>File exceeds the 1 MiB preview limit.</p>") }
@@ -62,7 +70,7 @@ enum PreviewRenderer {
            data.contains(where: { $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 }) {
             return page(suffix == "jsonb" ? "<p>Binary JSONB is not supported.</p>" : "<p>Only UTF-8 text is supported.</p>")
         }
-        guard let text = String(data: data, encoding: .utf8) else { return page("<p>Only UTF-8 text is supported.</p>") }
+        guard let text = sourceText(data, extension: suffix) else { return page("<p>Only UTF-8 text is supported.</p>") }
         if isMarkdown(ext) { return markdown(text, lineNumbers: lineNumbers) }
         switch filename {
         case "Dockerfile": return source(text, language: "dockerfile")
@@ -177,7 +185,13 @@ enum PreviewRenderer {
             let line = raw.trimmingCharacters(in: whitespace)
             if line.isEmpty { continue }
             if line.hasPrefix("#!") || line.hasSuffix("\\") { return false }
-            if line.hasPrefix("#") { continue }
+            if line.hasPrefix("#") {
+                // A macro in an RPM comment can consume subsequent lines.
+                if line.contains("%{") || line.contains("%(") || line.contains("%[") { return false }
+                continue
+            }
+            // Indented examples and YAML block strings can look like preambles.
+            guard raw.first != " ", raw.first != "\t" else { return false }
             if line == "%description" || line == "%build" { return required.isSubset(of: seen) }
             guard let colon = line.firstIndex(of: ":") else { return false }
             let key = line[..<colon].lowercased()
@@ -190,7 +204,8 @@ enum PreviewRenderer {
             } else {
                 // Allow ordinary metadata and simple references, not shell or nested macros.
                 guard ["summary", "license", "url", "source", "source0"].contains(key),
-                      value.range(of: #"\A(?:[^%{}$`<>\\]|%\{[A-Za-z_][A-Za-z_0-9]*\})+\z"#,
+                      !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      value.range(of: #"\A(?:[^|%{}$`<>\\]|%\{[A-Za-z_][A-Za-z_0-9]*\})+\z"#,
                                   options: .regularExpression) != nil else { return false }
             }
         }

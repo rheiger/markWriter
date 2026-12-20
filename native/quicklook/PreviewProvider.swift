@@ -10,7 +10,7 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
     func providePreview(for request: QLFilePreviewRequest) async throws -> QLPreviewReply {
         let url = request.fileURL
         guard let data = try FinderFileRoute.previewData(url) else { return QLPreviewReply(fileURL: url) }
-        if data.count <= 128 * 1024, let text = String(data: data, encoding: .utf8),
+        if data.count <= 128 * 1024, let text = PreviewRenderer.sourceText(data, extension: url.pathExtension),
            let language = PreviewRenderer.richSourceLanguage(url.pathExtension, text: text),
            let richText = await QuickLookWebRenderer.richSource(data, language: language) {
             Self.log.info("Completed rich source reply bytes=\(richText.count, privacy: .public)")

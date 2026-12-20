@@ -448,8 +448,11 @@ do {
     let page = PreviewRenderer.render(data: fixture, extension: "spec")
     check(page.contains("café") && page.contains("日本語") && page.contains("&lt;tag&gt; &amp;"), "RPM source escaped")
     func routing(_ source: String, rich: Bool, suffix: String = "spec") {
-        let language = PreviewRenderer.richSourceLanguage(suffix, text: source)
-        let html = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+        let data = Data(source.utf8)
+        let decoded = PreviewRenderer.sourceText(data, extension: suffix)
+        check(decoded?.utf8.elementsEqual(data) == true, "RPM provider retains exact source bytes")
+        let language = decoded.flatMap { PreviewRenderer.richSourceLanguage(suffix, text: $0) }
+        let html = PreviewRenderer.render(data: data, extension: suffix)
         let label = "RPM .\(suffix) with \(source.utf8.count) bytes, expected rich=\(rich)"
         check(language == (rich ? "finder-rpmspec" : nil), "RTF route: " + label)
         check(html.contains("data-language=\"finder-rpmspec\"") == rich, "HTML route: " + label)
@@ -459,7 +462,7 @@ do {
     for suffix in ["txt", "rpmspec", "sed"] { routing(text, rich: false, suffix: suffix) }
     let fields = "Name: demo\nVersion: 1\nRelease: 3\n"
     let minimal = fields + "%description"
-    routing(" # Name: ignored\r\nversion: 1.0\r\nNAME: demo\r\nRelease: 1%{?dist}\r\n\t%build \t", rich: true)
+    routing(" # Name: ignored\r\nversion: 1.0\r\nNAME: demo\r\nRelease: 1%{?dist}\r\n%build \t", rich: true)
     for ambiguous in [
         String(decoding: sample, as: UTF8.self), fields, "%description\n" + fields,
         "Name: \t\nVersion: 1\nRelease: 3\n%description", "Name: demo\nVersion: 1\nRelease: # missing\n%build",
@@ -468,13 +471,32 @@ do {
         "Example package:\n" + minimal, "#!/bin/sh\n" + minimal, "cat <<EOF\n" + minimal + "\nEOF",
         "Summary: command \\\n" + minimal, "Summary: %{unfinished\n" + minimal + "\n}", "%prep\n" + minimal,
         "%(echo\n" + minimal + "\n)", "%global foo 1\n" + minimal, "%build\n" + minimal,
+        fields + "\t%build", "    " + minimal, "# %{expand:\n" + minimal + "\n}",
+        "# %(echo\n" + minimal + "\n)", "Summary: |\n" + minimal, "Summary: \u{a0}\n" + minimal,
     ] { routing(ambiguous, rich: false) }
+    for indent in ["  ", "    ", "\t"] {
+        let block = indent + minimal.replacingOccurrences(of: "\n", with: "\n" + indent) + "\n"
+        for intro in ["", "# installation guide\n", "Summary: |\n", "Summary: >-\n", "License: |2+\n"] {
+            routing(intro + block, rich: false)
+        }
+    }
 
     // At the byte boundary only EOF or a complete line separator seals a section.
     let prefix = "#é" + String(repeating: "x", count: 4096 - minimal.utf8.count - 4) + "\n"
     let edge = prefix + minimal
     check(edge.utf8.count == 4096, "RPM boundary fixture length")
     routing(edge, rich: true)
+    // The UTF-8 BOM must count against the prefix even for the early RTF route.
+    let lastComplete = "#" + String(repeating: "x", count: 4096 - minimal.utf8.count - 3) + "\n" + minimal + "\nEOF"
+    routing(lastComplete, rich: true)
+    for body in [minimal, lastComplete] {
+        let bytes = Data([0xef, 0xbb, 0xbf]) + Data(body.utf8)
+        let decoded = PreviewRenderer.sourceText(bytes, extension: "SPEC")
+        check(decoded?.utf8.elementsEqual(bytes) == true, "strict decoding preserves the BOM")
+        check(decoded.flatMap { PreviewRenderer.richSourceLanguage("SPEC", text: $0) } == nil, "BOM cannot bypass RTF gate")
+        let html = PreviewRenderer.render(data: bytes, extension: "SPEC")
+        check(!html.contains("data-language=") && html.contains("<pre>\u{feff}" + body + "</pre>"), "BOM stays in literal HTML")
+    }
     routing(edge + "Suffix", rich: false)
     routing(edge + "🧪", rich: false)
     routing(edge + "\n", rich: false)
@@ -489,8 +511,13 @@ do {
         check(PreviewRenderer.richSourceLanguage("spec", text: binary) == nil, "binary .spec cannot take early RTF")
         check(PreviewRenderer.render(data: Data(binary.utf8), extension: "spec").contains("Binary data"), "binary .spec notice")
     }
-    let invalid = PreviewRenderer.render(data: fixture + Data([0xff]), extension: "spec")
-    check(invalid.contains("Only UTF-8") && !invalid.contains("<pre"), "invalid UTF-8 after a convincing spec")
+    for tail in [Data([0xff]), Data([0xe2, 0x82]), Data([0xc0, 0xaf]), Data([0xed, 0xa0, 0x80])] {
+        let invalid = fixture + tail
+        check(PreviewRenderer.sourceText(invalid, extension: "spec") == nil, "invalid UTF-8 cannot take early RTF")
+        let html = PreviewRenderer.render(data: invalid, extension: "spec")
+        check(html.contains("Only UTF-8") && !html.contains("<pre"), "invalid UTF-8 after a convincing spec")
+    }
+    routing(text + "\u{fffd}", rich: true) // A real replacement character is valid UTF-8.
     let exact = text + String(repeating: "x", count: 128 * 1024 - fixture.count)
     routing(exact, rich: true)
     routing(exact + "x", rich: false)
