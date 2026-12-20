@@ -441,12 +441,12 @@ For installed results check the version and provider in the linked evidence.
 | Restore a backup generation | Files and recovery | Existing | Explicit Save backups and isolated desktop walkthrough |
 | Recover a session and discard a draft | Files and recovery | Existing | Workspace recovery and Discard |
 | Reload or save a copy after an outside change | Files and recovery | Partial | Recovery covers conflicts. Adapt the [external change check](../tools/external-file-acceptance.mjs) into a warning and Save a Copy exercise. |
-| Move a tab to another window | Files and recovery | Missing | [Move a draft without losing Undo](#move-a-draft-without-losing-undo) is pending an isolated desktop walkthrough. |
+| Move a tab to another window | Files and recovery | Existing | [Move a draft without losing Undo](#move-a-draft-without-losing-undo) |
 | Format text and toggle tasks | Markdown conventions | Partial | Fidelity covers lists and breaks. Add a checkbox round trip using the guide’s small document. |
 | Edit a table | Markdown conventions | Existing | [Undo one table cell edit](#undo-one-table-cell-edit) |
 | Map Split selections and scrolling | Markdown conventions | Partial | The export example covers a link label. Add a dashed block fallback and scroll check beside it. [Sync tests](../frontend/src/lib/previewSync.test.ts) |
 | Read rendered line numbers | Appearance and settings | Partial | The ZIP walkthrough covers WYSIWYG. Add standalone Preview beside it. [Preview tests](../frontend/src/components/EditorView.previewLineNumbers.test.tsx) |
-| Change theme and independent fonts | Appearance and settings | Missing | [Change theme and fonts independently](#change-theme-and-fonts-independently) is pending an isolated desktop walkthrough. |
+| Change theme and independent fonts | Appearance and settings | Existing | [Change theme and fonts independently](#change-theme-and-fonts-independently) |
 | Highlight explicit and unlabeled fences | Code and diagrams | Existing | [Rendering and export](#rendering-and-html-export), including mixed and over-budget cases |
 | Render Mermaid and DOT offline | Code and diagrams | Existing | Technical writing |
 | Render PlantUML components | Code and diagrams | Existing | Original and edited component examples |
@@ -464,10 +464,10 @@ For installed results check the version and provider in the linked evidence.
 | Transfer settings and keep local folders | Appearance and settings | Non-file | Review imported values before Apply. [Profile tests](../frontend/src/lib/settingsProfile.test.ts) |
 | Set up optional Linux providers | Linux file manager previews | Non-file | [Companion setup](linux-preview-setup.md) |
 
-The [v2.39.1 guide](https://github.com/rheiger/markWriter/blob/v2.39.1/docs/examples.md#task-inventory)
-had 16 existing, 5 partial, 3 missing and 6 non-file tasks.
-The table exercise brings the totals to **17 existing, 5 partial, 2 missing
-and 6 non-file** out of 30. The [catalog](../tools/samples/fixtures.json)
+The [v2.40.2 guide](https://github.com/rheiger/markWriter/blob/v2.40.2/docs/examples.md#task-inventory)
+had 17 existing, 5 partial, 2 missing and 6 non-file tasks.
+The window and appearance exercises bring the totals to **19 existing,
+5 partial, 0 missing and 6 non-file** out of 30. The [catalog](../tools/samples/fixtures.json)
 supplies 30 samples and 19 controls, unchanged since v2.39.1. Of these 49 entries,
 13 read repository sources and 36 use inline bytes. The generated README
 and the project LICENSE bring the ZIP to 51. The 13 probe-only rows and specialist

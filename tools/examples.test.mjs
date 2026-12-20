@@ -33,8 +33,8 @@ test('inventory covers every Help topic and recipes point to downloadable sample
     const grade = row.split('|')[3].trim()
     counts[grade] = (counts[grade] ?? 0) + 1
   }
-  assert.deepEqual(counts, { Existing: 17, Partial: 5, Missing: 2, 'Non-file': 6 })
-  assert.match(inventory, /17 existing, 5 partial, 2 missing\s+and 6 non-file/)
+  assert.deepEqual(counts, { Existing: 19, Partial: 5, 'Non-file': 6 })
+  assert.match(inventory, /19 existing,\s+5 partial, 0 missing and 6 non-file/)
   const titles = new Set(helpTopics.map(topic => topic.title))
   assert.deepEqual(new Set(rows.map(row => row.split('|')[2].trim())), titles)
 
@@ -50,7 +50,7 @@ test('inventory covers every Help topic and recipes point to downloadable sample
 
   const section = guide.split('## Everyday editing\n')[1].split('\n## ')[0]
   const recipes = section.split('\n### ').slice(1)
-  assert.ok(recipes.length >= 4)
+  assert.ok(recipes.length >= 6)
   for (const recipe of recipes) {
     const [, topic, inputs] = recipe.match(/^\*\*Help topic — (.+?)\*\* · (.+)$/m)
     assert.ok(titles.has(topic), `Unknown Help topic: ${topic}`)
