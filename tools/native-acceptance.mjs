@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { codeFixtureCases } from './code-fixtures.mjs'
 import { verifyNativeWorkerResponse } from './worker-response-acceptance.mjs'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import { resolve, join } from 'node:path'
@@ -244,6 +244,19 @@ try {
     ), 'initial workspace ready for document operations')
   }
   await waitForWorkspace()
+  // One-time hosted rehearsal only. Never merge this network dependency.
+  const extraction = join(fixtureDir, 'published-241')
+  await mkdir(extraction)
+  const zip = join(fixtureDir, 'MarkWriter-2.40.2-samples.zip')
+  execFileSync('curl', ['--proto', '=https', '-fsSL', '--retry', '3', '-o', zip,
+    'https://github.com/rheiger/markWriter/releases/download/v2.40.2/MarkWriter-2.40.2-samples.zip'])
+  const archiveDigest = createHash('sha256').update(await readFile(zip)).digest('hex')
+  assert.equal(archiveDigest, 'a806cef8ec9879287d06f8d04a071921100874fe84405985ec2db6a40020bf80')
+  if (process.platform === 'win32') execFileSync('tar', ['-xf', zip, '-C', extraction])
+  else execFileSync('unzip', ['-q', zip, '-d', extraction])
+  assert.equal((await readdir(extraction)).length, 51)
+  console.log('Verified fresh published archive', archiveDigest)
+  process.env.MARKWRITER_APPEARANCE_SAMPLE = join(extraction, 'source-fidelity.md')
   const appearance = await verifyAppearanceExercise({
     dir: fixtureDir, profileDir, run, click, menu, action, snapshot, wait: waitFor, restartCleanApplication, waitForWorkspace,
   })
