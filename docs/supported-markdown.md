@@ -64,7 +64,16 @@ Each pass tries up to eight eligible unlabeled fences in document order, with 2 
 
 ### Explicit Java, Perl, AWK and CMake fences
 
-Use `java`, `perl` (or `pl`), `awk` or `cmake` as the fence label to highlight these languages in both editors, Preview and offline HTML export. Labels are case-insensitive. The standard limit is 4,096 UTF-16 code units per fence and 2,048 per line, with a shared 16,384-unit budget for ordinary fences. `sed` and fences that exceed these limits remain readable as plain text.
+Use `java`, `perl` (or `pl`), `awk` or `cmake` as the fence label to highlight these languages in both editors, Preview and offline HTML export. Labels are case-insensitive. The standard limit is 4,096 UTF-16 code units per fence and 2,048 per line, with a shared 16,384-unit budget for ordinary fences. Fences that exceed these limits remain readable as plain text.
+
+### Explicit sed and RPM spec fences
+
+Use `sed` or `rpmspec` in Markdown. Labels are case-insensitive. Neither language participates in automatic detection. Both editors, Preview and offline HTML export share the standard limits above, with at most 4,096 styled spans per fence and 64 code blocks considered per pass.
+
+- **sed** colors whole-line `#` comments and one complete substitution per line, such as `2,$ s/example/replacement/g`. Use zero, one or two comma-separated addresses (line numbers, `$` or `/pattern/`). The substitution delimiters are `/`, `#`, `|`, `:`, `@` and `%`. Escape a delimiter with a backslash. Flags may contain digits or `g p I i M m` without spaces. An unescaped `[` in a pattern or address leaves that line plain, including bracket expressions. Incomplete substitutions and other commands stay plain.
+- **RPM spec** colors the preamble fields `Name:`, `Version:` and `Release:` and the standalone headings `%description` and `%build` at the start of a line. In the preamble and description it also colors whole-line `#` comments and simple references like `%{name}`. Escaped percent pairs, incomplete references, URL lines and build scripts stay literal. Other percent directives starting with a letter suspend highlighting until a supported heading, except that `%global` and `%define` lines are skipped. The label `spec` stays plain.
+
+These colors are reading aids. MarkWriter does not validate or execute commands, expand macros or fetch URLs from code. [Finder Markdown previews](shell-preview-matrix.md) use the same lexical rules within their own rendering limits.
 
 ### Large explicit SQL fences
 

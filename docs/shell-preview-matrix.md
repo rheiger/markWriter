@@ -20,6 +20,12 @@ are the canonical grammar and relevant filename-style aliases for Markdown
 fences. They apply independently of Finder routing.
 [Explicit label resolution](../frontend/src/lib/codeHighlight.ts)
 
+Quick Look Markdown previews can color [explicit `sed` and `rpmspec` fences](supported-markdown.md#explicit-sed-and-rpm-spec-fences).
+The `spec` label stays plain. Each fence can use up to 131,072 UTF-16 units,
+16,384 per line and 24,576 spans, subject to shared limits of 262,144 ordinary
+code units and 65,536 spans and the renderer deadline. These labels add no
+standalone file routing. The two-line `example.spec` sample remains literal.
+
 ## Priority cases
 
 | Archive filename | Grammar and explicit fence labels | Safe Finder mapping and OS registration | v2.35.10 Finder Space | v2.35.10 Finder Preview pane |
@@ -39,7 +45,7 @@ fences. They apply independently of Finder routing.
 | `flake.lock` | JSON (`json`) | Exact `flake.lock` plus recognized JSON shape under `com.markwriter.lock-file` | MW Flake fields visible | MW Flake fields visible |
 | `uv.lock` | TOML (`toml`) | Exact `uv.lock` plus recognized uv TOML markers under `com.markwriter.lock-file` | MW uv fields visible | MW uv fields visible |
 | `example.lock` | Literal text | Generic `.lock` is eligible under `com.markwriter.lock-file` and takes unsupported-type fallback | MW literal content | MW literal content |
-| `example.spec` | Literal RPM spec text | `.spec` under `com.markwriter.rpm-spec`; bounded UTF-8 fallback | MW Name and Version fields visible | MW Name and Version fields visible |
+| `example.spec` | RPM spec fences (`rpmspec`), literal standalone text | `.spec` under `com.markwriter.rpm-spec`; bounded UTF-8 fallback | MW Name and Version fields visible | MW Name and Version fields visible |
 | `source-fidelity.md`, `technical-writing.md`, `editor-gutters.md`, `example.markdown` | Markdown; explicit code and renderer labels inside the documents | `.md` and `.markdown` under `net.daringfireball.markdown` | MW checked visible prose or heading | MW checked visible prose or heading |
 | `example.mdown`, `example.mkd` | Markdown | Both suffixes declared under `com.markwriter.markdown-alias`, which conforms to the Markdown UTI | MW Markdown heading | MW Markdown heading |
 | `mixed-fences.md` | Markdown. The editor and HTML export can detect unlabeled code within [documented limits](supported-markdown.md#highlighting-unlabeled-code-fences). | `.md` under `net.daringfireball.markdown`. Finder colors recognized explicit labels and leaves unlabeled code plain. | MW heading and prose reviewed; fence-level check open | MW heading and prose reviewed; fence-level check open |
