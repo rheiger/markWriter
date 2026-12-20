@@ -13,3 +13,4 @@ tools/samples/fixtures.json text eol=lf
 
 # The mixed-fence test explicitly derives both LF and CRLF from this fixture.
 tools/fixtures/mixed-fences/adversarial.md text eol=lf
+native/quicklook/tests/fixtures/source/colors.spec text eol=lf

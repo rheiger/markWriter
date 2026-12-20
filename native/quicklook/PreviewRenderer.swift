@@ -32,6 +32,14 @@ enum PreviewRenderer {
         return page("<p class=\"notice\">\(escape(notice))</p><pre\(attribute)>\(content)</pre>")
     }
 
+    static func sourceText(_ data: Data, extension ext: String) -> String? {
+        guard ext.lowercased() == "spec" else { return String(data: data, encoding: .utf8) }
+        // Foundation drops a UTF-8 BOM, moving the 4 KiB boundary. Preserve all
+        // bytes and reject lossy decoding even on macOS before String(validating:as:).
+        let text = String(decoding: data, as: UTF8.self)
+        return text.utf8.elementsEqual(data) ? text : nil
+    }
+
     static func render(data: Data, extension ext: String, filename: String? = nil, lineNumbers: Bool = false) -> String {
         if data.count > limit {
             guard isMarkdown(ext) else { return page("<p>File exceeds the 1 MiB preview limit.</p>") }
@@ -54,15 +62,15 @@ enum PreviewRenderer {
             return literal(xml, notice: "Decoded binary property list", language: "xml")
         }
         let objectiveSource = suffix == "m" || suffix == "mm"
-        if objectiveSource && data.contains(where: isBinaryControl) {
+        if (objectiveSource || suffix == "spec") && data.contains(where: isBinaryControl) {
             return page("<p>Binary data cannot be previewed as source. Only UTF-8 text is supported.</p>")
         }
         let exactTextName = filename.map { ["Dockerfile", ".gitignore", ".dockerignore"].contains($0) } ?? false
-        if exactTextName || ["jsonb", "lock", "spec", "plist", "ps1", "bat"].contains(suffix),
+        if exactTextName || ["jsonb", "lock", "plist", "ps1", "bat"].contains(suffix),
            data.contains(where: { $0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 }) {
             return page(suffix == "jsonb" ? "<p>Binary JSONB is not supported.</p>" : "<p>Only UTF-8 text is supported.</p>")
         }
-        guard let text = String(data: data, encoding: .utf8) else { return page("<p>Only UTF-8 text is supported.</p>") }
+        guard let text = sourceText(data, extension: suffix) else { return page("<p>Only UTF-8 text is supported.</p>") }
         if isMarkdown(ext) { return markdown(text, lineNumbers: lineNumbers) }
         switch filename {
         case "Dockerfile": return source(text, language: "dockerfile")
@@ -79,6 +87,8 @@ enum PreviewRenderer {
             let reason = data.count > 128 * 1024 ? "Source exceeds the 128 KiB highlighting limit." :
                 "No clear Objective-C or Objective-C++ declaration near the start of the file."
             return literal(text, notice: reason + " Showing literal text.")
+        case "spec" where data.count > 128 * 1024:
+            return literal(text, notice: "Source exceeds the 128 KiB highlighting limit. Showing literal text.")
         case "json":
             guard let result = JSONFormatter.format(text) else { return literal(text, notice: "Invalid JSON or formatting limit exceeded; showing Literal text.") }
             return page("<pre data-language=\"json\">\(sourceContent(result))</pre>")
@@ -136,6 +146,11 @@ enum PreviewRenderer {
     static func richSourceLanguage(_ ext: String, text: String) -> String? {
         switch ext.lowercased() {
         case "c": return "c"
+        case "spec":
+            // The provider tries RTF before render(). Qualify both paths here.
+            guard text.utf8.count <= 128 * 1024, !text.utf8.contains(where: isBinaryControl),
+                  hasRPMPreamble(text) else { return nil }
+            return "finder-rpmspec"
         case "m", "mm":
             // This path is also called before render() for selectable RTF.
             guard text.utf8.count <= 128 * 1024, !text.utf8.contains(where: isBinaryControl) else { return nil }
@@ -151,6 +166,50 @@ enum PreviewRenderer {
 
     private static func isBinaryControl(_ byte: UInt8) -> Bool {
         (byte < 32 && byte != 9 && byte != 10 && byte != 13) || byte == 127
+    }
+
+    // A narrow, literal subset. Never search past an unknown line, script,
+    // directive or continuation for headers that might belong to its body.
+    private static func hasRPMPreamble(_ text: String) -> Bool {
+        var prefix = text.utf8.prefix(4096)
+        if prefix.endIndex != text.utf8.endIndex {
+            // Even an exact section name at the cut may be part of a longer line.
+            if prefix.last == 13 { prefix = prefix.dropLast() } // May split CRLF.
+            guard let end = prefix.lastIndex(where: { $0 == 10 || $0 == 13 }) else { return false }
+            prefix = prefix[..<end]
+        }
+        let whitespace = CharacterSet(charactersIn: " \t")
+        let required: Set<String> = ["name", "version", "release"]
+        var seen = Set<String>()
+        for raw in normalizedLines(String(decoding: prefix, as: UTF8.self)) {
+            let line = raw.trimmingCharacters(in: whitespace)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#!") || line.hasSuffix("\\") { return false }
+            if line.hasPrefix("#") {
+                // A macro in an RPM comment can consume subsequent lines.
+                if line.contains("%{") || line.contains("%(") || line.contains("%[") { return false }
+                continue
+            }
+            // Indented examples and YAML block strings can look like preambles.
+            guard raw.first != " ", raw.first != "\t" else { return false }
+            if line == "%description" || line == "%build" { return required.isSubset(of: seen) }
+            guard let colon = line.firstIndex(of: ":") else { return false }
+            let key = line[..<colon].lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: whitespace)
+            guard seen.insert(key).inserted else { return false }
+            if required.contains(key) {
+                let dist = "%{?dist}"
+                let plain = key == "release" && value.hasSuffix(dist) ? String(value.dropLast(dist.count)) : value
+                guard plain.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_+.~^-]*\z"#, options: .regularExpression) != nil else { return false }
+            } else {
+                // Allow ordinary metadata and simple references, not shell or nested macros.
+                guard ["summary", "license", "url", "source", "source0"].contains(key),
+                      !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      value.range(of: #"\A(?:[^|%{}$`<>\\]|%\{[A-Za-z_][A-Za-z_0-9]*\})+\z"#,
+                                  options: .regularExpression) != nil else { return false }
+            }
+        }
+        return false
     }
 
     // .m may also be MATLAB and .mm may be a mind map. Look for a source

@@ -71,6 +71,52 @@ struct LongSourcePDF {
     }
 
     @MainActor
+    private static func checkRPMSpec(_ script: URL) async throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: "native/quicklook/tests/fixtures/source/colors.spec"))
+        let source = String(decoding: data, as: UTF8.self)
+        guard let language = PreviewRenderer.richSourceLanguage("spec", text: source),
+              let rtf = await QuickLookWebRenderer.richSource(data, language: language, scriptURL: script) else {
+            require(false, "RPM fixture did not produce the early RTF reply")
+            return
+        }
+        let styled = try NSAttributedString(data: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                            documentAttributes: nil)
+        require(Data(styled.string.utf8) == data, "RPM RTF lost Unicode, line endings or escapes")
+        let text = styled.string as NSString
+        let plain = styled.attribute(.foregroundColor, at: text.range(of: "color-demo").location, effectiveRange: nil) as? NSColor
+        var colors = Set<NSColor>()
+        for token in ["# RPM preview · café", "Name", "%description", "%{name}"] {
+            let hit = text.range(of: token)
+            var painted = NSRange()
+            let color = styled.attribute(.foregroundColor, at: hit.location, effectiveRange: &painted) as? NSColor
+            require(painted == hit && color != plain, "RPM RTF lost the exact colored range for \(token)")
+            if let color { colors.insert(color) }
+        }
+        require(colors.count == 4, "RPM RTF must distinguish comment, field, section and macro")
+        let scriptMacro = text.range(of: "%{name}", options: .backwards)
+        let scriptColor = styled.attribute(.foregroundColor, at: scriptMacro.location, effectiveRange: nil) as? NSColor
+        require(scriptColor == plain, "RPM script body must stay literal")
+
+        let native = PreviewRenderer.render(data: data, extension: "spec")
+        try await checkSelection(native, source: source)
+        guard let html = await QuickLookWebRenderer.enrich(native, scriptURL: script) else { throw CocoaError(.coderInvalidValue) }
+        try await checkSelection(html, source: source, highlighted: true)
+        for (scope, token) in [("comment", "# RPM preview · café"), ("attr", "Name"),
+                               ("keyword", "%description"), ("variable", "%{name}")] {
+            require(html.contains("<span class=\"hljs-\(scope)\">\(token)</span>"), "RPM HTML lost \(scope) range")
+        }
+
+        let long = source + String(repeating: "x", count: 16_385) + "FINAL"
+        let declined = await QuickLookWebRenderer.richSource(Data(long.utf8), language: language, scriptURL: script)
+        require(declined == nil, "RPM long line bypassed RTF budget")
+        let fallback = PreviewRenderer.render(data: Data(long.utf8), extension: "spec")
+        guard let literal = await QuickLookWebRenderer.enrich(fallback, scriptURL: script) else { throw CocoaError(.coderInvalidValue) }
+        require(literal.contains("Source highlighting limit exceeded"), "RPM missing fallback notice")
+        try await checkSelection(literal, source: long)
+        print("RPM RTF colors and ranges, HTML selection and fallback passed")
+    }
+
+    @MainActor
     static func main() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         // Keep this byte-identical to limits/over-color.m in source-fixtures.py.
@@ -88,6 +134,7 @@ struct LongSourcePDF {
         // still exceed the tokenizer budget. Check both with and without enrichment.
         require(CommandLine.arguments.count == 2, "expected the production quicklook-render.js")
         let script = URL(fileURLWithPath: CommandLine.arguments[1])
+        try await checkRPMSpec(script)
         let run = String(repeating: "x", count: 70_000) + "FINAL"
         let recognized = header + run
         let data = Data(recognized.utf8)

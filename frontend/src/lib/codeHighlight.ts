@@ -179,7 +179,11 @@ function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_
     const lex = fenceLexer(language)
     if (lex) {
       const ranges = lex(code, spanLimit)
-      if (ranges) result = { language, ranges }
+      if (ranges && preserveClassHierarchy) {
+        // A custom lexer emits flat tokens. RTF probes one style path per token.
+        for (const range of ranges) range.classPath = [range.className]
+      }
+      result = ranges ? { language, ranges } : fallback
     } else if (language) tree = lowlight.highlight(language, code)
     else {
       // Relevance is a heuristic, not a language guarantee. Close/weak matches stay plain.
@@ -280,7 +284,10 @@ export function createQuickLookHighlighter(standalone = false, { preserveClassHi
   let jsonRemaining = 768 * 1024
   let spansRemaining = 64 * 1024
   return (code: string, info: string): CodeHighlight => {
-    const language = codeLanguage(info)
+    // Only the native .spec preamble check emits this standalone marker.
+    // Ordinary fence labels (including rpmspec and sed) cannot opt in.
+    const rpmSource = standalone && info === 'finder-rpmspec'
+    const language = rpmSource ? 'rpmspec' : codeLanguage(info)
     // Minified CSS may be one long line. Keep the byte and token bounds, and
     // retain the per-line limit for other grammars and Markdown fences.
     const standaloneCSS = standalone && language === 'css'
@@ -291,9 +298,10 @@ export function createQuickLookHighlighter(standalone = false, { preserveClassHi
     const json = language === 'json'
     const objectiveSource = standalone && (language === 'objectivec' || language === 'objectivecpp')
     const fallback = standaloneCSS ? cssTokenFallback : language === 'sql' ? sqlFallback :
-      objectiveSource ? { language, ranges: [], fallback: true, fallbackReason: 'Source highlighting limit exceeded or tokenization failed.' } : plain
-    if (!language || (fenceLexer(language) ? standalone : !lowlight.registered(language)) || !code.length ||
-        code.length > (json ? 512 : 128) * 1024 ||
+      objectiveSource || rpmSource ? { language, ranges: [], fallback: true, fallbackReason: 'Source highlighting limit exceeded or tokenization failed.' } : plain
+    const supported = fenceLexer(language) ? !standalone || rpmSource : lowlight.registered(language)
+    if (!language || !supported || !code.length ||
+        code.length > (json ? 512 : 128) * 1024 || (rpmSource && encoder.encode(code).length > 128 * 1024) ||
         code.length > (json ? jsonRemaining : remaining) || spansRemaining === 0 ||
         (!standaloneCSS && code.split(/\r\n?|\n/).some(line => line.length > 16 * 1024))) return code.length ? fallback : plain
     if (json) jsonRemaining -= code.length
@@ -301,7 +309,7 @@ export function createQuickLookHighlighter(standalone = false, { preserveClassHi
     const result = highlightEligibleCode(code, language, (json ? 64 : 24) * 1024, fallback, preserveClassHierarchy)
     if (result.ranges.length > spansRemaining) return fallback
     spansRemaining -= result.ranges.length
-    return result
+    return rpmSource ? { ...result, language: info } : result
   }
 }
 

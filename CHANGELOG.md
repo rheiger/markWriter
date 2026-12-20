@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.41.1
+
+- In macOS Finder, distinguish RPM headers, comments, section headings and simple macro references in [recognized spec files](docs/shell-preview-matrix.md#rpm-spec-files). Ambiguous files such as the two-line sample stay plain.
+- Practice [moving an edited tab](docs/examples.md#move-a-draft-without-losing-undo) and [changing source and rendered fonts independently](docs/examples.md#change-theme-and-fonts-independently).
+
+[Release notes](docs/releases/2.41.1.md) · [Installation and rollback](docs/install-2.41.md)
+
 ## 2.40.2
 
 - Highlight explicit `sed` substitutions and `rpmspec` metadata, sections and macro references in Markdown. Automatic detection and standalone file handling are unchanged.

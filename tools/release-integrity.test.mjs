@@ -101,9 +101,13 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
   ['2.40.1', '2.39.1', true, true],
   ['2.40.2', '2.39.1', true, true],
   ['2.40.12', '2.39.1', true, true],
+  ['2.41.1', '2.40.2', true, true],
+  ['2.41.2', '2.40.2', true, true],
+  ['2.41.12', '2.40.2', true, true],
 ]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
+    const requiresEditorEvidence = Number(candidate.split('.')[1]) >= 40
     const sha256 = 'a'.repeat(64)
     for (const manifest of manifests) {
       const macOS = manifest.platform === 'macos-arm64'
@@ -117,7 +121,7 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
           ...(macOS ? {globalOff: {path: prefix + 'mixed-fence-global-off.html', sha256}} : {}),
         },
       }
-      if (candidate.startsWith('2.40.')) {
+      if (requiresEditorEvidence) {
         manifest.acceptance.mixedFences.explicitFences = true
         if (macOS) manifest.acceptance.mixedFences.baselineVersion = baseline
         else Object.assign(manifest.acceptance, {
@@ -139,14 +143,20 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
       }
     }
     await verifyReleaseAssets(dir, manifests, expected)
-    if (candidate.startsWith('2.40.')) {
+    if (requiresEditorEvidence) {
       for (const change of [
         m => delete m[1].acceptance.renderedBlockInput,
         m => m[2].acceptance.renderedBlockInput.pop(),
-        m => m[2].acceptance.version = '2.39.1',
+        m => m[2].acceptance.version = baseline,
         m => m[1].acceptance.source = 'b'.repeat(40),
         m => delete m[2].acceptance.mixedFences.explicitFences,
-        m => m[0].acceptance.mixedFences.baselineVersion = '2.38.1',
+        m => m[0].acceptance.mixedFences.baselineVersion = candidate,
+        m => delete m[1].acceptance.profileRollback,
+        m => delete m[0].acceptance.backupGenerations,
+        m => delete m[2].acceptance.updateChecks.offline,
+        m => delete m[0].acceptance.packageLicenses,
+        m => m[1].acceptance.profileRollback.baselineVersion = candidate,
+        m => m[2].acceptance.updateChecks.online.sha256 = m[2].acceptance.updateChecks.offline.sha256,
       ]) {
         const stale = structuredClone(manifests)
         change(stale)

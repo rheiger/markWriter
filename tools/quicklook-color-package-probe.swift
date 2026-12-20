@@ -29,7 +29,7 @@ private func richSourceColor(_ selector: String) -> [Int]? {
     case ".hljs-number", ".hljs-built_in": [21, 91, 155]
     case ".hljs-comment": [98, 106, 114]
     case ".hljs-name", ".hljs-attr", ".hljs-selector-class": [140, 59, 13]
-    case ".hljs-meta": [108, 66, 18]
+    case ".hljs-meta", ".hljs-variable": [108, 66, 18]
     default: nil
     }
 }
@@ -202,7 +202,7 @@ private struct Probe {
                 let properties = try file.resourceValues(forKeys: [.contentTypeKey])
                 let prefix = output.appendingPathComponent(fixture.filename)
                 let markdown = fixture.language == "markdown"
-                let source = String(data: data, encoding: .utf8)
+                let source = PreviewRenderer.sourceText(data, extension: file.pathExtension)
                 let native = PreviewRenderer.render(data: data, extension: file.pathExtension,
                                                     filename: fixture.filename, lineNumbers: markdown)
                 for marker in fixture.nativeMarkers ?? [] where !native.contains(marker) {
@@ -218,12 +218,16 @@ private struct Probe {
                     "actualUTType": properties.contentType?.identifier ?? "", "nativeHTMLBytes": native.utf8.count,
                     "enriched": enriched != nil, "htmlBytes": html.utf8.count, "enrichmentMilliseconds": elapsedEnrichment,
                 ]
-                if fixture.language != nil {
+                let literalSpec = file.pathExtension == "spec" && fixture.language == nil
+                if fixture.language != nil || literalSpec {
                     let original = markdown ? nil : source
                     for dark in [false, true] {
                         let theme = dark ? "dark" : "light"
                         let inspection = try await Inspection(dark: dark).inspect(html, source: original, tokens: fixture.tokens)
                         row[theme] = inspection
+                        if literalSpec && inspection["spans"] as? Int != 0 {
+                            failures.append("\(fixture.filename) ambiguous spec received token styles")
+                        }
                         if !markdown && inspection["exactText"] as? Bool != true || inspection["liveImport"] as? Bool != false ||
                             (inspection["colors"] as? [String] ?? []).count < (fixture.tokens.isEmpty ? 0 : 2) {
                             failures.append("\(fixture.filename) \(theme) source, tokens, or offline validation failed")
@@ -238,9 +242,18 @@ private struct Probe {
                         }
                     }
                 }
-                if let source, let language = PreviewRenderer.richSourceLanguage(file.pathExtension, text: source) {
+                let richLanguage = source.flatMap { PreviewRenderer.richSourceLanguage(file.pathExtension, text: $0) }
+                if file.pathExtension == "spec" {
+                    // Finder asks for RTF before using the HTML fallback. A missing
+                    // route must fail even if the separate HTML check succeeded.
+                    if richLanguage != fixture.language {
+                        failures.append("\(fixture.filename) unexpected RPM rich source route")
+                    }
+                }
+                if let richLanguage {
+                    row["richLanguage"] = richLanguage
                     let started = ProcessInfo.processInfo.systemUptime
-                    if let richText = await QuickLookWebRenderer.richSource(data, language: language, scriptURL: script) {
+                    if let richText = await QuickLookWebRenderer.richSource(data, language: richLanguage, scriptURL: script) {
                         try richText.write(to: prefix.appendingPathExtension("rtf"))
                         // Check the attribute name and the declaration's unstyled
                         // prefix too. Both "1.0" strings have their own nested scope.

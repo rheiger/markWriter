@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { markdown } from '@codemirror/lang-markdown'
@@ -9,6 +10,7 @@ import { HighlightedCodeBlock, sourceCodeHighlighting } from './editorCodeHighli
 import { createHtmlExport } from './htmlExport'
 import { renderMappedMarkdown, toWysiwygHtml } from './markdown'
 import { quickLookRender } from './quickLookRender'
+import { quickLookSourceRTF } from './quickLookSourceRTF'
 
 const rpm = 'Name: sample\nVersion: 1\nRelease: 1\n# 😀\n%description\n%{name}\n%build\necho "%{name}" <script>&\n'
 const expected = [
@@ -111,5 +113,83 @@ describe('explicit RPM spec fences', () => {
         })
       }
     } finally { editor.destroy() }
+  })
+})
+
+describe('Finder standalone RPM source', () => {
+  const marker = 'finder-rpmspec'
+  const fixture = readFileSync('../native/quicklook/tests/fixtures/source/colors.spec', 'utf8')
+  const preamble = 'Name: sample\nVersion: 1\nRelease: 1\n%description\n'
+  const render = async (source: string) => {
+    const pre = document.createElement('pre')
+    pre.dataset.language = marker
+    pre.textContent = source
+    return new DOMParser().parseFromString(await quickLookRender(pre.outerHTML.replace(/\r/g, '&#13;')), 'text/html')
+  }
+
+  it('requires the native standalone marker and leaves ordinary fence labels and guesses unchanged', () => {
+    expect(createQuickLookHighlighter()(fixture, marker).ranges).toEqual([])
+    expect(highlightCode(fixture, marker).ranges).toEqual([])
+    expect(highlightCode(fixture).language).not.toBe('rpmspec')
+    for (const label of ['spec', 'rpmspec', 'sed', marker + ' extra', '']) {
+      expect(createQuickLookHighlighter(true)(fixture, label).ranges).toEqual([])
+      expect(quickLookSourceRTF(fixture, label)).toBeNull()
+    }
+  })
+
+  it('preserves exact ranges, UTF-16 offsets, CRLF and inert shell and RTF text', async () => {
+    const source = fixture.replace(/\r?\n/g, '\r\n') + '\t🧪 </pre><script>test()</script>\r\n'
+    const tokens = [
+      ['hljs-comment', '# RPM preview · café'], ['hljs-attr', 'Name'], ['hljs-attr', 'Version'],
+      ['hljs-attr', 'Release'], ['hljs-variable', '%{name}'], ['hljs-keyword', '%description'],
+      ['hljs-variable', '%{name}'], ['hljs-keyword', '%build'],
+    ]
+    let cursor = 0
+    const ranges = tokens.map(([className, token]) => {
+      const from = source.indexOf(token, cursor)
+      cursor = from + token.length
+      return { from, to: cursor, className }
+    })
+    expect(createQuickLookHighlighter(true)(source, marker).ranges).toEqual(ranges)
+    const rtf = quickLookSourceRTF(source, marker)
+    expect(rtf).toContain('\\u13?\\u10?')
+    expect(rtf).toContain('\\{\\\\rtf1\\}')
+    expect(rtf).toContain('\\u-10178?\\u-8726?')
+    const html = await render(source)
+    expect(html.querySelector('pre')?.textContent).toBe(source)
+    expect(html.querySelector('script, tag')).toBeNull()
+    expect([...html.querySelectorAll('pre span')].map(el => [el.className, el.textContent])).toEqual(tokens)
+  })
+
+  it('does not color nested, shell or unfinished macro references', () => {
+    const source = preamble + '%{?cond:%{nested}}\n$(echo %{shell})\n%{broken\n%{hidden}'
+    const ranges = createQuickLookHighlighter(true)(source, marker).ranges
+    expect(ranges.map(({ from, to }) => source.slice(from, to))).toEqual(['Name', 'Version', 'Release', '%description'])
+  })
+
+  it('enforces byte, line and token limits without partial color or lost text', async () => {
+    const line = preamble + 'x'.repeat(16_384)
+    const tokens = preamble + '%{x}\n'.repeat(24_576 - 4)
+    const bytes = preamble + ('é'.repeat(8191) + '\n').repeat(7)
+    const exact = bytes + 'x'.repeat(128 * 1024 - new TextEncoder().encode(bytes).length - 1) + '\n'
+    expect(createQuickLookHighlighter(true)(line, marker).ranges).toHaveLength(4)
+    expect(createQuickLookHighlighter(true)(tokens, marker).ranges).toHaveLength(24_576)
+    expect(createQuickLookHighlighter(true)(exact, marker).ranges).toHaveLength(4)
+    for (const source of [line + 'x', tokens + '%{x}', exact + 'x']) {
+      expect(quickLookSourceRTF(source, marker)).toBeNull()
+      const html = await render(source)
+      expect(html.querySelector('pre')?.textContent).toBe(source)
+      expect(html.querySelector('pre span')).toBeNull()
+      expect(html.querySelector('.notice')?.textContent).toContain('Source highlighting limit')
+    }
+  })
+
+  it('retains literal text if adding spans would exceed the Finder HTML output limit', async () => {
+    const source = preamble + '%{x}\n'.repeat(8192)
+    const nearLimit = '<body><!--' + 'a'.repeat(4 * 1024 * 1024 - 128 * 1024) + '-->'
+    const output = await quickLookRender(nearLimit + '<pre data-language="' + marker + '">' + source + '</pre>')
+    expect(output.includes('>' + source + '</pre>')).toBe(true)
+    expect(output.includes('<span class="hljs-')).toBe(false)
+    expect(new TextEncoder().encode(output).length).toBeLessThanOrEqual(4 * 1024 * 1024)
   })
 })
