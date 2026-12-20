@@ -1,6 +1,6 @@
 # Planning and running a MarkWriter iteration
 
-**[PI 2.41 scope and verification](https://github.com/rheiger/markWriter/issues/370)** · [Roadmap](../roadmap.md) · [Live issues](https://github.com/rheiger/markWriter/issues) · [New host setup](../development-setup.md)
+**[PI 2.41 conclusion](../evidence/pi-2.41-release-qualification.md#publication-and-conclusion)** · [Tracker](https://github.com/rheiger/markWriter/issues/370) · [Roadmap](../roadmap.md) · [Live issues](https://github.com/rheiger/markWriter/issues) · [New host setup](../development-setup.md)
 
 ## What changed after PI 2.36
 
@@ -31,6 +31,12 @@ Choose available equivalents on the current host. Where delegation is permitted,
 - **Batch consent.** Prepare inputs, verify hashes and group ordinary-user checks under one installation per starting state. Give the operator one checklist with the target, expected prompts and stop conditions. Have the person at the console initiate short-lived prompts. Pause remote input and capture during authentication. Never automate protected consent, lower security settings or write protected defaults.
 - **Reuse the lab.** Keep verified [Windows](../windows-default-editor-qualification.md) checkpoints for clean, competing-editor and upgrade states. Close Preview before maintenance except in the deliberate lock test. Rehearse the [offline Mac helper](../supportos-qualification.md) after a cold boot. Use a separate clean account and guest for network tests. Use a disposable Linux desktop with an ordinary login. Restoring a checkpoint establishes cleanup only.
 - **Diagnose before retrying.** Separate queue delay, billing messages, build errors, driver failures and application API throttling. Retain the first error, attempt and digest. Retry only the affected job when possible. Use counted fixtures for stress tests. Measure queue delay and repeated build time before proposing runner changes. Keep public CI hosted and desktop labs separate.
+
+## Lessons from PI 2.41
+
+- **Record the starting desktop state.** Before installing anything, check which app handles each fixture and an ordinary text control. After removal, repeat the lookup and try an explicit open. A missing default can be the original state. Record saved preferences and actual delivery separately.
+- **Identify the preview that was scored.** Use a fresh fixture name for each selection. Check the filename and wait for the preview to change before capturing it. For both upgrade and clean install, capture the live provider’s mapped executable and file identity during the same boot. In [the Finder exercise](https://github.com/rheiger/markWriter/issues/371#issuecomment-7892016581), a log still named the earlier install path. Keep the discrepancy even when the live mapping resolves it.
+- **Trace the exact build.** Record the checkout SHA from the job log, including the test merge on a PR. Match each uploaded artifact ID and ZIP digest to the successful job attempt, then verify the installer and executable inside it. A new tag build needs its own receipts and desktop evidence even when the source tree matches.
 
 ## Decide and hand over
 
