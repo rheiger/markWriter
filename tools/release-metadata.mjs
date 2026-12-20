@@ -9,7 +9,7 @@ import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { assertGutterRows } from './editor-gutter-geometry.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
-import { releasePolicy, rollbackBaselineFor, draftReleaseArgs, includesMixedFenceRollback, includesNativeSampleDownload } from './release-policy.mjs'
+import { releaseChecksFor, releasePolicy, rollbackBaselineFor, draftReleaseArgs, includesMixedFenceRollback, includesNativeSampleDownload } from './release-policy.mjs'
 import { verifyShellPreviewAssets } from './shell-preview-assets.mjs'
 import { verifyNoAcceptanceMarkers } from './acceptance-marker-guard.mjs'
 import { readSampleEntries } from './samples/fixtures.mjs'
@@ -27,6 +27,7 @@ async function check(){
  assert.equal((await json('package.json')).version,version);assert.equal((await json('frontend/package-lock.json')).version,version);assert.equal((await json('frontend/package-lock.json')).packages[''].version,version);assert.equal((await json('src-tauri/tauri.conf.json')).version,version)
  for(const path of ['src-tauri/Cargo.toml','src-tauri/Cargo.lock'])assert.ok((await readFile(join(root,path),'utf8')).replaceAll('\r\n','\n').includes(`name = "markwriter"\nversion = "${version}"`),'Native version '+path)
  assert.equal(version,releasePolicy.version)
+ rollbackBaselineFor(version)
  {
   assert.equal((await json('src-tauri/tauri.conf.json')).bundle.macOS.signingIdentity,null,'Tauri must build without a signing identity')
   for(const name of ['APPLE_CERTIFICATE','APPLE_CERTIFICATE_PASSWORD','APPLE_SIGNING_IDENTITY','APPLE_ID','APPLE_PASSWORD','APPLE_API_KEY','APPLE_API_ISSUER','TAURI_SIGNING_PRIVATE_KEY']) assert.ok(!process.env[name],'Credential-backed signing is forbidden: '+name)
@@ -251,7 +252,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  if (process.platform === 'darwin') {
   assert.equal(receipt.packageSha256, packageSha256)
   if (includesMixedFenceRollback(version)) {
-   const currentBaseline = /^2\.3[6-9]\./.test(version) ? rollbackBaselineFor(version) : undefined
+   const currentBaseline = releaseChecksFor(version).baseline
    const baseline = currentBaseline ? {
     version: currentBaseline.version,
     ...currentBaseline.packages['macos-arm64'],
@@ -358,7 +359,7 @@ if(args.includes('--collect')){
     html:{path:'editor-export/export.html',sha256:exportSha256},
    },
   }
-  if (/^2\.3[4-9]\./.test(version)) {
+  if (releaseChecksFor(version).archivePreview) {
    acceptance.hostedMacOS.coldOpen = await verifyReceipt('cold-open.json', {packageSha256, executableSha256: binaryInspection.sha256})
    const path = 'editor-export/sample-markdown-previews.json'
    const receipt = await readFile(join(root, 'package-acceptance-results', path))
@@ -414,7 +415,7 @@ if(args.includes('--collect')){
  if (version.startsWith('2.29.') || includesMixedFenceRollback(version)) {
   acceptance.mixedFences = await collectMixedFenceReceipt(source, binaryInspection.sha256, packageSha256)
  }
- if (/^2\.3[1-9]\./.test(version)) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
+ if (releaseChecksFor(version).sampleHelp) acceptance.sampleHelp = await collectSampleHelpReceipt(source)
  if (includesNativeSampleDownload(version)) {
   acceptance.sampleDownload = await collectSampleDownloadReceipt(source, binaryInspection.sha256, packageSha256)
   acceptance.editorLineNumbers = await collectEditorLineNumbersReceipt(source, binaryInspection.sha256, packageSha256)

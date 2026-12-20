@@ -89,43 +89,46 @@ case "$version" in
     mixed_fence_baseline=2.34.0
     baseline_sha256=0a18ac3e72001f3d8ce12b20cf39a4c4bea882be7813c75f95cf1058aae7a4ea
     ;;
-  2.36.*|2.37.*|2.38.*|2.39.*)
-    baseline=$(
-      cd "$tools/.."
-      node --input-type=module -e '
-        import { rollbackBaselineFor } from "./tools/release-policy.mjs";
-        const rollbackBaseline = rollbackBaselineFor(process.argv[1]);
-        const macOS = rollbackBaseline.packages["macos-arm64"];
-        console.log(rollbackBaseline.version, macOS.packageSha256);
-      ' "$version"
-    )
-    read -r mixed_fence_baseline baseline_sha256 <<< "$baseline"
-    ;;
 esac
+checks=$(
+  cd "$tools/.."
+  node --input-type=module -e '
+    import { releaseChecksFor } from "./tools/release-policy.mjs";
+    const checks = releaseChecksFor(process.argv[1]);
+    const { baseline } = checks;
+    console.log(checks.sampleHelp, checks.nativeSamples, checks.previewGutters, checks.archivePreview,
+      baseline?.version ?? "", baseline?.packages["macos-arm64"].packageSha256 ?? "");
+  ' "$version"
+)
+read -r sample_help native_samples preview_gutters archive_preview pinned_version pinned_digest <<< "$checks"
+if [[ -n "$pinned_version" ]]; then
+  mixed_fence_baseline=$pinned_version
+  baseline_sha256=$pinned_digest
+fi
 if [[ -n "$mixed_fence_baseline" ]]; then
   stage_baseline "$mixed_fence_baseline" "$baseline_sha256"
   export MARKWRITER_MIXED_FENCE_BASELINE_APP="$baseline_app" MARKWRITER_MIXED_FENCE_BASELINE_SHA256="$baseline_sha256"
   flags+=(-D HOSTED_MIXED_FENCE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.3[1-9].* ]]; then
+if [[ "$sample_help" == true ]]; then
   flags+=(-D HOSTED_SAMPLES_ACCEPTANCE)
 fi
-if [[ "$version" == 2.3[2-9].* ]]; then
+if [[ "$native_samples" == true ]]; then
   flags+=(-D HOSTED_EDITOR_GUTTERS -D HOSTED_NATIVE_SAMPLE_ACCEPTANCE)
 fi
 
-if [[ "$version" == 2.33.3 || "$version" == 2.3[4-9].* ]]; then
+if [[ "$preview_gutters" == true ]]; then
   flags+=(-D HOSTED_PREVIEW_GUTTERS)
 fi
 
-if [[ "$version" == 2.3[4-9].* ]]; then
+if [[ "$archive_preview" == true ]]; then
   flags+=(-D HOSTED_ARCHIVE_PREVIEW)
 fi
 
 xcrun swiftc "${flags[@]}" "$tools/macos-app-acceptance.swift" "$tools/macos-app-export-verifier.swift" \
   "$tools/macos-app-acceptance-main.swift" -o "$work/driver"
-if [[ "$version" == 2.3[2-9].* ]]; then
+if [[ "$native_samples" == true ]]; then
   archive="$(dirname "$3")/sample-pack/MarkWriter-$version-samples.zip"
   node "$tools/staged-sample-delivery.mjs" "$version" "$archive" "$work/driver" "$1" "$2" "$3" "$tools/fixtures"
 else

@@ -79,25 +79,65 @@ const pi239RollbackBaseline = Object.freeze({
   },
 })
 
+const pi240RollbackBaseline = Object.freeze({
+  version: '2.39.1',
+  source: '971d1a9d4296df647cd3c9b647fc52de0fd5b658',
+  packages: {
+    'macos-arm64': {
+      packageSha256: '9a2d7b6b07e0973798016b848c70b682deb87d929d608d75766a5050e11e2833',
+      executableSha256: 'a9d27565ab924aa8cf70c591008c296306951c941a3f42e48397b7bc789b640d',
+    },
+    'windows-x64': {
+      packageSha256: 'cd546d31ea39212f8d498a1ea7fbaf140a2f7f76fb912720610975cad4fcffd1',
+      executableSha256: 'b61a1b48104d8fe0ce7aa62e0d4d804406729e210dfb421ab94d697c2d9c99c3',
+    },
+    'ubuntu-26.04-x64': {
+      packageSha256: '3e877914840725cb6f7ee14fb38773022c60e3be3cbf49c2bf8ce22db7720ae8',
+      executableSha256: '1992d6e4b6b7c2a1c76653355371c672388b26e7c44875a1119d95ce6d0db18f',
+    },
+  },
+})
+
+const rollbackBaselines = new Map([
+  [36, pi236RollbackBaseline],
+  [37, pi237RollbackBaseline],
+  [38, pi238RollbackBaseline],
+  [39, pi239RollbackBaseline],
+  [40, pi240RollbackBaseline],
+])
+
+// Capabilities carry forward. A new PI must still pin a verified baseline.
+export function releaseChecksFor(version) {
+  const match = /^2\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
+  const minor = match ? Number(match[1]) : 0
+  const baseline = rollbackBaselines.get(minor)
+  if (minor >= 36 && !baseline) assert.fail('No verified rollback baseline for ' + version)
+  return {
+    baseline,
+    mixedFenceRollback: minor >= 30,
+    sampleHelp: minor >= 31,
+    nativeSamples: minor >= 32,
+    renderedBlockInput: minor >= 33,
+    previewGutters: version === '2.33.3' || minor >= 34,
+    archivePreview: minor >= 34,
+    installedUpdates: minor > 36 || (minor === 36 && Number(match[2]) >= 4),
+  }
+}
+
 export function rollbackBaselineFor(version) {
-  if (version.startsWith('2.36.')) return pi236RollbackBaseline
-  if (version.startsWith('2.37.')) return pi237RollbackBaseline
-  if (version.startsWith('2.38.')) return pi238RollbackBaseline
-  if (version.startsWith('2.39.')) return pi239RollbackBaseline
-  assert.fail('No verified rollback baseline for ' + version)
+  return releaseChecksFor(version).baseline ?? assert.fail('No verified rollback baseline for ' + version)
 }
 
 export function includesMixedFenceRollback(version) {
-  return /^2\.3[0-9]\./.test(version)
+  return releaseChecksFor(version).mixedFenceRollback
 }
 
 export function includesInstalledUpdateQualification(version) {
-  const match = /^2\.(36|37|38|39)\.(\d+)$/.exec(version)
-  return match !== null && (match[1] !== '36' || Number(match[2]) >= 4)
+  return releaseChecksFor(version).installedUpdates
 }
 
 export function includesNativeSampleDownload(version) {
-  return /^2\.3[2-9]\./.test(version)
+  return releaseChecksFor(version).nativeSamples
 }
 
 export function draftReleaseArgs(version, names) {
