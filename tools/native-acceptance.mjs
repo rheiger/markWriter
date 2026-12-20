@@ -1,6 +1,7 @@
+import { verifyAppearanceExercise } from './appearance-acceptance.mjs'
 import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
 import { verifyRegex } from './regex-acceptance.mjs'
-import { stopOwnedApplication } from './owned-process.mjs'
+import { ownedDescendants, processInventory, stopOwnedApplication } from './owned-process.mjs'
 import { verifyMultiWindow } from './window-acceptance.mjs'
 // Real desktop WebView + production store/IPC acceptance. Node 24; no npm packages.
 // Protocol: https://www.w3.org/TR/webdriver2/#executing-script
@@ -88,6 +89,19 @@ async function restartApplication() {
   // Interrupt only the synthetic application launched by this driver. The
   // production Quit command must continue to show its unsaved-draft prompts.
   await stopOwnedApplication(driver.pid, binaryPath)
+  await renewSession()
+}
+async function restartCleanApplication() {
+  const samePath = process.platform === 'win32'
+    ? path => path?.toLowerCase() === binaryPath.toLowerCase()
+    : path => path === binaryPath
+  const ownedApps = async () => ownedDescendants(await processInventory(), driver.pid).filter(process => samePath(process.path))
+  assert.equal((await ownedApps()).length, 1, 'application owned by the test driver before Quit')
+  await menu('File', 'Quit')
+  await waitFor(async () => (await ownedApps()).length === 0, 'clean application quits normally')
+  await renewSession()
+}
+async function renewSession() {
   await request('DELETE', `/session/${session}`).catch(() => {})
   const restarted = await request('POST', '/session', { capabilities: { alwaysMatch: { 'tauri:options': { application: binaryPath } } } })
   session = restarted.sessionId
@@ -217,16 +231,24 @@ try {
   session = created.sessionId
   console.log('Desktop session created; waiting for application')
   await request('POST', `/session/${session}/timeouts`, { script: 30000 })
-  // The first document can exist before native listeners register. Initial
-  // transfer and OS-open drains then temporarily block document actions.
-  await waitFor(async () => {
-    const windows = await run('return window.__MARKWRITER_ACCEPTANCE__?.editorWindows() ?? []')
-    return windows.some(window => window.label === 'main' && window.ready)
-  }, 'initial native window acknowledged its IPC listeners')
-  await waitFor(() => run(`const bridge=window.__MARKWRITER_ACCEPTANCE__
-    const workspace=document.querySelector('.app-workspace')
-    return !!bridge?.snapshot().document && bridge.canReviewQuit() && !!workspace && !workspace.inert`
-  ), 'initial workspace ready for document operations')
+  async function waitForWorkspace() {
+    // The first document can exist before native listeners register. Initial
+    // transfer and OS-open drains then temporarily block document actions.
+    await waitFor(async () => {
+      const windows = await run('return window.__MARKWRITER_ACCEPTANCE__?.editorWindows() ?? []')
+      return windows.some(window => window.label === 'main' && window.ready)
+    }, 'initial native window acknowledged its IPC listeners')
+    await waitFor(() => run(`const bridge=window.__MARKWRITER_ACCEPTANCE__
+      const workspace=document.querySelector('.app-workspace')
+      return !!bridge?.snapshot().document && bridge.canReviewQuit() && !!workspace && !workspace.inert`
+    ), 'initial workspace ready for document operations')
+  }
+  await waitForWorkspace()
+  const appearance = await verifyAppearanceExercise({
+    dir: fixtureDir, profileDir, run, click, menu, action, snapshot, wait: waitFor, restartCleanApplication, waitForWorkspace,
+  })
+  await writeFile(join(artifacts, 'appearance-evidence.json'), JSON.stringify({ platform: process.platform, ...appearance }, null, 2))
+  alpha3Cases.push('sample appearance exercise applies independent font families and sizes in four views, Light/Dark, Cancel, Undo, normal restart and reset')
   const originalTab = (await action('open', sourcePath)).document
   assert.equal(originalTab.content, source)
 

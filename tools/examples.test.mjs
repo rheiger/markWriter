@@ -165,3 +165,52 @@ test('draft move byte check uses the released samples and rejects a changed copy
   const good = ['editor-gutters.md true true', 'source-fidelity.md true true']
   assert.deepEqual(checks, [...good, ...good, ...good, ...good, 'editor-gutters.md false true', 'source-fidelity.md true false'])
 })
+
+function checkAppearanceExercise(markdown) {
+  const section = markdown.split('## Everyday editing\n')[1]?.split('\n## ')[0]
+  const exercise = section?.split('\n### ').find(recipe => recipe.startsWith('Change theme and fonts independently\n'))
+  assert.ok(exercise, 'Missing appearance exercise')
+  assert.ok(exercise.includes('**Help topic — Appearance and settings** · `source-fidelity.md`'),
+    'Wrong appearance input or Help topic')
+  for (const target of [
+    'development-setup.md#5-launch-with-isolated-preferences-and-recovery',
+    '../tools/fixtures/source-fidelity/installed.input.md',
+    '../frontend/src/components/SettingsDialog.test.tsx',
+    '../tools/native-acceptance.mjs',
+    '../tools/appearance-acceptance.mjs',
+  ]) assert.ok(exercise.includes(`](${target})`), `Missing appearance reference: ${target}`)
+
+  const steps = exercise.split(/^\d+\. /m).slice(1).map(step => step.replace(/\s+/g, ' '))
+  const actions = [
+    ['Help → User Guide → Appearance and settings', 'starting theme, both font families and both text sizes'],
+    ['`Intro paragraph.`', 'unsaved dot', 'Cancel', 'match the starting values'],
+    ['Light', 'Apply', 'Source', 'Split', 'WYSIWYG', 'Preview', 'still selected'],
+    ['only **Source font**', 'at the same size', 'Only **Source** and the source pane', 'only **Source text size**'],
+    ['only **Rendered font**', 'at the same size', 'Both source panes should keep', 'only **Rendered text size**'],
+    ['Dark', 'exact `Intro` selection', 'Edit → Undo', 'tab should become clean'],
+    ['relaunch with the same isolated profile', 'independent fonts in all four views', 'Undo check belongs before the restart'],
+    ['Reset to Defaults', 'Apply', 'starting values', 'still match the extracted archive bytes'],
+  ]
+  assert.equal(steps.length, actions.length, 'Wrong number of appearance steps')
+  actions.forEach((expected, index) => {
+    for (const action of expected) assert.ok(steps[index].includes(action), `Missing appearance step ${index + 1}: ${action}`)
+  })
+  return exercise
+}
+
+test('appearance exercise checks reject wrong references and missing comparison or reset steps', () => {
+  const exercise = checkAppearanceExercise(guide)
+  const inExercise = (from, to) => guide.replace(exercise, recipe => recipe.replace(from, to))
+  for (const [correct, wrong] of [
+    ['source-fidelity/installed.input.md', 'source-fidelity/installed.expected.md'],
+    ['SettingsDialog.test.tsx', 'TablePicker.test.tsx'],
+    ['tools/native-acceptance.mjs', 'tools/window-acceptance.mjs'],
+    ['tools/appearance-acceptance.mjs', 'tools/comparison-acceptance.mjs'],
+  ]) assert.throws(() => checkAppearanceExercise(inExercise(correct, wrong)), /Missing appearance reference/)
+  assert.throws(() => checkAppearanceExercise(inExercise('Help topic — Appearance and settings', 'Help topic — Files and recovery')),
+    /Wrong appearance input or Help topic/)
+  for (const action of ['Cancel', 'only **Source font**', 'only **Rendered font**', 'Edit → Undo',
+    'relaunch with the same isolated profile', 'Reset to Defaults']) {
+    assert.throws(() => checkAppearanceExercise(inExercise(action, '')), /Missing appearance step/)
+  }
+})

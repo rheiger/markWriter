@@ -291,6 +291,59 @@ you created. Start again from the untouched sample.
 See the [table commands](../frontend/src/lib/tableCommands.test.ts) and
 [picker tests](../frontend/src/components/TablePicker.test.tsx). The [native walkthrough](../tools/native-acceptance.mjs) checks both line endings in isolated WebViews.
 
+### Change theme and fonts independently
+
+**Help topic — Appearance and settings** · `source-fidelity.md`
+
+1. In a [fresh isolated profile](development-setup.md#5-launch-with-isolated-preferences-and-recovery),
+   open a disposable copy of the [fidelity sample](../tools/fixtures/source-fidelity/installed.input.md)
+   in **View → Source**. Open **Help → User Guide → Appearance and settings**
+   for the settings overview. Open **Settings** from **File** on Windows or
+   Linux, or the application menu on macOS. Record the starting theme, both
+   font families and both text sizes. Make sure **Restore tabs on startup** is on.
+2. Add one `X` after `Last line.` and select `Intro` on the first line. The
+   tab should have an unsaved dot. Use `Intro paragraph.` for all comparisons.
+   In **Settings**, draft a different theme, family and size for each editor,
+   then choose **Cancel**. The appearance and saved preferences should still
+   match the starting values.
+3. Set **Theme** to **Light** and choose **Apply**. Record the appearance of
+   `Intro paragraph.` in **Source**, both panes of **Split**, **WYSIWYG**
+   and **Preview**. Return to Source and check that `Intro` is still selected
+   and the unsaved dot remains.
+4. Change only **Source font** and choose **Apply**. Choose an installed
+   family with visibly different letters or spacing at the same size. Try
+   Georgia on Windows, DejaVu Serif on Linux or Georgia on macOS if available.
+   Compare all four views again. Only **Source** and the source pane of
+   **Split** should change. Next change only **Source text size** to **22px**,
+   choose **Apply** and repeat the comparison.
+5. Change only **Rendered font** and choose **Apply**. Try an installed family
+   such as Courier New on Windows or macOS, or DejaVu Sans Mono on Linux.
+   Check that the glyphs or spacing change at the same size in the rendered
+   pane of **Split**, **WYSIWYG** and **Preview**. Both source panes should
+   keep their current appearance. Next change only **Rendered text size** to
+   **24px**, choose **Apply** and repeat the comparison. Choose another locally
+   installed family if the paragraph looks the same after a family change.
+6. Apply **Dark** and repeat the comparison. The colors should change and the
+   fonts and sizes should stay as set. Back in **Source**, check the exact
+   `Intro` selection, unsaved dot and final-line edit. Choose **Edit → Undo**
+   once. Only the `X` should disappear and the tab should become clean.
+7. Quit and relaunch with the same isolated profile. Verify the settings,
+   Dark appearance and independent fonts in all four views again. The copy
+   should reopen clean and show the original text. The Undo check belongs
+   before the restart.
+8. In **Settings**, use **Reset to Defaults** and **Apply** to restore the
+   starting values of the fresh profile. If those values were customized for
+   the exercise, re-enter the recorded values and choose **Apply** instead.
+   Check the theme, families and sizes in Settings and across all four views.
+   Confirm the extracted original and the copy both still match the extracted
+   archive bytes, then quit and remove only the exercise copy and profile.
+
+See the [Settings dialog tests](../frontend/src/components/SettingsDialog.test.tsx)
+and the [native walkthrough](../tools/native-acceptance.mjs). On Windows and
+Linux, the [appearance checks](../tools/appearance-acceptance.mjs) measure
+the paragraph glyph widths in the native WebView and verify persisted settings
+after a normal quit and relaunch in the isolated profile.
+
 ## Saving and recovering documents
 
 | Example | Expected result | Help and checks |
@@ -393,7 +446,7 @@ For installed results check the version and provider in the linked evidence.
 | Edit a table | Markdown conventions | Existing | [Undo one table cell edit](#undo-one-table-cell-edit) |
 | Map Split selections and scrolling | Markdown conventions | Partial | The export example covers a link label. Add a dashed block fallback and scroll check beside it. [Sync tests](../frontend/src/lib/previewSync.test.ts) |
 | Read rendered line numbers | Appearance and settings | Partial | The ZIP walkthrough covers WYSIWYG. Add standalone Preview beside it. [Preview tests](../frontend/src/components/EditorView.previewLineNumbers.test.tsx) |
-| Change theme and independent fonts | Appearance and settings | Missing | Compare one paragraph in both editors after changing only the source font and switching theme. [Settings tests](../frontend/src/components/SettingsDialog.test.tsx) |
+| Change theme and independent fonts | Appearance and settings | Missing | [Change theme and fonts independently](#change-theme-and-fonts-independently) is pending an isolated desktop walkthrough. |
 | Highlight explicit and unlabeled fences | Code and diagrams | Existing | [Rendering and export](#rendering-and-html-export), including mixed and over-budget cases |
 | Render Mermaid and DOT offline | Code and diagrams | Existing | Technical writing |
 | Render PlantUML components | Code and diagrams | Existing | Original and edited component examples |
