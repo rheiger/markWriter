@@ -163,6 +163,51 @@ async function editRenderedProbe() {
   await run(`const p=[...document.querySelectorAll('[data-active=true] .tiptap p')].find(e=>e.textContent==='Before paragraph.');p.parentElement.focus();const r=document.createRange();r.setStart(p.firstChild,0);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);document.execCommand('insertText',false,'Edited ');`)
   await waitFor(async () => (await snapshot()).document.content.includes('Edited Before paragraph.'), 'rendered history edit')
 }
+// Exercise the guide with real editor history and native file I/O on fresh copies.
+async function verifyTableExercise() {
+  const sample = join(root, 'tools/fixtures/source-fidelity/installed.input.md')
+  const original = await readFile(sample, 'utf8')
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  assert.equal(digest(original), '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e')
+  const body = original.slice(0, -1)
+  const blank = '\n\n|  |  |\n| --- | --- |\n|  |  |\n\n'
+  for (const [name, eol, suffix] of [['lf', '\n', '\n'], ['crlf', '\r\n', '']]) {
+    const path = join(fixtureDir, 'table-' + name + '.md')
+    const bytes = table => (body + table).replaceAll('\n', eol) + suffix
+    const empty = bytes(blank)
+    const edited = bytes(blank.replace(/\|  \|  \|\n\n$/, '| X |  |\n\n'))
+    await writeFile(path, bytes(''), { flag: 'wx' })
+    const doc = (await action('open', path)).document
+    await menu('View', 'Source')
+    await waitFor(() => run('return document.activeElement.matches(".cm-content")'), 'table Source focus')
+    const expectEdit = (content, description) => waitFor(async () => {
+      const current = (await snapshot()).document
+      return current.id === doc.id && current.isDirty && current.content === content
+    }, description)
+    await action('selectSource', body.length)
+    await click('//button[@title="Insert Table"]')
+    await click('//*[@role="gridcell" and @aria-label="2 columns, 2 rows"]')
+    await expectEdit(empty, 'blank table after last paragraph')
+    await run(`document.querySelector('[data-active=true] .cm-content').focus()
+      window.__MARKWRITER_ACCEPTANCE__.selectSource(arguments[0])
+      document.execCommand('insertText', false, 'X')`, body.length + blank.lastIndexOf('|  |  |') + 2)
+    await expectEdit(edited, 'only the first body cell changes')
+    await menu('Edit', 'Undo')
+    await expectEdit(empty, 'Undo retains the table')
+    await menu('Edit', 'Redo')
+    await expectEdit(edited, 'Redo restores the cell')
+    await action('save')
+    assert.deepEqual(await readFile(path), Buffer.from(edited))
+    await action('close', doc.id)
+    const reopened = (await action('open', path)).document
+    assert.equal(reopened.content, edited)
+    assert.equal(reopened.isDirty, false)
+    await action('close', reopened.id)
+    console.log('Table exercise passed', name, Buffer.byteLength(edited), digest(edited))
+  }
+  assert.equal(await readFile(sample, 'utf8'), original)
+}
+
 const alpha3Cases = [], alpha3Evidence = { languages: [], viewports: [] }
 
 try {
@@ -245,6 +290,8 @@ try {
   assert.equal((await snapshot()).document.isDirty, false)
   assert.deepEqual(await readFile(viewPath), Buffer.from(viewSource))
   await action('close', viewDoc.id)
+  await verifyTableExercise()
+  alpha3Cases.push('2×2 sample table insertion, cell Undo and Redo, exact native save and reopen for LF and CRLF')
   await action('activate', originalTab.id)
   alpha3Cases.push('CRLF Markdown comparison in side-by-side and full unified layouts, View menu checked states, pane focus, read-only Preview, retained source selection/scroll, dirty Close Cancel and byte-exact Undo')
   const expectedVersion = JSON.parse(await readFile(join(root, 'frontend', 'package.json'), 'utf8')).version
