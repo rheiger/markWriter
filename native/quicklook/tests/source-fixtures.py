@@ -55,6 +55,13 @@ def main():
         fences.append(f"~~~{label}\n{source}~~~\n")
     add("visual", "source-fences.md", "\n".join(fences), "markdown",
         [(keyword, "@interface"), (keyword, "constexpr"), (string, '@"Mixed"'), (number, "73")])
+    tests = Path(__file__).resolve().parent
+    add("visual", "colors.spec", (tests / "fixtures/source/colors.spec").read_bytes(), "finder-rpmspec",
+        [(".hljs-comment", "# RPM preview · café"), (".hljs-attr", "Name"),
+         (keyword, "%description"), (".hljs-variable", "%{name}")])
+    samples = json.loads((tests.parents[2] / "tools/samples/fixtures.json").read_text(encoding="utf-8"))
+    control = next(item for item in samples if item["name"] == "example.spec")
+    add("limits", "example.spec", control["text"], markers=["Unsupported file type", "Name: fixture", "Version: 1"])
     add("visual", "binary.plist", plistlib.dumps({"key": "value"}, fmt=plistlib.FMT_BINARY),
         markers=["Decoded binary property list", "&lt;string&gt;value&lt;/string&gt;"])
     add("limits", "ambiguous.m", "% @interface Example\nfunction y = square(x)\n  y = x.^2;\nend\n",

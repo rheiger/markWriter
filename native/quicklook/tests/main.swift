@@ -439,6 +439,68 @@ for fixture in sampleCases {
 }
 print("Shared sample renderer tests passed")
 
+do {
+    let fixture = try Data(contentsOf: URL(fileURLWithPath: "native/quicklook/tests/fixtures/source/colors.spec"))
+    let text = String(decoding: fixture, as: UTF8.self)
+    let sample = try Data(contentsOf: sampleFixtures.appendingPathComponent("example.spec"))
+    check(sample == Data("Name: fixture\nVersion: 1\n".utf8), "literal two-line RPM control unchanged")
+    check(qlTypes.contains("com.markwriter.rpm-spec"), "existing RPM declaration")
+    let page = PreviewRenderer.render(data: fixture, extension: "spec")
+    check(page.contains("café") && page.contains("日本語") && page.contains("&lt;tag&gt; &amp;"), "RPM source escaped")
+    func routing(_ source: String, rich: Bool, suffix: String = "spec") {
+        let language = PreviewRenderer.richSourceLanguage(suffix, text: source)
+        let html = PreviewRenderer.render(data: Data(source.utf8), extension: suffix)
+        let label = "RPM .\(suffix) with \(source.utf8.count) bytes, expected rich=\(rich)"
+        check(language == (rich ? "finder-rpmspec" : nil), "RTF route: " + label)
+        check(html.contains("data-language=\"finder-rpmspec\"") == rich, "HTML route: " + label)
+        if !rich { check(html.contains("<pre>") && !html.contains("data-language="), "literal: " + label) }
+    }
+    routing(text, rich: true, suffix: "SPEC")
+    for suffix in ["txt", "rpmspec", "sed"] { routing(text, rich: false, suffix: suffix) }
+    let fields = "Name: demo\nVersion: 1\nRelease: 3\n"
+    let minimal = fields + "%description"
+    routing(" # Name: ignored\r\nversion: 1.0\r\nNAME: demo\r\nRelease: 1%{?dist}\r\n\t%build \t", rich: true)
+    for ambiguous in [
+        String(decoding: sample, as: UTF8.self), fields, "%description\n" + fields,
+        "Name: \t\nVersion: 1\nRelease: 3\n%description", "Name: demo\nVersion: 1\nRelease: # missing\n%build",
+        "Name: demo\n# Version: 1\nRelease: 3\n%description", fields + "# %build", fields + "%description -n extra",
+        fields + "%buildscript", "name: again\n" + minimal, "Version : 1\n" + minimal, "Release:\n" + minimal,
+        "Example package:\n" + minimal, "#!/bin/sh\n" + minimal, "cat <<EOF\n" + minimal + "\nEOF",
+        "Summary: command \\\n" + minimal, "Summary: %{unfinished\n" + minimal + "\n}", "%prep\n" + minimal,
+        "%(echo\n" + minimal + "\n)", "%global foo 1\n" + minimal, "%build\n" + minimal,
+    ] { routing(ambiguous, rich: false) }
+
+    // At the byte boundary only EOF or a complete line separator seals a section.
+    let prefix = "#é" + String(repeating: "x", count: 4096 - minimal.utf8.count - 4) + "\n"
+    let edge = prefix + minimal
+    check(edge.utf8.count == 4096, "RPM boundary fixture length")
+    routing(edge, rich: true)
+    routing(edge + "Suffix", rich: false)
+    routing(edge + "🧪", rich: false)
+    routing(edge + "\n", rich: false)
+    routing("#" + edge, rich: false)
+    let shorter = "#" + prefix.dropFirst(2) + minimal
+    routing(shorter + "\r\nbody", rich: true)
+    routing(" " + shorter + "\r\nbody", rich: false)
+    routing((shorter + "\rbody").replacingOccurrences(of: "\n", with: "\r"), rich: true)
+    routing("#" + String(repeating: "x", count: 4094) + "🧪\n" + minimal, rich: false)
+    for control in ["\0", "\u{1b}", "\u{7f}"] {
+        let binary = text + String(repeating: "x", count: 4096) + control
+        check(PreviewRenderer.richSourceLanguage("spec", text: binary) == nil, "binary .spec cannot take early RTF")
+        check(PreviewRenderer.render(data: Data(binary.utf8), extension: "spec").contains("Binary data"), "binary .spec notice")
+    }
+    let invalid = PreviewRenderer.render(data: fixture + Data([0xff]), extension: "spec")
+    check(invalid.contains("Only UTF-8") && !invalid.contains("<pre"), "invalid UTF-8 after a convincing spec")
+    let exact = text + String(repeating: "x", count: 128 * 1024 - fixture.count)
+    routing(exact, rich: true)
+    routing(exact + "x", rich: false)
+    let large = fixture + Data(repeating: 65, count: PreviewRenderer.limit - fixture.count - 4) + Data("TAIL".utf8)
+    let literal = PreviewRenderer.render(data: large, extension: "spec")
+    check(literal.contains("128 KiB") && literal.contains("TAIL") && !literal.contains("data-language="), "1 MiB RPM stays readable")
+    check(PreviewRenderer.render(data: large + Data([65]), extension: "spec").contains("1 MiB"), "oversize RPM notice")
+}
+print("RPM registration, preamble, RTF and HTML routing tests passed")
+
 let sharedMixedMarkdown = try Data(contentsOf: sampleFixtures.appendingPathComponent("editor-gutters.md"))
 let overLimitMixedMarkdown = sharedMixedMarkdown + Data(repeating: 65, count: PreviewRenderer.limit)
 let overLimitMixedPreview = PreviewRenderer.render(data: overLimitMixedMarkdown, extension: "md")
