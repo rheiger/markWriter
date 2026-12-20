@@ -5,11 +5,14 @@ import StarterKit from '@tiptap/starter-kit'
 import { describe, expect, it } from 'vitest'
 import { AUTO_LIMIT, CODE_LIMIT, createCodeHighlighter, highlightCode } from './codeHighlight'
 import { HighlightedCodeBlock, sourceCodeHighlighting } from './editorCodeHighlight'
+import { quickLookRender } from './quickLookRender'
 import { createHtmlExport } from './htmlExport'
 import { renderMappedMarkdown, toWysiwygHtml } from './markdown'
 
 const owner = { documentId: 'fixture', revision: 0, generation: 1 }
 const fixtures = [
+  { label: 'sed', keyword: 's', code: 's/example/replacement/g' },
+  { label: 'SeD', keyword: 's', code: String.raw`2,$ s/世界😀\/x/<tag>\/y&/gp` },
   { label: 'java', keyword: 'class', code: 'public class Example { String text = "世界😀<tag>&"; }' },
   { label: 'pl', keyword: 'my', code: 'my $message = "Welt😀<tag>&";\nprint $message;' },
   { label: 'awk', keyword: 'BEGIN', code: 'BEGIN { print "Welt😀<tag>&"; }\n$1 ~ /test/ { print $0; }' },
@@ -55,8 +58,8 @@ describe('explicit technical code fences', () => {
     expect(highlightCode(perl, 'perl title="example"').ranges).toEqual(highlightCode(perl, 'pl').ranges)
     expect(highlightCode(perl, 'perl').ranges.length).toBeGreaterThan(0)
     for (const { label, code } of fixtures) {
-      expect(['java', 'perl', 'awk', 'cmake', 'powershell', 'dos', 'ignore']).not.toContain(highlightCode(code).language)
-      expect(highlightCode(code, 'sed').ranges).toEqual([])
+      expect(['java', 'perl', 'awk', 'cmake', 'powershell', 'dos', 'ignore', 'sed']).not.toContain(highlightCode(code).language)
+      expect(highlightCode(code, 'unknown').ranges).toEqual([])
       expect(createCodeHighlighter(false)(code, label).ranges).toEqual([])
     }
     const code = 'class Example {}\n'.repeat(Math.ceil(CODE_LIMIT / 17) + 1)
@@ -102,5 +105,42 @@ describe('normalized automatic fence input', () => {
         expect(!!fence.querySelector('.hljs-keyword')).toBe(highlighted)
       }
     } finally { editor.destroy() }
+  })
+})
+
+describe('explicit sed substitutions', () => {
+  const code = 's/example/replacement/g'
+  it('separates the command, pattern, replacement and flags in Markdown and Finder', async () => {
+    expect(highlightCode(code, 'SeD sample').ranges).toEqual([
+      { from: 0, to: 1, className: 'hljs-keyword' },
+      { from: 2, to: 9, className: 'hljs-regexp' },
+      { from: 10, to: 21, className: 'hljs-symbol' },
+      { from: 22, to: 23, className: 'hljs-meta' },
+    ])
+    const html = await quickLookRender('<html><body></body></html>', '```sed\n' + code + '\n```')
+    const fence = new DOMParser().parseFromString(html, 'text/html').querySelector('pre code')!
+    expect(fence.textContent).toBe(code + '\n')
+    expect([...fence.querySelectorAll('[class^=hljs-]')].map(el => el.textContent))
+      .toEqual(['s', 'example', 'replacement', 'g'])
+  })
+
+  it('handles comments, addresses and escaped delimiters without evaluating text', () => {
+    const input = '# 😀\r\n' + String.raw`/a\/b/,$ s#x\#y#$(echo 😀)\#z#2p`
+    const tokens = highlightCode(input, 'sed').ranges.map(({ from, to, className }) => [className, input.slice(from, to)])
+    expect(tokens).toEqual([
+      ['hljs-comment', '# 😀'], ['hljs-number', '/a\\/b/'], ['hljs-number', '$'],
+      ['hljs-keyword', 's'], ['hljs-regexp', 'x\\#y'], ['hljs-symbol', '$(echo 😀)\\#z'], ['hljs-meta', '2p'],
+    ])
+    const escapes = '\\'.repeat(2000)
+    expect(highlightCode('s/' + escapes + '/y/g', 'sed').ranges[1].to).toBe(2002)
+  })
+
+  it('leaves unsupported, incomplete and oversized lines plain and preserves later fences', () => {
+    const highlight = createCodeHighlighter(true)
+    for (const input of ['s/a/b', 's/a/b\\/', 's/a/b/e', 'echo "$HOME"', 'sed s/a/b/g', 's/' + '\\'.repeat(2001) + '/y/g',
+      's/' + 'x'.repeat(2048) + '/y/g', (code + '\n').repeat(180)]) {
+      expect(highlight(input, 'sed').ranges).toEqual([])
+    }
+    expect(highlight(code, 'sed').ranges).toHaveLength(4)
   })
 })
