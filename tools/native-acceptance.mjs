@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { codeFixtureCases } from './code-fixtures.mjs'
 import { verifyNativeWorkerResponse } from './worker-response-acceptance.mjs'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
 import { resolve, join } from 'node:path'
@@ -165,7 +165,18 @@ async function editRenderedProbe() {
 }
 // Exercise the guide with real editor history and native file I/O on fresh copies.
 async function verifyTableExercise() {
-  const sample = join(root, 'tools/fixtures/source-fidelity/installed.input.md')
+  // One-time release rehearsal only. Never introduce a network dependency into ordinary acceptance.
+  const extraction = await mkdtemp(join(fixtureDir, 'published-'))
+  const zip = join(extraction, 'MarkWriter-2.39.1-samples.zip')
+  execFileSync('curl', ['--proto', '=https', '-fsSL', '--retry', '3', '-o', zip,
+    'https://github.com/rheiger/markWriter/releases/download/v2.39.1/MarkWriter-2.39.1-samples.zip'])
+  const archiveDigest = createHash('sha256').update(await readFile(zip)).digest('hex')
+  assert.equal(archiveDigest, 'a806cef8ec9879287d06f8d04a071921100874fe84405985ec2db6a40020bf80')
+  if (process.platform === 'win32') execFileSync('tar', ['-xf', zip, '-C', extraction])
+  else execFileSync('unzip', ['-q', zip, '-d', extraction])
+  assert.equal((await readdir(extraction)).length, 52)
+  console.log('Published extraction verified', archiveDigest)
+  const sample = join(extraction, 'source-fidelity.md')
   const original = await readFile(sample, 'utf8')
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   assert.equal(digest(original), '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e')
