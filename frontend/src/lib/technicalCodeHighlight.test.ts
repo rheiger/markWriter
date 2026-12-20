@@ -135,6 +135,13 @@ describe('explicit sed substitutions', () => {
     expect(highlightCode('s/' + escapes + '/y/g', 'sed').ranges[1].to).toBe(2002)
   })
 
+  it('declines bracket expressions in patterns and addresses without splitting on their delimiters', () => {
+    for (const input of ['s/[^/]/g', 's#[^#]#p', 's/[ab]/x/g', '/[^/s/x/y/g', '1,/[^/s/x/y/g', '/[ab]/s/x/y/g']) {
+      expect(highlightCode(input, 'sed').ranges).toEqual([])
+    }
+    expect(highlightCode(String.raw`/\[/s/\[/[x]/g`, 'sed').ranges).toHaveLength(5)
+  })
+
   it('leaves unsupported, incomplete and oversized lines plain and preserves later fences', () => {
     const highlight = createCodeHighlighter(true)
     for (const input of ['s/a/b', 's/a/b\\/', 's/a/b/e', 'echo "$HOME"', 'sed s/a/b/g', 's/' + '\\'.repeat(2001) + '/y/g',
