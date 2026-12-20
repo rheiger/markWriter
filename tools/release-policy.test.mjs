@@ -36,7 +36,27 @@ test('release checks carry forward across the 2.39 to 2.40 boundary', () => {
   assert.equal(releaseChecksFor('2.36.4').installedUpdates, true)
   assert.equal(releaseChecksFor('2.33.2').previewGutters, false)
   assert.equal(releaseChecksFor('2.33.3').previewGutters, true)
-  assert.throws(() => releaseChecksFor('2.41.1'), /No verified rollback baseline/)
+  assert.throws(() => releaseChecksFor('2.42.1'), /No verified rollback baseline/)
   assert.throws(() => releaseChecksFor('3.0.1'), /No verified rollback baseline/)
   assert.throws(() => rollbackBaselineFor('2.40.invalid'), /No verified rollback baseline/)
+})
+
+test('2.41 keeps all 2.40 checks and rolls back to the published 2.40.2 binaries', () => {
+  const { baseline: previous, ...checks } = releaseChecksFor('2.40.2')
+  assert.equal(previous.version, '2.39.1')
+  for (const version of ['2.41.1', '2.41.2', '2.41.12']) {
+    const { baseline, ...current } = releaseChecksFor(version)
+    assert.deepEqual(current, checks)
+    assert.equal(baseline.version, '2.40.2')
+    assert.equal(baseline.source, '2d750f497f932ce5165b7dc5062e8fe5e7aaaad9')
+    assert.deepEqual(Object.keys(baseline.packages).sort(), Object.keys(previous.packages).sort())
+    for (const [target, pins] of Object.entries(baseline.packages)) {
+      for (const key of ['packageSha256', 'executableSha256']) {
+        assert.match(pins[key], /^[0-9a-f]{64}$/)
+        assert.notEqual(pins[key], previous.packages[target][key])
+      }
+      assert.notEqual(pins.packageSha256, pins.executableSha256)
+    }
+  }
+  assert.throws(() => rollbackBaselineFor('2.42.2'), /No verified rollback baseline/)
 })

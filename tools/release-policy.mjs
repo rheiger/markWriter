@@ -98,12 +98,33 @@ const pi240RollbackBaseline = Object.freeze({
   },
 })
 
+// Published v2.40.2 SHA256SUMS digest: 0356930bd881721bc42a220cb13654bdc7ab995b692b915915dc1f03843e401d
+const pi241RollbackBaseline = Object.freeze({
+  version: '2.40.2',
+  source: '2d750f497f932ce5165b7dc5062e8fe5e7aaaad9',
+  packages: {
+    'macos-arm64': {
+      packageSha256: 'a05fa4da7772b82f121be8de82aa23510a892c62893cc85c9818929f9f3f4965',
+      executableSha256: 'a0307dd81e06bfbc3490012198daa59d919aa2cc9f5f76ed45d43dea44a9632f',
+    },
+    'windows-x64': {
+      packageSha256: 'f6f25a52e0875a5fcc04557a17dbbe030870e6042eb5142b06008ec4cd18b2b7',
+      executableSha256: '907c74116ac5cafa1fc73e438d16297ca94e26a6ee8af300372b1862705a6315',
+    },
+    'ubuntu-26.04-x64': {
+      packageSha256: '568656fb7f80086961396fcc411c679ee3348ee8dfe2c12a3ea59d597bc44ef0',
+      executableSha256: '720801233b3b4b2510b6761c8570c2b637a3c207da80b750935398409000e93d',
+    },
+  },
+})
+
 const rollbackBaselines = new Map([
   [36, pi236RollbackBaseline],
   [37, pi237RollbackBaseline],
   [38, pi238RollbackBaseline],
   [39, pi239RollbackBaseline],
   [40, pi240RollbackBaseline],
+  [41, pi241RollbackBaseline],
 ])
 
 // Capabilities carry forward. A new PI must still pin a verified baseline.
