@@ -656,6 +656,30 @@ try {
       for (const editorMode of ['Markdown', 'WYSIWYG']) {
         await mode(editorMode)
         const style = await run(`const t=document.querySelector('.toolbar'),s=getComputedStyle(t),dark=arguments[0]==='Dark'||arguments[0]==='Auto'&&matchMedia('(prefers-color-scheme: dark)').matches,primary=dark?'rgb(26, 26, 26)':'rgb(255, 255, 255)',secondary=dark?'rgb(45, 45, 45)':'rgb(248, 249, 250)',text=dark?'rgb(255, 255, 255)':'rgb(33, 37, 41)',buttons=[...t.querySelectorAll('button,select')].filter(e=>e.getBoundingClientRect().width>0);return {width:innerWidth,mode:arguments[1],theme:arguments[0],dark,background:s.backgroundColor,expectedBackground:secondary,text:s.color,expectedText:text,primary,withinViewport:buttons.every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}),fontBackground:getComputedStyle(t.querySelector('select')).backgroundColor,colorScheme:s.colorScheme}`, name, editorMode)
+        if (width === 1024 && name !== 'Auto') {
+          const surfaces = editorMode === 'Markdown' ? ['.cm-content', '.markwriter-preview'] : ['.tiptap']
+          const tokens = [['keyword', 's'], ['regexp', 'example'], ['symbol', 'replacement'], ['meta', 'g'],
+            ['attr', 'Name'], ['comment', '# offline'], ['keyword', '%build'], ['variable', '%{name}']]
+          style.fenceColors = await waitFor(() => run(`
+            const rows = []
+            for (const surface of arguments[0]) {
+              const root = document.querySelector('[data-active=true] ' + surface)
+              for (const [scope, text] of arguments[1]) {
+                const el = [...root.querySelectorAll('.hljs-' + scope)].find(el => el.textContent === text)
+                if (!el) return false
+                const color = getComputedStyle(el).color
+                let parent = el
+                while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement
+                rows.push({surface, scope, text, color, background: parent && getComputedStyle(parent).backgroundColor})
+              }
+            }
+            return rows`, surfaces, tokens), name + ' technical token colors in ' + editorMode)
+          for (const surface of surfaces) {
+            const colors = style.fenceColors.filter(row => row.surface === surface).map(row => row.color)
+            assert.equal(new Set(colors.slice(0, 4)).size, 4, 'Distinct sed colors in ' + surface)
+            assert.equal(new Set(colors.slice(4)).size, 4, 'Distinct RPM colors in ' + surface)
+          }
+        }
         style.windowBounds = windowBounds
         assert.equal(style.background, style.expectedBackground)
         assert.equal(style.text, style.expectedText)
