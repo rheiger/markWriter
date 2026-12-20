@@ -2,11 +2,26 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readSampleEntries } from './samples/fixtures.mjs'
+import { execFileSync } from 'node:child_process'
+import { readdir } from 'node:fs/promises'
 
 async function verifyDraftMove({ dir, original, secondary, switchTo, handles, moveTab, run, click, menu, action, snapshot, wait }) {
-  // Match the downloadable v2.40.2 samples without fetching anything in CI.
-  const entries = new Map((await readSampleEntries()).map(({ name, data }) => [name, data]))
+  // One-time hosted rehearsal only. Never merge this network dependency.
+  const extraction = join(dir, 'published-241')
+  await mkdir(extraction)
+  const zip = join(dir, 'MarkWriter-2.40.2-samples.zip')
+  execFileSync('curl', ['--proto', '=https', '-fsSL', '--retry', '3', '-o', zip,
+    'https://github.com/rheiger/markWriter/releases/download/v2.40.2/MarkWriter-2.40.2-samples.zip'])
+  const archiveDigest = createHash('sha256').update(await readFile(zip)).digest('hex')
+  assert.equal(archiveDigest, 'a806cef8ec9879287d06f8d04a071921100874fe84405985ec2db6a40020bf80')
+  if (process.platform === 'win32') execFileSync('tar', ['-xf', zip, '-C', extraction])
+  else execFileSync('unzip', ['-q', zip, '-d', extraction])
+  assert.equal((await readdir(extraction)).length, 51)
+  console.log('Verified fresh published archive', archiveDigest)
+  const entries = new Map()
+  for (const name of ['source-fidelity.md', 'editor-gutters.md']) {
+    entries.set(name, await readFile(join(extraction, name)))
+  }
   const originals = [
     { title: 'editor-gutters.md', hash: 'c77f6999e534121b25b822eb85de697426aa77f2981a9bc3bacd988dab88138f', word: 'Editor', insert: 'X', ending: 'LF' },
     { title: 'source-fidelity.md', hash: '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e', word: 'Intro', insert: 'Y', ending: 'CRLF' },
