@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.40.2
+
+- Highlight explicit `sed` substitutions and `rpmspec` metadata, sections and macro references in Markdown. Automatic detection and standalone file handling are unchanged.
+- Add a [table exercise](docs/examples.md#undo-one-table-cell-edit) with a one-cell Undo and Redo check for the existing fidelity sample.
+
+[Release notes](docs/releases/2.40.2.md) · [Installation and rollback](docs/install-2.40.md)
+
 ## 2.39.1
 
 - Add [offline editing exercises](docs/examples.md#everyday-editing) for wrapped selections, Find and Replace, and independent drafts in two tabs.
