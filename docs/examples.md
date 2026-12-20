@@ -157,6 +157,85 @@ See [tab menu tests](../frontend/src/components/DocumentTabs.test.tsx),
 the [ownership contract](document-ownership.md). Compare the files even
 if both tabs look clean.
 
+### Move a draft without losing Undo
+
+**Help topic — Files and recovery** · `editor-gutters.md` and `source-fidelity.md`
+
+Use the [gutter sample](../tools/fixtures/editor-gutters/source.md) and
+the [fidelity sample](../tools/fixtures/source-fidelity/installed.input.md)
+from the downloaded ZIP. Start with a fresh isolated profile and one
+window. Prepare the two pairs of disposable files with the Node commands
+below. In the first round, move the gutter copy (LF with a final newline).
+In the second round, repeat with fresh copies and move the fidelity copy
+(CRLF without a final newline).
+
+1. Open both copies for the round in the first window. Choose **View →
+   Source** for both. In the gutter copy type `X` immediately before
+   `Editor` in `# Editor gutter sample`. In the fidelity copy type `Y`
+   before `Intro paragraph.`. Both tabs should have unsaved dots.
+2. Choose **Window → New Window**. Return to the first window and select
+   `XEditor` or `YIntro` in the copy to move. Right-click its tab, choose
+   **Move Tab to Window…**, and pick the new window. The destination
+   should activate the moved tab with its selection and unsaved dot.
+   The first window should still have the other dirty draft. Try **File →
+   Open** for the moved path from the first window. The destination
+   should receive focus without opening a second tab for that path.
+3. In the destination, open **View → Compare with Saved Markdown…**.
+   Check the original first line under **Saved Markdown** and the same
+   line with the single new letter under **Current Markdown**. Close the
+   comparison. Choose **Edit → Undo** and expect the original line and a
+   clean tab. Check that the other edit and its dot stay in the first
+   window. Return to the destination and choose **Edit → Redo**. Expect
+   the moved edit and dot back.
+4. In the first window, verify the other edit and dot are still there.
+   Undo it there. Only that edit and its dot should disappear. Check the
+   moved edit and dot in the destination, then redo the other edit in the
+   first window. Back in the destination, choose **Window → Close Window**
+   and click **Cancel** in the unsaved-changes prompt for the moved copy.
+   The window and its dirty draft should remain. Check both copies on disk
+   before saving.
+5. Choose **File → Save** in the destination. The dot should clear. Close
+   the moved tab and reopen the same copy in **Source**. Expect the edit
+   and a clean tab. Close it again. In the first window, close the other
+   tab and **Discard** its edit. Check the saved bytes, the discarded
+   copy's original bytes and both extracted originals. Close the now
+   empty destination window before the next round.
+
+Start `node` (Node 24+) in a fresh ZIP extraction before step 1. Paste
+this block and leave the prompt open. The originals stay at the ZIP root.
+
+```js
+const fs = require('node:fs')
+const names = ['editor-gutters.md', 'source-fidelity.md']
+const rounds = ['move-lf', 'move-crlf']
+const originals = names.map(name => fs.readFileSync(name))
+const [gutter, fidelity] = originals.map(bytes => bytes.toString('utf8'))
+const baseline = [gutter, fidelity.replace(/\n$/, '').replaceAll('\n', '\r\n')]
+const edited = [gutter.replace('# Editor', '# XEditor'), 'Y' + baseline[1]]
+for (const dir of rounds) {
+  fs.mkdirSync(dir)
+  names.forEach((name, index) => fs.writeFileSync(`${dir}/${name}`, baseline[index], { flag: 'wx' }))
+}
+function checkMove(round, saved) {
+  names.forEach((name, index) => {
+    const expected = saved && index === round ? edited[index] : baseline[index]
+    console.log(name, fs.readFileSync(name).equals(originals[index]),
+      fs.readFileSync(`${rounds[round]}/${name}`).equals(Buffer.from(expected)))
+  })
+}
+```
+
+Open the copies from `move-lf` in round one and from `move-crlf` in round
+two. At the end of step 4 run `checkMove(0, false)` or `checkMove(1, false)`
+for the respective round. At the end of step 5 run `checkMove(0, true)` or
+`checkMove(1, true)`. Expect `true true` on both filename rows each time.
+A changed original, wrong destination or altered line ending fails the check.
+
+After both rounds, exit Node with `.exit`, quit the isolated app and remove
+only the `move-lf` and `move-crlf` folders and the profile you created for
+this exercise. See the [workspace tests](../frontend/src/lib/windowWorkspace.test.ts)
+and the [native window checks](../tools/window-acceptance.mjs).
+
 ### Undo one table cell edit
 
 **Help topic — Markdown conventions** · `source-fidelity.md`
@@ -309,7 +388,7 @@ For installed results check the version and provider in the linked evidence.
 | Restore a backup generation | Files and recovery | Existing | Explicit Save backups and isolated desktop walkthrough |
 | Recover a session and discard a draft | Files and recovery | Existing | Workspace recovery and Discard |
 | Reload or save a copy after an outside change | Files and recovery | Partial | Recovery covers conflicts. Adapt the [external change check](../tools/external-file-acceptance.mjs) into a warning and Save a Copy exercise. |
-| Move a tab to another window | Files and recovery | Missing | Repeat the two-draft exercise across windows and verify history after transfer. [Window tests](../frontend/src/lib/windowWorkspace.test.ts) |
+| Move a tab to another window | Files and recovery | Missing | [Move a draft without losing Undo](#move-a-draft-without-losing-undo) is pending an isolated desktop walkthrough. |
 | Format text and toggle tasks | Markdown conventions | Partial | Fidelity covers lists and breaks. Add a checkbox round trip using the guide’s small document. |
 | Edit a table | Markdown conventions | Existing | [Undo one table cell edit](#undo-one-table-cell-edit) |
 | Map Split selections and scrolling | Markdown conventions | Partial | The export example covers a link label. Add a dashed block fallback and scroll check beside it. [Sync tests](../frontend/src/lib/previewSync.test.ts) |

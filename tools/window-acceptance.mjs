@@ -1,6 +1,149 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readSampleEntries } from './samples/fixtures.mjs'
+
+async function verifyDraftMove({ dir, original, secondary, switchTo, handles, moveTab, run, click, menu, action, snapshot, wait }) {
+  // Match the downloadable v2.40.2 samples without fetching anything in CI.
+  const entries = new Map((await readSampleEntries()).map(({ name, data }) => [name, data]))
+  const originals = [
+    { title: 'editor-gutters.md', hash: 'c77f6999e534121b25b822eb85de697426aa77f2981a9bc3bacd988dab88138f', word: 'Editor', insert: 'X', ending: 'LF' },
+    { title: 'source-fidelity.md', hash: '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e', word: 'Intro', insert: 'Y', ending: 'CRLF' },
+  ].map(sample => {
+    const bytes = entries.get(sample.title)
+    assert.ok(bytes, `Missing downloadable sample ${sample.title}`)
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sample.hash, sample.title)
+    const text = bytes.toString('utf8')
+    const before = sample.ending === 'CRLF' ? text.slice(0, -1).replaceAll('\n', '\r\n') : text
+    const anchor = before.indexOf(sample.word)
+    assert.ok(anchor >= 0 && anchor < before.indexOf('\n'), `First-line selection for ${sample.title}`)
+    const edited = before.slice(0, anchor) + sample.insert + before.slice(anchor)
+    return { ...sample, bytes, before, edited, anchor, head: anchor + sample.word.length + 1 }
+  })
+  const samples = join(dir, 'move-samples')
+  await mkdir(samples)
+  for (const draft of originals) await writeFile(join(samples, draft.title), draft.bytes, { flag: 'wx' })
+
+  const getTab = draft => `//button[@role="tab" and contains(@title,"${draft.title}")]`
+  const firstLine = text => text.split(/\r?\n/, 1)[0]
+  const unsaved = 'dialog[aria-label="Unsaved changes"][open]'
+  const expectPrompt = draft => wait(() => run(`return document.querySelector(arguments[0])?.textContent.includes(arguments[1])`,
+    unsaved, draft.title), `unsaved-changes prompt for ${draft.title}`)
+  const expectDraft = (draft, dirty) => wait(async () => {
+    const doc = (await snapshot()).document
+    return doc?.id === draft.id && doc.isDirty === dirty && doc.content === (dirty ? draft.edited : draft.before)
+      && doc.savedContent === draft.before && await run(
+        `const tab = document.querySelector('[role=tab][aria-selected=true]');
+        return tab?.title.endsWith(arguments[0]) && !!tab.querySelector('[aria-label=Unsaved]')===arguments[1];`,
+        draft.title, dirty)
+  }, `${draft.title}: ${dirty ? 'only the intended edit and the unsaved dot' : 'saved baseline and clean tab'}`)
+
+  for (const movedIndex of [0, 1]) {
+    const folder = join(samples, movedIndex === 0 ? 'move-lf' : 'move-crlf')
+    await mkdir(folder)
+    const drafts = []
+    await switchTo(original)
+    for (const sample of originals) {
+      const path = join(folder, sample.title)
+      await writeFile(path, sample.before, { flag: 'wx' })
+      const opened = (await action('open', path)).document
+      const draft = { ...sample, path, id: opened.id, canonical: opened.path }
+      drafts.push(draft)
+      await menu('View', 'Source')
+      await wait(() => run('return !!document.querySelector("[data-active=true] .cm-content")'), 'Source editor mounted')
+      await run('document.querySelector("[data-active=true] .cm-content").focus()')
+      await action('selectSource', draft.anchor)
+      assert.equal(await run('return document.execCommand("insertText",false,arguments[0])', draft.insert), true)
+      await expectDraft(draft, true)
+    }
+    const moved = drafts[movedIndex]
+    const other = drafts[1 - movedIndex]
+    await click(getTab(moved))
+    await wait(() => run(`return document.querySelector('[data-active=true] .cm-content')
+      ?.closest('[data-document-id]')?.dataset.documentId===arguments[0]`, moved.id), 'moved source editor mounted')
+    await action('selectSource', moved.anchor, moved.head)
+    const selection = { anchor: moved.anchor, head: moved.head }
+    const readSelection = () => run('return window.__MARKWRITER_ACCEPTANCE__.sourceInfo()?.selection')
+    assert.deepEqual(await readSelection(), selection, 'selected the edited word before moving')
+    const revision = (await snapshot()).document.revision
+    await moveTab(moved.title)
+    await wait(async () => !(await snapshot()).documents.some(doc => doc.id === moved.id), 'source relinquished moved draft')
+    await action('open', moved.path)
+    assert.ok(!(await snapshot()).documents.some(doc => doc.path === moved.canonical), 'duplicate open stays in the owning window')
+
+    await switchTo(secondary)
+    await expectDraft(moved, true)
+    const state = await snapshot()
+    assert.equal(state.documents.filter(doc => doc.path === moved.canonical).length, 1)
+    assert.equal(state.document.revision, revision)
+    await wait(() => run('return !!window.__MARKWRITER_ACCEPTANCE__.sourceInfo()'), 'destination source editor mounted')
+    assert.deepEqual(await readSelection(), selection, 'destination retained the exact selection')
+    await menu('View', 'Compare with Saved Markdown…')
+    await wait(() => run(`const dialog = document.querySelector('dialog[open]');
+      if (!dialog?.getAttribute('aria-label')?.endsWith(arguments[0])) return false;
+      const lines = ['removed','added'].map(kind => [...dialog.querySelectorAll('.comparison-line.'+kind)]);
+      return lines.every((matches,index) => matches.length===1 &&
+        matches[0].querySelector('code')?.textContent===arguments[index+1] &&
+        matches[0].querySelector('small')?.textContent===arguments[3]);`,
+    moved.title, firstLine(moved.before), firstLine(moved.edited), moved.ending), 'moved draft comparison has the exact saved/current first line and ending')
+    await click('//dialog//button[normalize-space(.)="Close"]')
+    await menu('Edit', 'Undo')
+    await expectDraft(moved, false)
+    await switchTo(original)
+    await click(getTab(other))
+    await expectDraft(other, true)
+    await switchTo(secondary)
+    await menu('Edit', 'Redo')
+    await expectDraft(moved, true)
+
+    await switchTo(original)
+    await expectDraft(other, true)
+    await menu('Edit', 'Undo')
+    await expectDraft(other, false)
+    await switchTo(secondary)
+    await expectDraft(moved, true)
+    await switchTo(original)
+    await menu('Edit', 'Redo')
+    await expectDraft(other, true)
+
+    await switchTo(secondary)
+    await expectDraft(moved, true)
+    await menu('Window', 'Close Window')
+    await expectPrompt(moved)
+    await click('//dialog//button[normalize-space(.)="Cancel"]')
+    await wait(() => run('return !document.querySelector("dialog[open]")'), 'window close canceled with moved draft')
+    assert.equal((await handles()).length, 2)
+    await expectDraft(moved, true)
+    for (const draft of drafts) assert.deepEqual(await readFile(draft.path), Buffer.from(draft.before), `unsaved copy ${draft.title}`)
+
+    await menu('File', 'Save')
+    await wait(async () => {
+      const doc = (await snapshot()).document
+      return doc?.id === moved.id && !doc.isDirty && doc.savedContent === moved.edited
+    }, 'moved copy saved through File menu')
+    assert.deepEqual(await readFile(moved.path), Buffer.from(moved.edited))
+    await menu('File', 'Close Tab')
+    await wait(async () => !(await snapshot()).documents.some(doc => doc.id === moved.id), 'saved moved tab closed')
+    const reopened = (await action('open', moved.path)).document
+    assert.equal(reopened.path, moved.canonical)
+    assert.equal(reopened.content, moved.edited)
+    assert.equal(reopened.isDirty, false)
+    await menu('File', 'Close Tab')
+    await wait(async () => !(await snapshot()).documents.some(doc => doc.id === reopened.id), 'reopened moved tab closed')
+
+    await switchTo(original)
+    await expectDraft(other, true)
+    await menu('File', 'Close Tab')
+    await expectPrompt(other)
+    await click('//dialog//button[normalize-space(.)="Discard"]')
+    await wait(async () => !(await snapshot()).documents.some(doc => doc.id === other.id), 'companion discarded in the original window')
+    assert.deepEqual(await readFile(other.path), Buffer.from(other.before))
+    assert.deepEqual(await readFile(moved.path), Buffer.from(moved.edited))
+    for (const draft of originals) assert.deepEqual(await readFile(join(samples, draft.title)), draft.bytes, `unchanged original ${draft.title}`)
+    console.log(`Draft move passed for ${moved.title} (${moved.ending})`)
+  }
+}
 
 export async function verifyMultiWindow({
   dir, run, click, menu, mode, action, snapshot, wait, restartApplication, windowCommand, pointer,
@@ -50,6 +193,8 @@ export async function verifyMultiWindow({
     const target = '//dialog[@aria-label="Move Tab to Window"]//button[not(@disabled) and normalize-space(.)!="New Window" and normalize-space(.)!="Cancel"]'
     await click(target)
   }
+
+  await verifyDraftMove({ dir, original, secondary, switchTo, handles, moveTab, run, click, menu, action, snapshot, wait })
 
   const drafts = []
   for (const editorMode of ['Markdown', 'WYSIWYG']) {
@@ -153,6 +298,7 @@ export async function verifyMultiWindow({
   assert.equal((await handles()).length, 2)
   return [
     'independent windows, window list and shared default editor preference',
+    'sample LF and CRLF draft moves preserve single ownership, saved baseline, selection and independent Undo/Redo, with Cancel and exact native Save/reopen',
     'dirty tab moves preserve comparison ownership and Markdown/WYSIWYG Undo and Redo',
     'dirty moved drafts recover in their destination window after interruption and Cancel preserves the window and app',
   ]
