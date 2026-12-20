@@ -73,6 +73,9 @@ async function verifyDraftMove({ dir, original, secondary, switchTo, handles, mo
     // in front so only a real focus request can reactivate the moved draft.
     await switchTo(secondary)
     await expectDraft(moved, true)
+    await wait(() => run(`const workspace = document.querySelector('.app-workspace')
+      return !!workspace && !workspace.inert && window.__MARKWRITER_ACCEPTANCE__.canReviewQuit()`),
+    'destination finished restoring history and acknowledging the transfer')
     const placeholder = (await action('create')).document
     assert.notEqual(placeholder.id, moved.id)
     await switchTo(original)

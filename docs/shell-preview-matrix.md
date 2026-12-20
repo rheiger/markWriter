@@ -37,10 +37,11 @@ Look for distinct colors on the first comment, `Name`, `%description` and
 MarkWriter checks complete lines within the first 4 KiB of UTF-8. A final
 line without a newline counts only at the end of the file. Each of `Name:`,
 `Version:` and `Release:` must appear once with a simple nonempty value
-before a line containing only `%description` or `%build` and optional
-horizontal whitespace. A release may end in `%{?dist}`. Blank lines,
-comments and simple Summary, License, URL, Source and Source0 fields are
-allowed. Other preambles can fall back to plain text, even for valid RPM
+before an exact `%description` or `%build` heading. Fields and headings
+must start in the first column. A release may end in `%{?dist}`. Blank
+lines, ordinary comments and simple Summary, License, URL, Source and
+Source0 fields are allowed. Indented examples, a byte-order mark and
+comments with macro openers keep the file plain. Other preambles can fall back to plain text, even for valid RPM
 packages. No command runs and no macro expands.
 
 The same check controls the early selectable RTF reply and the HTML path.

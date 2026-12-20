@@ -202,7 +202,7 @@ private struct Probe {
                 let properties = try file.resourceValues(forKeys: [.contentTypeKey])
                 let prefix = output.appendingPathComponent(fixture.filename)
                 let markdown = fixture.language == "markdown"
-                let source = String(data: data, encoding: .utf8)
+                let source = PreviewRenderer.sourceText(data, extension: file.pathExtension)
                 let native = PreviewRenderer.render(data: data, extension: file.pathExtension,
                                                     filename: fixture.filename, lineNumbers: markdown)
                 for marker in fixture.nativeMarkers ?? [] where !native.contains(marker) {
