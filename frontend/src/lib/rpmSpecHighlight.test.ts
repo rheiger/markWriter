@@ -37,6 +37,20 @@ describe('explicit RPM spec fences', () => {
     expect(highlightCode('%'.repeat(2046) + '{}', 'rpmspec').ranges).toEqual([])
   })
 
+  it.each([
+    '%[1 + %{name}]', '%{?cond:\n%{name}\n}', '%(echo\n%{name}\n)',
+    '%{?cond:%{inner}\n%{name}\n}', '%{unfinished\n%{name}', '%global foo %{?cond:\n%{name}\n}',
+    '  %prep\ncp %{name} /tmp/',
+  ])('leaves nested or unsupported input plain in %j', code => {
+    expect(highlightCode(code, 'rpmspec').ranges).toEqual([])
+  })
+
+  it('resumes after a balanced expression and ignores openers in comments', () => {
+    const code = '# %{\n%{?cond:\n%{hidden}\n}\n%{visible}'
+    const tokens = highlightCode(code, 'rpmspec').ranges
+    expect(tokens.map(({ from, to }) => code.slice(from, to))).toEqual(['# %{', '%{visible}'])
+  })
+
   it('applies independent line, block, document and Finder span limits', () => {
     const highlight = createCodeHighlighter(true)
     const line = '#' + 'a'.repeat(2047)
@@ -56,13 +70,17 @@ describe('explicit RPM spec fences', () => {
     const blocks = [
       { label: 'sed', code: sed, tokens: substitution },
       { label: 'RpMsPeC', code: rpm, tokens: expected },
+      {
+        label: 'rpmspec', indent: '  ', code: 'Name: sample\n%description\n%{name}\n%build\ncp %{name} /tmp/\n',
+        tokens: [['hljs-attr', 'Name'], ['hljs-keyword', '%description'], ['hljs-variable', '%{name}'], ['hljs-keyword', '%build']],
+      },
       { label: 'spec', code: rpm, tokens: [] },
       { label: 'plain', code: rpm, tokens: [] },
       { label: 'rpmspec', code: '#' + 'a'.repeat(16384) + '\n', tokens: [] },
       { label: 'sed', code: sed, tokens: substitution },
       { label: 'rpmspec', code: rpm, tokens: expected },
     ]
-    const source = blocks.map(({ label, code }) => '```' + label + '\n' + code + '```\n').join('\n')
+    const source = blocks.map(({ label, code, indent = '' }) => ('```' + label + '\n' + code + '```\n').replace(/^(?=.)/gm, indent)).join('\n')
     const initial = EditorState.create({ doc: source, extensions: [markdown(), sourceCodeHighlighting] })
     ensureSyntaxTree(initial, source.length, 1000)
     const state = initial.update({}).state
