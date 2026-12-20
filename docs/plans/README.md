@@ -1,6 +1,6 @@
 # Planning and running a MarkWriter iteration
 
-**[PI 2.37 proposal and kickoff prompt](pi-2.37-kickoff.md)** · [Roadmap](../roadmap.md) · [Live issues](https://github.com/rheiger/markWriter/issues) · [New host setup](../development-setup.md)
+**[PI 2.41 scope and verification](https://github.com/rheiger/markWriter/issues/370)** · [Roadmap](../roadmap.md) · [Live issues](https://github.com/rheiger/markWriter/issues) · [New host setup](../development-setup.md)
 
 ## What changed after PI 2.36
 

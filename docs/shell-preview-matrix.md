@@ -23,8 +23,33 @@ fences. They apply independently of Finder routing.
 Quick Look Markdown previews can color [explicit `sed` and `rpmspec` fences](supported-markdown.md#explicit-sed-and-rpm-spec-fences).
 The `spec` label stays plain. Each fence can use up to 131,072 UTF-16 units,
 16,384 per line and 24,576 spans, subject to shared limits of 262,144 ordinary
-code units and 65,536 spans and the renderer deadline. These labels add no
-standalone file routing. The two-line `example.spec` sample remains literal.
+code units and 65,536 spans and the renderer deadline. Standalone sed stays
+plain. Finder checks the contents of `.spec` files separately.
+
+## RPM spec files
+
+Select the [positive fixture](../native/quicklook/tests/fixtures/source/colors.spec)
+in Finder. Press Space, then close Quick Look and show the Preview pane.
+Look for distinct colors on the first comment, `Name`, `%description` and
+`%{name}`. The `printf` line should stay plain. Repeat with the two-line
+`example.spec` from the sample ZIP. Both lines should remain literal.
+
+MarkWriter checks complete lines within the first 4 KiB of UTF-8. A final
+line without a newline counts only at the end of the file. Each of `Name:`,
+`Version:` and `Release:` must appear once with a simple nonempty value
+before a line containing only `%description` or `%build` and optional
+horizontal whitespace. A release may end in `%{?dist}`. Blank lines,
+comments and simple Summary, License, URL, Source and Source0 fields are
+allowed. Other preambles can fall back to plain text, even for valid RPM
+packages. No command runs and no macro expands.
+
+The same check controls the early selectable RTF reply and the HTML path.
+Source over 128 KiB stays plain within the 1 MiB preview limit. Lines over
+16,384 UTF-16 units or more than 24,576 tokens also trigger fallback.
+The [controlled package probe](../tools/test-quicklook-color-package.sh)
+checks text and colors independently of provider selection. See the
+[PI qualification record](https://github.com/rheiger/markWriter/issues/371)
+for installed observations. The historical table below uses the original sample.
 
 ## Priority cases
 
@@ -45,7 +70,7 @@ standalone file routing. The two-line `example.spec` sample remains literal.
 | `flake.lock` | JSON (`json`) | Exact `flake.lock` plus recognized JSON shape under `com.markwriter.lock-file` | MW Flake fields visible | MW Flake fields visible |
 | `uv.lock` | TOML (`toml`) | Exact `uv.lock` plus recognized uv TOML markers under `com.markwriter.lock-file` | MW uv fields visible | MW uv fields visible |
 | `example.lock` | Literal text | Generic `.lock` is eligible under `com.markwriter.lock-file` and takes unsupported-type fallback | MW literal content | MW literal content |
-| `example.spec` | RPM spec fences (`rpmspec`), literal standalone text | `.spec` under `com.markwriter.rpm-spec`; bounded UTF-8 fallback | MW Name and Version fields visible | MW Name and Version fields visible |
+| `example.spec` | RPM spec fences (`rpmspec`), literal two-line control | `.spec` under `com.markwriter.rpm-spec`, [preamble check](#rpm-spec-files) | MW Name and Version fields visible | MW Name and Version fields visible |
 | `source-fidelity.md`, `technical-writing.md`, `editor-gutters.md`, `example.markdown` | Markdown; explicit code and renderer labels inside the documents | `.md` and `.markdown` under `net.daringfireball.markdown` | MW checked visible prose or heading | MW checked visible prose or heading |
 | `example.mdown`, `example.mkd` | Markdown | Both suffixes declared under `com.markwriter.markdown-alias`, which conforms to the Markdown UTI | MW Markdown heading | MW Markdown heading |
 | `mixed-fences.md` | Markdown. The editor and HTML export can detect unlabeled code within [documented limits](supported-markdown.md#highlighting-unlabeled-code-fences). | `.md` under `net.daringfireball.markdown`. Finder colors recognized explicit labels and leaves unlabeled code plain. | MW heading and prose reviewed; fence-level check open | MW heading and prose reviewed; fence-level check open |

@@ -25,6 +25,20 @@ it('navigates bundled topics and searches their content without changing the doc
   expect(useAppStore.getState().currentDocument).toMatchObject({ content: '# Keep this', isDirty: false })
 })
 
+it('finds Finder RPM limits and the draft and font controls by their menu labels', () => {
+  render(<HelpDialog onClose={vi.fn()} />)
+  const search = screen.getByRole('searchbox', { name: 'Search help' })
+  for (const [query, title, expected] of [
+    ['example.spec', 'Code and diagrams', 'first 4 KiB'],
+    ['Move Tab to Window', 'Files and recovery', 'selection and Undo history'],
+    ['Rendered font', 'Appearance and settings', 'rendered pane of Split'],
+  ]) {
+    fireEvent.change(search, { target: { value: query } })
+    expect(screen.getByRole('heading', { name: title })).toBeVisible()
+    expect(screen.getByRole('article')).toHaveTextContent(expected)
+  }
+})
+
 it('provides an empty search state and returns to all topics when cleared', () => {
   render(<HelpDialog onClose={vi.fn()} />)
   const search = screen.getByRole('searchbox', { name: 'Search help' })
