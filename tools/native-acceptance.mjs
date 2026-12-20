@@ -556,7 +556,7 @@ try {
     alpha3Evidence.languages.push({ info: info || '(unlabeled)', highlighted, code, sourcePreserved: true })
     await action('close', id)
   }
-  alpha3Cases.push('all 24 supported language variants in real CodeMirror, Preview and Tiptap with byte-identical native saves', 'native alias/plain/unknown/convincing-auto/ambiguous-auto and escaped Unicode code')
+  alpha3Cases.push('explicit languages including sed in real CodeMirror, Preview and Tiptap with byte-identical native saves', 'native alias/plain/unknown/convincing-auto/ambiguous-auto and escaped Unicode code')
 
   const controlsSource = '# Alpha3 view controls\n\nBefore paragraph.\n\n```js\nconst value = "😀<script>window.__codeExecuted = true</script>";\n```\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph { a -> b }\n```\n'
   const controlsPath = join(fixtureDir, 'alpha3-controls.md')

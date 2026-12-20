@@ -533,7 +533,7 @@ async function verifyInstalledPackage(){
   alpha3CodeCases.push({index:index+1,info,highlighted,source:true,preview:true,rendered:true})
   await closeCurrentDocument()
  }
- cases.push('ordinary OS Open of 31 code fixtures, 24 language variants, aliases/plain/unknown/detection, both editors and Preview')
+ cases.push('ordinary OS Open of 31 code fixtures, explicit languages including sed, aliases/plain/unknown/detection, both editors and Preview')
  const syntaxOriginal=join(fixture,'syntax-original.md'),syntaxCycled=join(fixture,'syntax-view-cycles.md')
  await writeFile(syntaxOriginal,syntaxSource);await openDocument(syntaxOriginal,'syntax-original.md');await mode(true)
  await wait(()=>run('return !!document.querySelector("[data-active=true] .cm-content [class*=hljs-]")'),'highlighted installed source')
