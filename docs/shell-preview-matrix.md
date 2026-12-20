@@ -41,16 +41,26 @@ before an exact `%description` or `%build` heading. Fields and headings
 must start in the first column. A release may end in `%{?dist}`. Blank
 lines, ordinary comments and simple Summary, License, URL, Source and
 Source0 fields are allowed. Indented examples, a byte-order mark and
-comments with macro openers keep the file plain. Other preambles can fall back to plain text, even for valid RPM
-packages. No command runs and no macro expands.
+comments with macro openers keep the file plain. Other preambles can
+fall back to plain text, even for valid RPM packages. No command runs
+and no macro expands.
 
 The same check controls the early selectable RTF reply and the HTML path.
 Source over 128 KiB stays plain within the 1 MiB preview limit. Lines over
 16,384 UTF-16 units or more than 24,576 tokens also trigger fallback.
 The [controlled package probe](../tools/test-quicklook-color-package.sh)
-checks text and colors independently of provider selection. See the
-[PI qualification record](https://github.com/rheiger/markWriter/issues/371)
-for installed observations. The historical table below uses the original sample.
+checks text and colors independently of provider selection.
+
+| Installed macOS 27.2.1 baseline | Space, Light and Dark | Preview pane, Light and Dark |
+| --- | --- | --- |
+| v2.40.2 `colors.spec` | MW PDF, plain | MW PDF, plain |
+| v2.40.2 `example.spec` | MW PDF, plain | MW PDF, plain |
+
+The [baseline comparison](https://github.com/rheiger/markWriter/issues/371#issuecomment-7890676834)
+matched the verified extension process and timed PDF replies to each
+capture. See the [installed candidate checks](https://github.com/rheiger/markWriter/issues/371)
+for the package identity and results on each surface. The historical table
+below uses the original sample.
 
 ## Priority cases
 
