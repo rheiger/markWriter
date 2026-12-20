@@ -157,6 +157,61 @@ See [tab menu tests](../frontend/src/components/DocumentTabs.test.tsx),
 the [ownership contract](document-ownership.md). Compare the files even
 if both tabs look clean.
 
+### Undo one table cell edit
+
+**Help topic — Markdown conventions** · `source-fidelity.md`
+
+1. Make a fresh copy of the [fidelity sample](../tools/fixtures/source-fidelity/installed.input.md).
+   For an exact check, prepare both copies below first and repeat the steps on each.
+2. Open the copy in **View → Source**. Place the caret just after the
+   period in `Last line.` on line 15, before any newline. Choose **Insert Table**
+   on the toolbar and click the second square in the second row (2 columns
+   × 2 rows including the header). Expect a blank line and then these lines.
+
+   ```markdown
+   |  |  |
+   | --- | --- |
+   |  |  |
+   ```
+
+3. On the bottom row, place the caret between the first two spaces and
+   type `X`. Expect `| X |  |`. Choose **Edit → Undo** once. Only the
+   `X` should disappear. The table, empty right cell and unsaved dot stay.
+4. Choose **Edit → Redo**, save, close and reopen the copy in **Source**.
+   Look for `| X |  |` again and a clean tab. A lost table, changed neighbor,
+   rewrapped paragraph or altered hard break fails the check.
+
+For a byte comparison, start `node` (Node 24+) in a fresh extraction.
+Paste this before step 2 and leave the prompt open. Use only the files
+in `tables`. One starts with LF endings and a final newline, the other
+with CRLF endings and no final newline.
+
+```js
+const fs = require('node:fs')
+const original = fs.readFileSync('source-fidelity.md')
+const body = original.toString().slice(0, -1)
+const crlf = body.replaceAll('\n', '\r\n')
+fs.mkdirSync('tables')
+fs.writeFileSync('tables/lf.md', original, { flag: 'wx' })
+fs.writeFileSync('tables/crlf.md', crlf, { flag: 'wx' })
+```
+
+After step 4 on both files, paste the following. Expect three `true`
+results. The picker adds two line breaks on each side of the table.
+The original LF still follows those breaks in the first copy.
+
+```js
+const table = '\n\n|  |  |\n| --- | --- |\n| X |  |\n\n'
+console.log(fs.readFileSync('tables/lf.md').equals(Buffer.from(body + table + '\n')))
+console.log(fs.readFileSync('tables/crlf.md').equals(Buffer.from(crlf + table.replaceAll('\n', '\r\n'))))
+console.log(fs.readFileSync('source-fidelity.md').equals(original))
+```
+
+Exit with `.exit`, close both copies and remove only the `tables` folder
+you created. Start again from the untouched sample.
+See the [table commands](../frontend/src/lib/tableCommands.test.ts) and
+[picker tests](../frontend/src/components/TablePicker.test.tsx).
+
 ## Saving and recovering documents
 
 | Example | Expected result | Help and checks |
@@ -256,7 +311,7 @@ For installed results check the version and provider in the linked evidence.
 | Reload or save a copy after an outside change | Files and recovery | Partial | Recovery covers conflicts. Adapt the [external change check](../tools/external-file-acceptance.mjs) into a warning and Save a Copy exercise. |
 | Move a tab to another window | Files and recovery | Missing | Repeat the two-draft exercise across windows and verify history after transfer. [Window tests](../frontend/src/lib/windowWorkspace.test.ts) |
 | Format text and toggle tasks | Markdown conventions | Partial | Fidelity covers lists and breaks. Add a checkbox round trip using the guide’s small document. |
-| Edit a table | Markdown conventions | Missing | Insert a table in a fidelity copy, edit one cell and check Undo against [table commands](../frontend/src/lib/tableCommands.test.ts). |
+| Edit a table | Markdown conventions | Missing | [Table exercise](#undo-one-table-cell-edit) pending desktop verification. |
 | Map Split selections and scrolling | Markdown conventions | Partial | The export example covers a link label. Add a dashed block fallback and scroll check beside it. [Sync tests](../frontend/src/lib/previewSync.test.ts) |
 | Read rendered line numbers | Appearance and settings | Partial | The ZIP walkthrough covers WYSIWYG. Add standalone Preview beside it. [Preview tests](../frontend/src/components/EditorView.previewLineNumbers.test.tsx) |
 | Change theme and independent fonts | Appearance and settings | Missing | Compare one paragraph in both editors after changing only the source font and switching theme. [Settings tests](../frontend/src/components/SettingsDialog.test.tsx) |
@@ -279,7 +334,7 @@ For installed results check the version and provider in the linked evidence.
 
 The [baseline](https://github.com/rheiger/markWriter/issues/362#issuecomment-7872539818)
 at `dd76c68` had 13 existing, 6 partial, 5 missing and 6 non-file tasks.
-The three recipes bring those counts to **16 existing, 5 partial, 3 missing
+Before desktop verification of the table exercise, counts remain at **16 existing, 5 partial, 3 missing
 and 6 non-file** out of 30. The [catalog](../tools/samples/fixtures.json)
 supplies 30 samples and 19 controls for v2.38.1. Of these 49 entries,
 13 read repository sources and 36 use inline bytes. The generated README

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { test } from 'node:test'
 import { helpTopics } from '../frontend/src/components/HelpContent.ts'
@@ -49,4 +50,32 @@ test('inventory covers every Help topic and recipes point to downloadable sample
       assert.ok(entries.has(name) && listed.has(name) && sources.has(name), `Expected indexed download: ${input}`)
     }
   }
+})
+
+function checkTableExercise(markdown) {
+  const section = markdown.split('## Everyday editing\n')[1]?.split('\n## ')[0]
+  const exercise = section?.split('\n### ').find(recipe => recipe.startsWith('Undo one table cell edit\n'))
+  assert.ok(exercise, 'Missing everyday table exercise')
+  assert.ok(exercise.includes('**Help topic — Markdown conventions** · `source-fidelity.md`'), 'Wrong table input or topic')
+  for (const target of [
+    '../tools/fixtures/source-fidelity/installed.input.md',
+    '../frontend/src/lib/tableCommands.test.ts',
+    '../frontend/src/components/TablePicker.test.tsx',
+  ]) assert.ok(exercise.includes(`](${target})`), `Missing table reference: ${target}`)
+  assert.ok(exercise.includes('|  |  |\n   | --- | --- |\n   |  |  |'))
+  assert.match(exercise, /\| X \|  \|[\s\S]+Undo[\s\S]+Redo[\s\S]+reopen/)
+}
+
+test('table exercise uses the released fidelity bytes and both table checks', async () => {
+  checkTableExercise(guide)
+  const sample = (await readSampleEntries()).find(entry => entry.name === 'source-fidelity.md')
+  // v2.39.1 archive, LF with a final newline. Includes two spaces and a backslash at line ends.
+  assert.equal(createHash('sha256').update(sample.data).digest('hex'),
+    '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e')
+})
+
+test('table checks reject a removed exercise or a link to a different existing fixture', () => {
+  assert.throws(() => checkTableExercise(guide.replace('### Undo one table cell edit', '')), /Missing everyday table exercise/)
+  const broken = guide.replaceAll('source-fidelity/installed.input.md', 'source-fidelity/installed.expected.md')
+  assert.throws(() => checkTableExercise(broken), /Missing table reference/)
 })
