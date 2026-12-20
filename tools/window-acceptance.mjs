@@ -84,11 +84,19 @@ async function verifyDraftMove({ dir, original, secondary, switchTo, handles, mo
     const revision = (await snapshot()).document.revision
     await moveTab(moved.title)
     await wait(async () => !(await snapshot()).documents.some(doc => doc.id === moved.id), 'source relinquished moved draft')
+    // A no-op duplicate open would also leave one owner. Put a clean tab
+    // in front so only a real focus request can reactivate the moved draft.
+    await switchTo(secondary)
+    await expectDraft(moved, true)
+    const placeholder = (await action('create')).document
+    assert.notEqual(placeholder.id, moved.id)
+    await switchTo(original)
     await action('open', moved.path)
     assert.ok(!(await snapshot()).documents.some(doc => doc.path === moved.canonical), 'duplicate open stays in the owning window')
 
     await switchTo(secondary)
     await expectDraft(moved, true)
+    await action('close', placeholder.id)
     const state = await snapshot()
     assert.equal(state.documents.filter(doc => doc.path === moved.canonical).length, 1)
     assert.equal(state.document.revision, revision)
