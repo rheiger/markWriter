@@ -1,3 +1,5 @@
+import { rpmSpecRanges } from './rpmSpecHighlight'
+import { sedRanges } from './sedHighlight'
 import { createLowlight } from 'lowlight'
 import type { Root, RootContent } from 'hast'
 import type { LanguageFn } from 'highlight.js'
@@ -147,10 +149,16 @@ function tomlMarkerCount(code: string, limit: number): number | null {
   }
   return count
 }
+
+function fenceLexer(language: string) {
+  if (language === 'sed') return sedRanges
+  if (language === 'rpmspec') return rpmSpecRanges
+}
+
 function eligible(code: string, language: string, longer = longerGrammar(language)) {
   const limit = language === 'sql' ? SQL_CODE_LIMIT : longer ? LONG_CODE_LIMIT : language ? CODE_LIMIT : AUTO_LIMIT
   return code.length > 0 && code.length <= limit &&
-    (!language || lowlight.registered(language)) &&
+    (!language || fenceLexer(language) || lowlight.registered(language)) &&
     linesWithinLimit(code)
 }
 
@@ -168,7 +176,11 @@ function highlightEligibleCode(code: string, language: string, spanLimit = SPAN_
   let result: CodeHighlight = plain
   try {
     let tree: Root | undefined
-    if (language) tree = lowlight.highlight(language, code)
+    const lex = fenceLexer(language)
+    if (lex) {
+      const ranges = lex(code, spanLimit)
+      if (ranges) result = { language, ranges }
+    } else if (language) tree = lowlight.highlight(language, code)
     else {
       // Relevance is a heuristic, not a language guarantee. Close/weak matches stay plain.
       // Comparing a fixed set gives a runner-up without relying on private emitter APIs.
@@ -280,7 +292,7 @@ export function createQuickLookHighlighter(standalone = false, { preserveClassHi
     const objectiveSource = standalone && (language === 'objectivec' || language === 'objectivecpp')
     const fallback = standaloneCSS ? cssTokenFallback : language === 'sql' ? sqlFallback :
       objectiveSource ? { language, ranges: [], fallback: true, fallbackReason: 'Source highlighting limit exceeded or tokenization failed.' } : plain
-    if (!language || !lowlight.registered(language) || !code.length ||
+    if (!language || (fenceLexer(language) ? standalone : !lowlight.registered(language)) || !code.length ||
         code.length > (json ? 512 : 128) * 1024 ||
         code.length > (json ? jsonRemaining : remaining) || spansRemaining === 0 ||
         (!standaloneCSS && code.split(/\r\n?|\n/).some(line => line.length > 16 * 1024))) return code.length ? fallback : plain

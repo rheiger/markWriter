@@ -720,7 +720,8 @@ describe('document fidelity with real editors', () => {
     useAppStore.getState().updateConfig({ syntaxHighlighting: true, detectUnlabeledCodeFences: true })
     const python = (name: string) => `def ${name}(value):\n    print("Grüezi 😀", value)\n    return None`
     const source = ['A hard break  \nnext line', python('indented').replace(/^/gm, '    '),
-      `\`\`\`\n${python('unlabeled')}\n\`\`\``, `\`\`\`py\n${python('explicit')}\n\`\`\``].join('\n\n').replaceAll('\n', newline)
+      `\`\`\`\n${python('unlabeled')}\n\`\`\``, `\`\`\`py\n${python('explicit')}\n\`\`\``,
+      '```SeD\ns/example/replacement/g\n```', '```rpmspec\nName: sample\n%description\n%{name}\n```'].join('\n\n').replaceAll('\n', newline)
     const { ref, editor, container, unmount } = await mount(source)
     const paintedIn = (surface: string, text: string) => [...container.querySelectorAll(surface)]
       .find(block => block.textContent?.includes(`def ${text}`))?.querySelector('.hljs-keyword')?.textContent === 'def'
@@ -745,6 +746,8 @@ describe('document fidelity with real editors', () => {
           expect(paintedIn(surface, 'unlabeled')).toBe(false)
           expect(paintedIn(surface, 'explicit')).toBe(true)
           expect(paintedIn(surface, 'indented')).toBe(true)
+          expect(container.querySelector(surface + ' .hljs-regexp')?.textContent).toBe('example')
+          expect(container.querySelector(surface + ' .hljs-attr')?.textContent).toBe('Name')
         }
       })
       expect(cm.state.selection.eq(selection)).toBe(true)

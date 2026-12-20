@@ -163,6 +163,51 @@ async function editRenderedProbe() {
   await run(`const p=[...document.querySelectorAll('[data-active=true] .tiptap p')].find(e=>e.textContent==='Before paragraph.');p.parentElement.focus();const r=document.createRange();r.setStart(p.firstChild,0);r.collapse(true);getSelection().removeAllRanges();getSelection().addRange(r);document.execCommand('insertText',false,'Edited ');`)
   await waitFor(async () => (await snapshot()).document.content.includes('Edited Before paragraph.'), 'rendered history edit')
 }
+// Exercise the guide with real editor history and native file I/O on fresh copies.
+async function verifyTableExercise() {
+  const sample = join(root, 'tools/fixtures/source-fidelity/installed.input.md')
+  const original = await readFile(sample, 'utf8')
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  assert.equal(digest(original), '20ed41f32faa1b1a8efd4be9d27f0a885d818a2620ddcee0afd5b408d5c55d5e')
+  const body = original.slice(0, -1)
+  const blank = '\n\n|  |  |\n| --- | --- |\n|  |  |\n\n'
+  for (const [name, eol, suffix] of [['lf', '\n', '\n'], ['crlf', '\r\n', '']]) {
+    const path = join(fixtureDir, 'table-' + name + '.md')
+    const bytes = table => (body + table).replaceAll('\n', eol) + suffix
+    const empty = bytes(blank)
+    const edited = bytes(blank.replace(/\|  \|  \|\n\n$/, '| X |  |\n\n'))
+    await writeFile(path, bytes(''), { flag: 'wx' })
+    const doc = (await action('open', path)).document
+    await menu('View', 'Source')
+    await waitFor(() => run('return document.activeElement.matches(".cm-content")'), 'table Source focus')
+    const expectEdit = (content, description) => waitFor(async () => {
+      const current = (await snapshot()).document
+      return current.id === doc.id && current.isDirty && current.content === content
+    }, description)
+    await action('selectSource', body.length)
+    await click('//button[@title="Insert Table"]')
+    await click('//*[@role="gridcell" and @aria-label="2 columns, 2 rows"]')
+    await expectEdit(empty, 'blank table after last paragraph')
+    await run(`document.querySelector('[data-active=true] .cm-content').focus()
+      window.__MARKWRITER_ACCEPTANCE__.selectSource(arguments[0])
+      document.execCommand('insertText', false, 'X')`, body.length + blank.lastIndexOf('|  |  |') + 2)
+    await expectEdit(edited, 'only the first body cell changes')
+    await menu('Edit', 'Undo')
+    await expectEdit(empty, 'Undo retains the table')
+    await menu('Edit', 'Redo')
+    await expectEdit(edited, 'Redo restores the cell')
+    await action('save')
+    assert.deepEqual(await readFile(path), Buffer.from(edited))
+    await action('close', doc.id)
+    const reopened = (await action('open', path)).document
+    assert.equal(reopened.content, edited)
+    assert.equal(reopened.isDirty, false)
+    await action('close', reopened.id)
+    console.log('Table exercise passed', name, Buffer.byteLength(edited), digest(edited))
+  }
+  assert.equal(await readFile(sample, 'utf8'), original)
+}
+
 const alpha3Cases = [], alpha3Evidence = { languages: [], viewports: [] }
 
 try {
@@ -245,6 +290,8 @@ try {
   assert.equal((await snapshot()).document.isDirty, false)
   assert.deepEqual(await readFile(viewPath), Buffer.from(viewSource))
   await action('close', viewDoc.id)
+  await verifyTableExercise()
+  alpha3Cases.push('2×2 sample table insertion, cell Undo and Redo, exact native save and reopen for LF and CRLF')
   await action('activate', originalTab.id)
   alpha3Cases.push('CRLF Markdown comparison in side-by-side and full unified layouts, View menu checked states, pane focus, read-only Preview, retained source selection/scroll, dirty Close Cancel and byte-exact Undo')
   const expectedVersion = JSON.parse(await readFile(join(root, 'frontend', 'package.json'), 'utf8')).version
@@ -492,7 +539,7 @@ try {
   await syntax(true)
   for (const [index, match] of codeCases.entries()) {
     const [, info, code] = match, text = `# Native code ${index + 1}\n\n${match[0]}\n`
-    const highlighted = !['plaintext', 'unknown', 'sed'].includes(info) && code !== 'x = 1'
+    const highlighted = !['plaintext', 'unknown'].includes(info) && code !== 'x = 1'
     const path = join(fixtureDir, `code-${index + 1}.md`)
     await writeFile(path, text)
     const id = (await action('open', path)).document.id
@@ -509,9 +556,10 @@ try {
     alpha3Evidence.languages.push({ info: info || '(unlabeled)', highlighted, code, sourcePreserved: true })
     await action('close', id)
   }
-  alpha3Cases.push('all 23 supported language variants in real CodeMirror, Preview and Tiptap with byte-identical native saves', 'native alias/plain/unknown/convincing-auto/ambiguous-auto and escaped Unicode code')
+  alpha3Cases.push('explicit languages including sed in real CodeMirror, Preview and Tiptap with byte-identical native saves', 'native alias/plain/unknown/convincing-auto/ambiguous-auto and escaped Unicode code')
 
-  const controlsSource = '# Alpha3 view controls\n\nBefore paragraph.\n\n```js\nconst value = "😀<script>window.__codeExecuted = true</script>";\n```\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph { a -> b }\n```\n'
+  const controlsSource = '# Alpha3 view controls\n\nBefore paragraph.\n\n```js\nconst value = "😀<script>window.__codeExecuted = true</script>";\n```\n\n```mermaid\nflowchart LR\n A --> B\n```\n\n```dot\ndigraph { a -> b }\n```\n' +
+    (await readFile(join(root, 'tools/fixtures/mixed-fences/explicit.md'), 'utf8')).replaceAll('\r\n', '\n') + '\n'
   const controlsPath = join(fixtureDir, 'alpha3-controls.md')
   await writeFile(controlsPath, controlsSource)
   const controlsId = (await action('open', controlsPath)).document.id
@@ -608,6 +656,30 @@ try {
       for (const editorMode of ['Markdown', 'WYSIWYG']) {
         await mode(editorMode)
         const style = await run(`const t=document.querySelector('.toolbar'),s=getComputedStyle(t),dark=arguments[0]==='Dark'||arguments[0]==='Auto'&&matchMedia('(prefers-color-scheme: dark)').matches,primary=dark?'rgb(26, 26, 26)':'rgb(255, 255, 255)',secondary=dark?'rgb(45, 45, 45)':'rgb(248, 249, 250)',text=dark?'rgb(255, 255, 255)':'rgb(33, 37, 41)',buttons=[...t.querySelectorAll('button,select')].filter(e=>e.getBoundingClientRect().width>0);return {width:innerWidth,mode:arguments[1],theme:arguments[0],dark,background:s.backgroundColor,expectedBackground:secondary,text:s.color,expectedText:text,primary,withinViewport:buttons.every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}),fontBackground:getComputedStyle(t.querySelector('select')).backgroundColor,colorScheme:s.colorScheme}`, name, editorMode)
+        if (width === 1024 && name !== 'Auto') {
+          const surfaces = editorMode === 'Markdown' ? ['.cm-content', '.markwriter-preview'] : ['.tiptap']
+          const tokens = [['keyword', 's'], ['regexp', 'example'], ['symbol', 'replacement'], ['meta', 'g'],
+            ['attr', 'Name'], ['comment', '# offline'], ['keyword', '%build'], ['variable', '%{name}']]
+          style.fenceColors = await waitFor(() => run(`
+            const rows = []
+            for (const surface of arguments[0]) {
+              const root = document.querySelector('[data-active=true] ' + surface)
+              for (const [scope, text] of arguments[1]) {
+                const el = [...root.querySelectorAll('.hljs-' + scope)].find(el => el.textContent === text)
+                if (!el) return false
+                const color = getComputedStyle(el).color
+                let parent = el
+                while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement
+                rows.push({surface, scope, text, color, background: parent && getComputedStyle(parent).backgroundColor})
+              }
+            }
+            return rows`, surfaces, tokens), name + ' technical token colors in ' + editorMode)
+          for (const surface of surfaces) {
+            const colors = style.fenceColors.filter(row => row.surface === surface).map(row => row.color)
+            assert.equal(new Set(colors.slice(0, 4)).size, 4, 'Distinct sed colors in ' + surface)
+            assert.equal(new Set(colors.slice(4)).size, 4, 'Distinct RPM colors in ' + surface)
+          }
+        }
         style.windowBounds = windowBounds
         assert.equal(style.background, style.expectedBackground)
         assert.equal(style.text, style.expectedText)

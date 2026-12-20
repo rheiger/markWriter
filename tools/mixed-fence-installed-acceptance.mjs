@@ -1,3 +1,4 @@
+import { installedFenceFixture } from './explicit-fence-acceptance.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -11,16 +12,16 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 export async function verifyInstalledMixedFences({ root, dir, artifacts, profile, binary, open, close, mode, menu, click,
   run, wait, saveAs, exportHtml, syntaxHighlighting, restart, type }) {
   const corpus = join(root, 'tools/fixtures/mixed-fences')
-  const fixture = await readFile(join(corpus, 'mixed.md'), 'utf8')
+  const fixture = await installedFenceFixture()
   const expectations = JSON.parse(await readFile(join(corpus, 'expectations.json'), 'utf8'))
   const ordered = Array.isArray(expectations) ? expectations : expectations.cases
   const late = ordered.findIndex(entry => entry.expected === 'dockerfile' && !entry.label && !entry.plainAllowed)
   const explicit = ordered.findIndex(entry => entry.label && entry.expected === 'python')
   assert.ok(late >= 4 && explicit >= 0, 'Mixed acceptance requires the late Dockerfile and an explicit Python control')
-  const ids = [ordered[late].id, ordered[explicit].id]
+  const ids = [ordered[late].id, ordered[explicit].id, 'explicit-sed', 'explicit-rpm', 'unrelated-spec']
   const expectedText = ids.map(id => {
     const section = fixture.split(`\n## ${id}\n`)[1]
-    const block = section?.match(/^\n```[^\n]*\n([\s\S]*?)\n```\n/)
+    const block = section?.match(/^\n```[^\n]*\n([\s\S]*?)\n```(?:\n|$)/)
     assert.ok(block, `Missing fixture code for ${id}`)
     return block[1]
   })
@@ -38,6 +39,7 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
     await click(`//dialog//button[normalize-space(.)="${action}"]`)
     await wait(() => run('return !document.querySelector("dialog[open]")'), `Settings ${action} completed`)
   }
+  const colors = (automatic, explicit) => [automatic, explicit, explicit, explicit, false]
   const verifyMode = async (markdown, expected) => {
     await mode(markdown)
     const selector = markdown ? '.markwriter-preview' : '.tiptap'
@@ -88,22 +90,25 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
   await openSettings(true)
   await click(control)
   await finishSettings('Cancel')
-  await verifyMode(true, [true, true])
+  await verifyMode(true, colors(true, true))
   await verifySource(expectedText[0], true)
-  await verifyMode(false, [true, true])
-  const enabledExport = await verifyExport('enabled', [true, true])
+  await verifySource(expectedText[2], true)
+  await verifySource(expectedText[3], true)
+  await verifySource(expectedText[4], false)
+  await verifyMode(false, colors(true, true))
+  const enabledExport = await verifyExport('enabled', colors(true, true))
 
   await openSettings(true)
   await click(control)
   await finishSettings('Apply')
   await wait(async () => (await preferences())[preference] === false, 'detection disabled in the native profile')
-  await verifyMode(true, [false, true])
+  await verifyMode(true, colors(false, true))
   await verifySource(expectedText[0], false)
-  await verifyMode(false, [false, true])
-  const disabledExport = await verifyExport('disabled', [false, true])
+  await verifyMode(false, colors(false, true))
+  const disabledExport = await verifyExport('disabled', colors(false, true))
   await syntaxHighlighting(false, 'toolbar')
-  await verifyMode(true, [false, false])
-  await verifyMode(false, [false, false])
+  await verifyMode(true, colors(false, false))
+  await verifyMode(false, colors(false, false))
   await syntaxHighlighting(true, 'toolbar')
 
   await restart()
@@ -112,7 +117,7 @@ export async function verifyInstalledMixedFences({ root, dir, artifacts, profile
   await wait(checked, 'Reset restores detection in the Settings draft')
   await finishSettings('Apply')
   await wait(async () => (await preferences())[preference] === true, 'Reset is persisted after Apply')
-  await verifyMode(true, [true, true])
+  await verifyMode(true, colors(true, true))
   const saved = join(dir, 'mixed-fences-saved.md')
   await saveAs(saved)
   await wait(async () => (await readFile(saved, 'utf8').catch(() => null)) === input, 'exact CRLF bytes after mixed-fence mode and preference changes')

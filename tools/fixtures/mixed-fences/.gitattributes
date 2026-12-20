@@ -1,2 +1,3 @@
 # Preserve the LF fixture and its intentional Markdown hard break.
 mixed.md text eol=lf whitespace=-blank-at-eol
+explicit.md text eol=lf

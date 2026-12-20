@@ -1,4 +1,4 @@
-import { includesNativeSampleDownload } from './release-policy.mjs'
+import { includesNativeSampleDownload, releaseChecksFor } from './release-policy.mjs'
 import { verifyMarkdownComparison } from './comparison-acceptance.mjs'
 import { createInstalledBackupExercise, includesBackupQualification } from './backup-acceptance.mjs'
 import { verifyUpdateCheck } from './update-check-acceptance.mjs'
@@ -220,7 +220,7 @@ async function verifyNewRenderedBlockInput() {
   await wait(async () => await readFile(path, 'utf8') === initial + scenario.markdown + '\n\n', `${scenario.name} saves exact Markdown after mode change`)
   await closeCurrentDocument()
  }
- return 'ordinary installed WYSIWYG toolbar heading, numbered list, bullet list and code block accept continued typing and save exact Markdown'
+ return scenarios.map(scenario => scenario.name)
 }
 async function codePresentation(code,highlighted,markdown,label){
  await mode(markdown)
@@ -424,6 +424,7 @@ const backups = includesBackupQualification(version) ? createInstalledBackupExer
 }) : undefined
 const cases=[]
 const alpha3CodeCases=[],alpha3Themes=[]
+let renderedBlockInput
 let actualWebviewPaths=[],workerPolicy
 async function verifyInstalledSamples(version) {
  const dir = join(artifacts, 'sample-pack')
@@ -486,7 +487,10 @@ async function verifyInstalledPackage(){
   open: openDocument, close: closeCurrentDocument, screenshot: () => request('GET', `/session/${session}/screenshot`),
   saveAs: async path => { await menu('File', 'Save As...'); await dialog(path) },
  }))
- if (/^2\.3[3-9]\./.test(version)) cases.push(await verifyNewRenderedBlockInput())
+ if (releaseChecksFor(version).renderedBlockInput) {
+  renderedBlockInput = await verifyNewRenderedBlockInput()
+  cases.push('ordinary installed WYSIWYG toolbar heading, numbered list, bullet list and code block accept continued typing and save exact Markdown')
+ }
  await menu('File','Open...');await dialog(original);await wait(()=>run('return document.querySelector("[role=tab][aria-selected=true]")?.textContent.includes("original.md")'),'native document after OS Open');await mode(true);await diagrams();cases.push('ordinary OS Open dialog and offline diagrams')
  workerPolicy=await verifyNativeWorkerResponse(request,session,join(root,'frontend/dist/assets'));cases.push('installed production worker response bytes, MIME and exact CSP')
  await run(`const text=document.querySelector('[data-active=true] .markwriter-preview [data-mw-text]').firstChild,range=document.createRange();range.setStart(text,0);range.setEnd(text,3);getSelection().removeAllRanges();getSelection().addRange(range)`)
@@ -525,7 +529,7 @@ async function verifyInstalledPackage(){
  assert.equal(syntaxBlocks.length,31,'All requested language/alias/plain/detection fixture cases')
  await syntaxHighlighting(true,'toolbar')
  for(const [index,block] of syntaxBlocks.entries()){
-  const info=block[1],code=block[2],highlighted=!['plaintext','unknown','sed'].includes(info)&&!(info===''&&code==='x = 1')
+  const info=block[1],code=block[2],highlighted=!['plaintext','unknown'].includes(info)&&!(info===''&&code==='x = 1')
   const title=`code-case-${String(index+1).padStart(2,'0')}.md`,path=join(fixture,title)
   await writeFile(path,block[0]+'\n');await openDocument(path,title)
   await codePresentation(code,highlighted,true,'installed source/Preview '+(info||'automatic')+' case '+(index+1))
@@ -533,7 +537,7 @@ async function verifyInstalledPackage(){
   alpha3CodeCases.push({index:index+1,info,highlighted,source:true,preview:true,rendered:true})
   await closeCurrentDocument()
  }
- cases.push('ordinary OS Open of 31 code fixtures, 23 language variants, aliases/plain/unknown/detection, both editors and Preview')
+ cases.push('ordinary OS Open of 31 code fixtures, explicit languages including sed, aliases/plain/unknown/detection, both editors and Preview')
  const syntaxOriginal=join(fixture,'syntax-original.md'),syntaxCycled=join(fixture,'syntax-view-cycles.md')
  await writeFile(syntaxOriginal,syntaxSource);await openDocument(syntaxOriginal,'syntax-original.md');await mode(true)
  await wait(()=>run('return !!document.querySelector("[data-active=true] .cm-content [class*=hljs-]")'),'highlighted installed source')
@@ -664,7 +668,7 @@ async function verifyInstalledPackage(){
  cases.push('installed native window opens and closes with an independent workspace')
  await writeFile(join(artifacts,'long-code-evidence.json'),JSON.stringify(longCode,null,2))
  await writeFile(join(artifacts,'technical-writing-evidence.json'),JSON.stringify(technical,null,2))
- await writeFile(join(artifacts,'result.json'),JSON.stringify({passed:true,platform:process.platform,arch:process.arch,binary,version,source:process.env.GITHUB_SHA??null,profile,cases,alpha3CodeCases,alpha3Themes,actualWebviewPaths,workerPolicy,recoverySource:recovery.content,os:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},null,2))
+ await writeFile(join(artifacts,'result.json'),JSON.stringify({passed:true,platform:process.platform,arch:process.arch,binary,version,source:process.env.GITHUB_SHA??null,profile,cases,renderedBlockInput,alpha3CodeCases,alpha3Themes,actualWebviewPaths,workerPolicy,recoverySource:recovery.content,os:process.env.ImageOS??null,imageVersion:process.env.ImageVersion??null},null,2))
  console.log('Installed package accepted:',cases.length,'cases')
 }
 try{

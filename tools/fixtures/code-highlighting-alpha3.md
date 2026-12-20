@@ -213,7 +213,7 @@ cmake_minimum_required(VERSION 3.24)
 message(STATUS "example")
 ```
 
-## Unsupported sed
+## Sed substitution
 
 ```sed
 s/example/replacement/g

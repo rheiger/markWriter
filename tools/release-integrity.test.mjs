@@ -98,6 +98,9 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
   ['2.38.12', '2.37.1', true, true],
   ['2.39.1', '2.38.1', true, true],
   ['2.39.12', '2.38.1', true, true],
+  ['2.40.1', '2.39.1', true, true],
+  ['2.40.2', '2.39.1', true, true],
+  ['2.40.12', '2.39.1', true, true],
 ]) {
   test(`requires mixed fences and v${baseline} profile rollback evidence for v${candidate}`, async () => {
     const { dir, manifests, expected } = await fixture(candidate)
@@ -114,6 +117,14 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
           ...(macOS ? {globalOff: {path: prefix + 'mixed-fence-global-off.html', sha256}} : {}),
         },
       }
+      if (candidate.startsWith('2.40.')) {
+        manifest.acceptance.mixedFences.explicitFences = true
+        if (macOS) manifest.acceptance.mixedFences.baselineVersion = baseline
+        else Object.assign(manifest.acceptance, {
+          source: expected.source, version: candidate, platform: manifest.platform === 'windows-x64' ? 'win32' : 'linux',
+          renderedBlockInput: ['Heading 2', 'Numbered List', 'Bullet List', 'Code Block'],
+        })
+      }
       if (!macOS) manifest.acceptance.profileRollback = {path: 'profile-rollback.json', sha256, baselineVersion: baseline}
       if (requiresNativeSamples) {
         manifest.acceptance.editorLineNumbers = {path: prefix + 'editor-line-numbers.json', sha256, fixtureSha256: sha256}
@@ -128,6 +139,20 @@ for (const [candidate, baseline, requiresNativeSamples, requiresUpdates] of [
       }
     }
     await verifyReleaseAssets(dir, manifests, expected)
+    if (candidate.startsWith('2.40.')) {
+      for (const change of [
+        m => delete m[1].acceptance.renderedBlockInput,
+        m => m[2].acceptance.renderedBlockInput.pop(),
+        m => m[2].acceptance.version = '2.39.1',
+        m => m[1].acceptance.source = 'b'.repeat(40),
+        m => delete m[2].acceptance.mixedFences.explicitFences,
+        m => m[0].acceptance.mixedFences.baselineVersion = '2.38.1',
+      ]) {
+        const stale = structuredClone(manifests)
+        change(stale)
+        await assert.rejects(verifyReleaseAssets(dir, stale, expected))
+      }
+    }
     if (requiresUpdates) {
       const { updateChecks } = manifests[0].acceptance
       const { online } = updateChecks
