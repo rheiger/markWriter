@@ -27,7 +27,7 @@
 | ubuntu-26.04-x64 | `758ca74845e84543aab4ee20babe6f60c7567f9066188fdad12ef7a6bf509df8` | `46c628d4e826280ce07e13394e9fec7eaf0297f1132e1724a8d2394c94764c83` |
 | windows-x64 | `c48f98b7e106171e0db8e862b5aba7797b626a60f929a9a1c93fb5375a0875a8` | `2d16e6c96b484565a20cd0af9e59bc231e0135319c4c1256b504c3e33acd8e0f` |
 
-The 38 files referenced by the installed checks matched their digests. Each platform passed online and offline update checks and rollback to v2.40.2. The macOS app carries an ad hoc signature and lacks notarization. The Windows installer is unsigned. See the [installation guide](../install-2.41.md).
+The 38 files referenced by the installed checks matched their digests. Each platform passed online and offline update checks and profile rollback to v2.40.2. Windows also passed a separate rollback test with a historical installer. The macOS app carries an ad hoc signature and lacks notarization. The Windows installer is unsigned. See the [installation guide](../install-2.41.md).
 
 ## Desktop evidence
 
