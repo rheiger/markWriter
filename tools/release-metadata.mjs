@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve, basename, relative } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { verifyReleaseAssets, peArchitecture } from './release-integrity.mjs'
+import { installedFenceFixture, verifyExplicitExport } from './explicit-fence-acceptance.mjs'
+import { verifyReleaseAssets, verifyInstalledEditor, peArchitecture } from './release-integrity.mjs'
 import { verifyDesktopIconSources } from './icon-integrity.mjs'
 import { assertGutterRows } from './editor-gutter-geometry.mjs'
 import { verifyMathAssets } from './math-assets.mjs'
@@ -236,7 +237,7 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  assert.equal(receipt.arch, process.arch)
  assert.equal(receipt.source, source)
  assert.equal(receipt.executableSha256, executableSha256)
- const fixture = await readFile(join(root, 'tools/fixtures/mixed-fences/mixed.md'), 'utf8')
+ const fixture = await installedFenceFixture()
  const crlf = fixture.replaceAll('\n', '\r\n')
  assert.equal(receipt.fixtureSha256, sha(crlf))
  const exports = {}
@@ -244,7 +245,9 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
  if (process.platform === 'darwin' && includesMixedFenceRollback(version)) phases.push(['globalOff', 'global-off'])
  for (const [phase, filename] of phases) {
   const htmlPath = `${prefix}mixed-fence-${filename}.html`
-  const digest = sha(await readFile(join(root, releaseResults, htmlPath)))
+  const html = await readFile(join(root, releaseResults, htmlPath))
+  verifyExplicitExport(html.toString('utf8'), fixture, phase !== 'globalOff')
+  const digest = sha(html)
   assert.equal(digest, receipt[`${phase}Export`])
   exports[phase] = {path: htmlPath, sha256: digest}
  }
@@ -298,11 +301,11 @@ async function collectMixedFenceReceipt(source, executableSha256, packageSha256)
   assert.equal(receipt.recoveredSha256, sha(edited))
   assert.equal(receipt.savedSha256, receipt.recoveredSha256)
  } else {
-  assert.deepEqual(receipt.ids, ['late-dockerfile', 'alias-python'])
+  assert.deepEqual(receipt.ids, ['late-dockerfile', 'alias-python', 'explicit-sed', 'explicit-rpm', 'unrelated-spec'])
   assert.equal(receipt.savedSha256, receipt.fixtureSha256)
   assert.ok(Number.isFinite(receipt.typingMs) && receipt.typingMs >= 0)
  }
- return {path, sha256: sha(bytes), exports}
+ return {path, sha256: sha(bytes), exports, baselineVersion: receipt.baselineVersion, explicitFences: true}
 }
 
 if(args.includes('--check'))await check()
@@ -322,6 +325,7 @@ if(args.includes('--collect')){
  }
  const data=await readFile(packagePath);const acceptance=await json('package-acceptance-results/result.json');assert.equal(acceptance.passed,true)
  const source = process.env.GITHUB_SHA ?? command('git',['rev-parse','HEAD'])
+ verifyInstalledEditor(acceptance, {platform, version, source})
  const packageSha256 = sha(data)
  acceptance.packageLicenses = await json('package-acceptance-results/package-licenses.json')
  assert.deepEqual(acceptance.packageLicenses, await expectedPackageLicenses({

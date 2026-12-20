@@ -109,6 +109,9 @@ const rollbackBaselines = new Map([
 // Capabilities carry forward. A new PI must still pin a verified baseline.
 export function releaseChecksFor(version) {
   const match = /^2\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
+  if (!match && !/^2\.[0-9]\.[0-9]+-alpha\d+$/.test(version)) {
+    assert.fail('No verified rollback baseline for ' + version)
+  }
   const minor = match ? Number(match[1]) : 0
   const baseline = rollbackBaselines.get(minor)
   if (minor >= 36 && !baseline) assert.fail('No verified rollback baseline for ' + version)
@@ -118,6 +121,7 @@ export function releaseChecksFor(version) {
     sampleHelp: minor >= 31,
     nativeSamples: minor >= 32,
     renderedBlockInput: minor >= 33,
+    installedEditorEvidence: minor >= 40,
     previewGutters: version === '2.33.3' || minor >= 34,
     archivePreview: minor >= 34,
     installedUpdates: minor > 36 || (minor === 36 && Number(match[2]) >= 4),

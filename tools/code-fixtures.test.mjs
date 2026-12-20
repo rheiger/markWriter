@@ -32,3 +32,26 @@ test('long-code native fixture covers the reported six-block aggregate without p
     if(block.language==='json')assert.equal(JSON.parse(block.code)[block.marker],true)
   })
 })
+
+test('installed export checks require the exact sed and RPM tokens and an uncolored spec control', async () => {
+  const { installedFenceFixture, verifyExplicitExport } = await import('./explicit-fence-acceptance.mjs')
+  const fixture = await installedFenceFixture()
+  assert.ok(!fixture.includes('\r') && !fixture.endsWith('\n'))
+  const span = (scope, value) => '<span class="hljs-' + scope + '">' + value + '</span>'
+  const block = (id, code) => '<h2>' + id + '</h2><pre><code>' + code + '\n</code></pre>'
+  const sed = [span('keyword', 's'), span('regexp', 'example'), span('symbol', 'replacement'), span('meta', 'g')].join('/')
+  const rpm = [
+    span('attr', 'Name') + ': sample', span('attr', 'Version') + ': 1', span('attr', 'Release') + ': 1',
+    span('comment', '# offline'), span('keyword', '%description'), 'Package ' + span('variable', '%{name}'),
+    span('keyword', '%build'), 'echo "$HOME"',
+  ].join('\n')
+  const html = block('explicit-sed', sed) + block('explicit-rpm', rpm) + block('unrelated-spec', 'Name: unrelated\nVersion: 1\n%description')
+  const plain = html.replace(/<\/?span[^>]*>/g, '')
+  verifyExplicitExport(html, fixture, true)
+  verifyExplicitExport(plain, fixture, false)
+  for (const wrong of [plain, html.replace('hljs-regexp', 'hljs-symbol'), html.replace('hljs-variable', 'hljs-comment'),
+    html.replace('unrelated\n', span('attr', 'unrelated') + '\n'), html.replace('sample', 'different')]) {
+    assert.throws(() => verifyExplicitExport(wrong, fixture, true))
+  }
+  assert.throws(() => verifyExplicitExport(html, fixture, false))
+})

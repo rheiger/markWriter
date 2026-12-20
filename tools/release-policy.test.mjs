@@ -18,11 +18,11 @@ test('release checks carry forward across the 2.39 to 2.40 boundary', () => {
   assert.equal(baseline.version, '2.38.1')
   assert.deepEqual(checks, {
     mixedFenceRollback: true, sampleHelp: true, nativeSamples: true, renderedBlockInput: true,
-    previewGutters: true, archivePreview: true, installedUpdates: true,
+    installedEditorEvidence: false, previewGutters: true, archivePreview: true, installedUpdates: true,
   })
   for (const candidate of ['2.40.1', '2.40.2', '2.40.12']) {
     const { baseline, ...current } = releaseChecksFor(candidate)
-    assert.deepEqual(current, checks)
+    assert.deepEqual(current, { ...checks, installedEditorEvidence: true })
     assert.equal(baseline.version, '2.39.1')
     assert.equal(baseline.source, '971d1a9d4296df647cd3c9b647fc52de0fd5b658')
     assert.deepEqual(Object.keys(baseline.packages).sort(), ['macos-arm64', 'ubuntu-26.04-x64', 'windows-x64'])
@@ -37,5 +37,6 @@ test('release checks carry forward across the 2.39 to 2.40 boundary', () => {
   assert.equal(releaseChecksFor('2.33.2').previewGutters, false)
   assert.equal(releaseChecksFor('2.33.3').previewGutters, true)
   assert.throws(() => releaseChecksFor('2.41.1'), /No verified rollback baseline/)
+  assert.throws(() => releaseChecksFor('3.0.1'), /No verified rollback baseline/)
   assert.throws(() => rollbackBaselineFor('2.40.invalid'), /No verified rollback baseline/)
 })

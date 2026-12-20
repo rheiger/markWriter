@@ -1920,7 +1920,9 @@ private func exerciseMacOSMixedFences(driver: inout MacOSAppDriver?, app: URL, e
     let journey = URL(fileURLWithPath: try macOSAppPhysicalPath(scratch), isDirectory: true)
     let profile = journey.appendingPathComponent("profile", isDirectory: true)
     let file = journey.appendingPathComponent("mixed-fences-crlf.md")
-    let fixture = try String(contentsOf: fixtures.appendingPathComponent("mixed-fences/mixed.md"), encoding: .utf8)
+    let mixed = try String(contentsOf: fixtures.appendingPathComponent("mixed-fences/mixed.md"), encoding: .utf8)
+    let technical = try String(contentsOf: fixtures.appendingPathComponent("mixed-fences/explicit.md"), encoding: .utf8)
+    let fixture = mixed + "\n\n" + technical.trimmingCharacters(in: .newlines)
     guard let firstLine = fixture.split(separator: "\n").first, firstLine.hasPrefix("# ") else {
         throw MacOSAppAcceptanceError("The mixed fixture must begin with its document title")
     }

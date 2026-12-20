@@ -5,7 +5,16 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { includesBackupQualification } from './backup-acceptance.mjs'
 import { expectedPackageLicenses } from './package-licenses.mjs'
-import { rollbackBaselineFor, includesMixedFenceRollback, includesNativeSampleDownload, includesInstalledUpdateQualification } from './release-policy.mjs'
+import { releaseChecksFor, rollbackBaselineFor, includesMixedFenceRollback, includesNativeSampleDownload, includesInstalledUpdateQualification } from './release-policy.mjs'
+
+export function verifyInstalledEditor(acceptance, { platform, source, version }) {
+ if (!releaseChecksFor(version).installedEditorEvidence || platform === 'macos-arm64') return
+ assert.equal(acceptance.source, source, 'Installed editor source')
+ assert.equal(acceptance.version, version, 'Installed editor version')
+ assert.equal(acceptance.platform, platform === 'windows-x64' ? 'win32' : 'linux', 'Installed editor platform')
+ assert.deepEqual(acceptance.renderedBlockInput, ['Heading 2', 'Numbered List', 'Bullet List', 'Code Block'],
+   'Installed rendered block input qualification required')
+}
 
 export async function verifyReleaseAssets(directory, manifests, expected) {
  const targets={'macos-arm64':['arm64','dmg'],'windows-x64':['x64','exe'],'ubuntu-26.04-x64':['x64','deb']}
@@ -14,6 +23,7 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
  assert.match(expected.source,/^[0-9a-f]{40}$/,'Full source SHA required')
  for(const m of manifests){
   assert.equal(m.version,expected.version);assert.equal(m.source,expected.source);assert.equal(m.acceptance.passed,true)
+  verifyInstalledEditor(m.acceptance, m)
   assert.equal(m.iconInspection?.verified,true,'Installed native icon qualification required')
   if(m.platform==='macos-arm64'){
    assert.equal(m.signing?.status,'ad-hoc','Expected qualified ad-hoc signature')
@@ -40,6 +50,10 @@ export async function verifyReleaseAssets(directory, manifests, expected) {
    const mixedFences = m.acceptance.mixedFences
    assert.equal(mixedFences?.path, prefix + 'mixed-fence-evidence.json', 'Installed mixed-fence qualification required')
    assert.match(mixedFences.sha256, /^[0-9a-f]{64}$/)
+   if (releaseChecksFor(expected.version).installedEditorEvidence) {
+    assert.equal(mixedFences.explicitFences, true, 'Installed explicit sed and RPM export qualification required')
+    if (macOS) assert.equal(mixedFences.baselineVersion, rollbackBaselineFor(expected.version).version)
+   }
    const exports = macOS ? [['enabled', 'enabled'], ['disabled', 'disabled'], ['globalOff', 'global-off']]
      : [['enabled', 'enabled'], ['disabled', 'disabled']]
    for (const [phase, suffix] of exports) {
